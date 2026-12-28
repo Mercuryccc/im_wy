@@ -157,9 +157,11 @@ export function spaceErrorText(e: unknown, fallback = '操作失败，请重试'
     case 'not_found':
       return '无权访问，或文件已删除'
     case 'invalid_request': {
-      const reason = (e.details.fields as Record<string, string> | undefined)?.parent_id
+      const { parent_id: reason, name } = (e.details.fields ?? {}) as Record<string, string | undefined>
       if (reason === 'inside_self') return '不能移动到它自己或它下面的文件夹里'
       if (reason === 'too_deep') return '文件夹最多 20 层'
+      if (name === 'invalid_char') return '名称里有不能用的字符，请先改名'
+      if (name === 'too_long') return '名称超过 128 字，请先改短'
       return e.message || fallback
     }
     default:

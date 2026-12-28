@@ -653,6 +653,9 @@ type Querier interface {
 	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
 	// 比已有的旧的不写。updated_at、queued_at 要在 status 之前算，它们看的是原来的状态。
 	SaveIndexJob(ctx context.Context, arg SaveIndexJobParams) error
+	// 会话内搜索退回 MySQL 时逐条比对用的几列，序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
+	// 不取 content：聊天记录的可以有几百 KB，命中的再按 ID 取。
+	ScanMessages(ctx context.Context, arg ScanMessagesParams) ([]ScanMessagesRow, error)
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
 	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)
 	// 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。

@@ -2,6 +2,7 @@
  * 直连传文件（docs/design/降级状态机.md §7）：图片自动取（有上限，超过的等用户点），文件由用户点“接收”；对方不在线时停住，上线后接着取。
  * 读写文件、分块、校验都在通道里（DirectLink.fetchFile），这里只管谁能取、取哪个、什么时候重试。
  */
+import { OfflineRejectIDConflict } from '@im/protocol'
 import type { StoredMessage } from '../store-adapter'
 import type { SyncEngine } from '../sync'
 import { DirectError, type DirectIdentity, type DirectLink, type DirectTarget } from './link'
@@ -156,7 +157,15 @@ export class DirectFiles {
     for (const path of [msg.p2p?.saving, msg.p2p?.stale]) if (path) this.discard(path, msg.id)
   }
 
-  /** 服务端不给存档：自动收下的图片删掉，没收完的不再收。用户自己选位置保存的不动；正在收的收完再处理。 */
+  /** 消息换了编号（原来的被别人占用）：正在收的收完记到新的上，还在等的不再收。 */
+  moved(from: string, msg: StoredMessage): void {
+    const job = this.jobs.get(from)
+    this.jobs.delete(from)
+    if (job?.state === 'running') this.jobs.set(msg.id, Object.assign(job, { msg }))
+    void this.rejected(msg.conv_id, msg.id)
+  }
+
+  /** 服务端不给存档：自动收下的图片删掉，没收完的不再收；只是编号被占用的，收下的留着。用户自己选位置保存的不动；正在收的收完再处理。 */
   async rejected(convId: number, msgId: string): Promise<void> {
     const { sync, inbox, onChange } = this.opts
     const job = this.jobs.get(msgId)
@@ -166,9 +175,9 @@ export class DirectFiles {
     }
     this.jobs.delete(msgId)
     const p2p = (await sync.store.getMessage(convId, msgId))?.p2p
-    if (!p2p?.received_at) return // 自己发的
+    if (!p2p?.received_at || p2p.state !== 'rejected') return // 自己发的
     for (const part of [p2p.saving, p2p.stale]) if (part) this.discard(part, msgId)
-    const gone = !!p2p.path && !!(await inbox?.remove(p2p.path).catch((e: unknown) => console.error('删除收下的图片失败', e)))
+    const gone = !!p2p.path && p2p.reason !== OfflineRejectIDConflict && !!(await inbox?.remove(p2p.path).catch((e: unknown) => console.error('删除收下的图片失败', e)))
     await sync.patchMessage(convId, msgId, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: undefined, stale: undefined, ...(gone ? { path: undefined } : {}) } } : undefined))
     onChange()
   }
@@ -199,16 +208,17 @@ export class DirectFiles {
         job.received = n
         onChange()
       })
-      this.jobs.delete(id)
+      const now = job.msg.id // 收的时候可能换了编号
+      this.jobs.delete(now)
       let refused = false
-      await sync.patchMessage(conv_id, id, (m) => {
+      await sync.patchMessage(conv_id, now, (m) => {
         refused = m.p2p?.state === 'rejected'
         return m.p2p ? { ...m, p2p: { ...m.p2p, path, saving: undefined } } : undefined
       })
-      if (refused) await this.rejected(conv_id, id)
+      if (refused) await this.rejected(conv_id, now)
     } catch (e) {
       if (job.archived) {
-        this.jobs.delete(id)
+        this.jobs.delete(job.msg.id)
         this.discard(job.path, id)
         return
       }
@@ -231,7 +241,9 @@ export class DirectFiles {
   /** 别的终端来取：只给自己发的、本机还有的文件，而且对方得是这个会话里的人。 */
   private async serve(from: DirectIdentity, convId: number, msgId: string): Promise<{ path: string; size: number; sha256: string }> {
     const { sync, members } = this.opts
-    const msg = await sync.store.getMessage(convId, msgId)
+    const found = await sync.store.getMessage(convId, msgId)
+    // 换过编号的，对方手里还是原来的编号
+    const msg = found?.p2p ? found : ((await sync.store.listMessages(convId)).find((m) => m.p2p?.was === msgId) ?? found)
     const file = (msg?.content as FileContent | undefined)?.file
     const { path } = msg?.p2p ?? {}
     const sha256 = msg?.p2p?.sha256 ?? file?.sha256

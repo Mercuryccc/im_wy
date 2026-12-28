@@ -17,7 +17,7 @@ export function chatTitle(conv: StoredConversation | undefined): string {
   return conv?.title || NEW_CHAT_TITLE
 }
 
-/** 会话上的最后一条只有摘要要用的内容（回答只有模式和第一个出处），不能当完整的消息用。 */
+/** 会话上的最后一条只有摘要要用的内容（文字只有开头，回答的出处只有第一个，模式和检索范围照原样），不能当完整的消息用。 */
 function lastOf(conv: StoredConversation): StoredMessage | undefined {
   return conv.last_msg as StoredMessage | undefined
 }

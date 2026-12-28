@@ -805,6 +805,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 | 建群 | 每人每分钟 20 次 | 429 `rate_limited` |
 | 转发 | 每人每分钟 20 次；内容合计每分钟 10 MB，发到几个会话就算几份 | 429 `rate_limited` |
 | 历史消息（翻页和按 ID 取合计） | 每人每分钟 600 次 | 429 `rate_limited` |
+| 改群资料、加人、移人、设或取消群管理员、转让群主、退群、解散 | 每人同时进行 6 个 | 429 `rate_limited` |
 | 提醒未读 | 同一条消息 30 分钟 1 次 | 429 `rate_limited`，`retry_after` 为还要等的秒数 |
 
 其他接口没有单独的限额；发消息的限额见 [../ws.md](../ws.md#频率限制)。

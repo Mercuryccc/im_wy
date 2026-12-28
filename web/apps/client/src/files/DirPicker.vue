@@ -4,7 +4,7 @@
  * 在共享的文件夹里时，最上面一级是共享的文件夹本身。
  */
 import { computed, ref, watch } from 'vue'
-import { fileBadge, spaceErrorText, staleCursor } from '@im/core'
+import { fileBadge, plainName, spaceErrorText, staleCursor } from '@im/core'
 import type { SpaceEntry, SpacePathItem } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
@@ -92,14 +92,14 @@ watch(
       <span
         v-if="i === levels.length - 1 && !problem"
         aria-current="location"
-      >{{ item.name }}</span>
+      >{{ plainName(item.name) }}</span>
       <button
         v-else
         type="button"
         class="cb"
         @click="open(item.id)"
       >
-        {{ item.name }}
+        {{ plainName(item.name) }}
       </button>
     </template>
   </nav>
@@ -126,7 +126,7 @@ watch(
         :class="fileBadge(d.name).cls || 'oth'"
         aria-hidden="true"
       >{{ fileBadge(d.name).label }}</span>
-      <span class="ell">{{ d.name }}</span>
+      <span class="ell">{{ plainName(d.name) }}</span>
       <small v-if="d.id === self">就是它自己</small>
       <ImIcon
         v-else-if="d.kind === 'dir'"

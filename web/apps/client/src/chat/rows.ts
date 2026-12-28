@@ -174,12 +174,13 @@ export interface RowContext {
 
 const REJECT_TEXT: Record<string, string> = {
   conv_not_found: '会话已不存在',
-  not_member: '发送时已不在会话里',
+  not_member: '你已不在这个会话里',
   submitter_not_member: '已不在会话里',
   invalid_content: '内容不符合规则',
   cert_unknown: '这台电脑的直连证书无效',
   cert_expired: '这台电脑的直连证书已过期',
   cert_revoked: '这台电脑的直连证书已被吊销',
+  id_conflict: '消息编号被占用',
 }
 
 /** 本人直连消息的投递文字（docs/design/降级状态机.md §5）。 */

@@ -1668,6 +1668,71 @@ func (q *Queries) RecordBytes(ctx context.Context, arg RecordBytesParams) (int64
 	return column_1, err
 }
 
+const scanMessages = `-- name: ScanMessages :many
+SELECT seq, id, sender_kind, sender_id, kind, content_text, created_at, recalled_at
+FROM messages
+WHERE conv_id = ? AND seq > ? AND seq < ?
+ORDER BY seq DESC
+LIMIT ?
+`
+
+type ScanMessagesParams struct {
+	ConvID    int64
+	FromSeq   int64
+	BeforeSeq int64
+	Limit     int32
+}
+
+type ScanMessagesRow struct {
+	Seq         int64
+	ID          []byte
+	SenderKind  string
+	SenderID    int64
+	Kind        string
+	ContentText string
+	CreatedAt   time.Time
+	RecalledAt  sql.NullTime
+}
+
+// 会话内搜索退回 MySQL 时逐条比对用的几列，序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
+// 不取 content：聊天记录的可以有几百 KB，命中的再按 ID 取。
+func (q *Queries) ScanMessages(ctx context.Context, arg ScanMessagesParams) ([]ScanMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, scanMessages,
+		arg.ConvID,
+		arg.FromSeq,
+		arg.BeforeSeq,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScanMessagesRow
+	for rows.Next() {
+		var i ScanMessagesRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.Kind,
+			&i.ContentText,
+			&i.CreatedAt,
+			&i.RecalledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchScope = `-- name: SearchScope :many
 SELECT conv_id, joined_seq FROM conversation_members WHERE user_id = ? AND status = 'active'
 `

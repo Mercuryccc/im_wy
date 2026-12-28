@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"im/server/internal/db"
 	"im/server/internal/es"
@@ -26,6 +28,13 @@ type Service struct {
 	store  *im.Store
 	spaces Spaces // nil 表示没接上文件库
 	log    *slog.Logger
+
+	scans    scans
+	scanTime time.Duration // 一次扫描最多这么久
+
+	mu    sync.Mutex
+	up    bool // Elasticsearch 最近一次查询时能不能用
+	sawAt time.Time
 }
 
 // NewService 返回 Service；x 为 nil 时搜索一律按服务不可用处理。
@@ -33,7 +42,7 @@ func NewService(conn *sql.DB, x *Index, store *im.Store, log *slog.Logger) *Serv
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{q: db.New(conn), x: x, store: store, log: log}
+	return &Service{q: db.New(conn), x: x, store: store, log: log, scanTime: scanTime, scans: scans{busy: map[int64]bool{}, left: make(chan struct{})}}
 }
 
 // Error 是业务错误：HTTP 状态和错误体。
@@ -52,17 +61,21 @@ func invalidFields(fields map[string]string) *Error {
 	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
 }
 
+func tooBroad(suggest []string) *Error {
+	return fail(http.StatusUnprocessableEntity, protocol.CodeSearchTooBroad, "结果过多，请缩小范围", map[string]any{"suggest": suggest})
+}
+
 // query 查一页，把查询的失败转成业务错误；suggest 是结果过多时可以加的筛选。
 func (s *Service) query(ctx context.Context, r request, suggest ...string) (page, error) {
 	var p page
 	err := es.ErrUnavailable
 	if s.x != nil {
 		p, err = s.x.search(ctx, r)
+		s.saw(err)
 	}
 	switch {
 	case errors.Is(err, errTooBroad), errors.Is(err, errNoReply):
-		return p, fmt.Errorf("%w：%w", fail(http.StatusUnprocessableEntity, protocol.CodeSearchTooBroad, "结果过多，请缩小范围",
-			map[string]any{"suggest": suggest}), err)
+		return p, fmt.Errorf("%w：%w", tooBroad(suggest), err)
 	case errors.Is(err, errBadCursor):
 		return p, invalidFields(map[string]string{"cursor": "invalid"})
 	case errors.Is(err, es.ErrUnavailable):
@@ -137,8 +150,11 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 	if err != nil {
 		return nil, invalidFields(map[string]string{"cursor": "invalid"})
 	}
-	if convID != 0 && cur.Seq != 0 { // 上一页是 MySQL 给的，后面的页也从 MySQL 取，才接得上
-		return s.scan(ctx, convID, scope[convID], senderID, cur.Seq, c, r.digest())
+	if convID != 0 && cur.Seq != 0 { // 上一页是 MySQL 给的，后面的页也从 MySQL 取，才接得上；Elasticsearch 已经恢复时从首页重来
+		if s.alive(ctx, r) {
+			return nil, invalidFields(map[string]string{"cursor": "invalid"})
+		}
+		return s.fallback(ctx, userID, convID, scope[convID], senderID, cur.Seq, c, r.digest(), suggest)
 	}
 	p, err := s.query(ctx, r, suggest...)
 	if convID != 0 && (errors.Is(err, es.ErrUnavailable) || errors.Is(err, errNoReply)) {
@@ -147,7 +163,7 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 			return nil, rerr
 		}
 		if ok {
-			return s.scan(ctx, convID, scope[convID], senderID, before, c, r.digest())
+			return s.fallback(ctx, userID, convID, scope[convID], senderID, before, c, r.digest(), suggest)
 		}
 	}
 	if err != nil {

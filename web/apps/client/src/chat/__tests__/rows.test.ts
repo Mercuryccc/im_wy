@@ -244,6 +244,8 @@ describe('直连消息', () => {
     for (const type of ['direct', 'group', 'self']) expect(status(type, {}, true)).toBe('待补传到服务器')
     expect(status('direct', { refused: [{ ...ack(21), code: 'not_contact' }] }, true)).toBe('待补传到服务器')
     expect(status('direct', { state: 'rejected', reason: 'cert_revoked' }, true)).toBe('未能存档：这台电脑的直连证书已被吊销')
+    expect(status('direct', { state: 'rejected', reason: 'not_member' }, true)).toBe('未能存档：你已不在这个会话里')
+    expect(status('direct', { state: 'rejected', reason: 'id_conflict' }, true)).toBe('未能存档：消息编号被占用')
     expect(status('direct', { state: 'archived', acks: [ack(21)] })).toBeUndefined()
   })
 
