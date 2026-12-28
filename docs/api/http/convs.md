@@ -545,7 +545,7 @@ Content-Type: application/json
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `before_seq` | number | 否 | 返回 seq 小于它的消息；不传表示从本人可见的最新一条开始 |
-| `limit` | number | 否 | 本页最多条数，默认 50，最大 200 |
+| `limit` | number | 否 | 本页最多条数，默认 50，最大 200。一页编码后超过约 1 MB 时提前截断，至少有一条，还有没有以 `has_more` 为准 |
 | `msg_ids` | string | 否 | 按消息 ID 取，逗号分隔，最多 50 个；传了它就不能再传 `before_seq`、`limit` |
 
 响应 200：

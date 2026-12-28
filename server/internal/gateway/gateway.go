@@ -29,7 +29,9 @@ const (
 	maxDeviceID    = 64               // 服务端发的都是 36 个字符
 	readLimit      = 1 << 20          // 客户端单帧上限 1 MB，超过时 coder/websocket 以 1009 关闭
 	outQueue       = 256              // 每条连接待写出的帧；满了说明客户端读得太慢，断开
+	maxQueued      = 16 << 20         // 每条连接待写出的帧共多少字节；已经超过时再有新的就断开
 	writeTimeout   = 10 * time.Second // 写一帧的超时
+	closeGrace     = 5 * time.Second  // 安排关闭以后最多再等多久，到时没有关好就强行断开
 	authCheckLimit = 5 * time.Second  // 校验 auth 帧（查库、查版本）的超时
 	requestTimeout = 30 * time.Second // 处理一个请求帧的超时
 	maxInflight    = 8                // 每条连接同时处理的无序请求帧
@@ -109,6 +111,7 @@ type Server struct {
 	authTimeout time.Duration
 	idleTimeout time.Duration
 	orgWindow   time.Duration
+	grace       time.Duration // closeGrace；用例里改短
 	handlers    map[string]handler
 
 	recallWindow func(ctx context.Context) (int, error)
@@ -126,7 +129,7 @@ type Server struct {
 // New 返回 Server。
 func New(cfg Config) *Server {
 	s := &Server{auth: cfg.Auth, presence: cfg.Presence, log: cfg.Log, now: cfg.Now,
-		authTimeout: cfg.AuthTimeout, idleTimeout: cfg.IdleTimeout, orgWindow: cfg.OrgWindow,
+		authTimeout: cfg.AuthTimeout, idleTimeout: cfg.IdleTimeout, orgWindow: cfg.OrgWindow, grace: closeGrace,
 		recallWindow: cfg.RecallWindow, handlers: map[string]handler{}, devices: map[string]*Conn{}, users: map[int64]map[*Conn]bool{},
 		watchers: map[int64]map[*Conn]bool{}}
 	if s.log == nil {
@@ -185,7 +188,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, peer Peer) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	c := s.authenticate(ctx, ws, peer)
+	c := s.authenticate(ctx, cancel, ws, peer)
 	if c == nil {
 		return
 	}
@@ -203,6 +206,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, peer Peer) {
 		}
 		idle.Reset(s.idleTimeout)
 		switch {
+		case c.leaving(): // 已经下线：只等对方的关闭帧，收到的请求不再处理
 		case f.T == protocol.FramePing:
 			c.send(pongFrame)
 			c.heartbeat(ctx)
@@ -229,8 +233,8 @@ func readFrame(ctx context.Context, ws *websocket.Conn) (protocol.Frame, bool) {
 	return f, true
 }
 
-// authenticate 等第一帧 auth；成功时登记连接并把 auth 响应排进写队列，失败时回错误响应后断开。
-func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer) *Conn {
+// authenticate 等第一帧 auth；成功时登记连接、准备好 auth 响应，失败时回错误响应后断开。drop 取消 ctx。
+func (s *Server) authenticate(ctx context.Context, drop context.CancelFunc, ws *websocket.Conn, peer Peer) *Conn {
 	timer := time.AfterFunc(s.authTimeout, func() { _ = ws.Close(protocol.WSCloseUnauthenticated, "auth timeout") })
 	defer timer.Stop()
 	f, ok := readFrame(ctx, ws)
@@ -251,12 +255,18 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 	}
 	timer.Stop()
 
-	c := newConn(s, ws, id)
+	c := newConn(s, ws, id, drop)
 	s.recallMu.RLock()
-	recall := s.currentRecall(ctx)
+	c.hello = okFrame(f.ID, protocol.WSAuthResponse{
+		UserID:       id.UserID,
+		ServerTime:   s.now().UTC().Truncate(time.Millisecond),
+		PingInterval: int(PingInterval / time.Second),
+		IdleTimeout:  int(s.idleTimeout / time.Second),
+		RecallWindow: s.currentRecall(ctx),
+	})
 	s.mu.Lock()
 	if old := s.devices[id.DeviceID]; old != nil {
-		old.closeAfterLocked(protocol.WSCloseReplaced, "replaced")
+		old.endLocked(nil, protocol.WSCloseReplaced, "replaced")
 		s.removeLocked(old)
 	}
 	s.devices[id.DeviceID] = c
@@ -264,17 +274,10 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 		s.users[id.UserID] = map[*Conn]bool{}
 	}
 	s.users[id.UserID][c] = true
-	c.pushLocked(okFrame(f.ID, protocol.WSAuthResponse{
-		UserID:       id.UserID,
-		ServerTime:   s.now().UTC().Truncate(time.Millisecond),
-		PingInterval: int(PingInterval / time.Second),
-		IdleTimeout:  int(s.idleTimeout / time.Second),
-		RecallWindow: recall,
-	}))
 	s.mu.Unlock()
 	s.recallMu.RUnlock()
 	// 登记以后再查一次：上次校验以后、登记以前被下线的，Kick 找不到这条连接。下线都是先吊销会话再 Kick，
-	// 所以在登记以前 Kick 的，这里一定查得到已经吊销。这时写循环、读循环都还没有开始，排好的 auth 响应没有写出。
+	// 所以在登记以前 Kick 的，这里一定查得到已经吊销。这时写循环、读循环都还没有开始，auth 响应没有写出。
 	if _, ok := s.verify(ctx, ws, f.ID, req, peer); !ok {
 		s.detach(c)
 		return nil
@@ -367,7 +370,7 @@ func (s *Server) removeLocked(c *Conn) {
 	}
 }
 
-// Shutdown 停止接受新连接，已有连接以 1001 关闭，等它们结束或 ctx 到期。用于 http.Server.RegisterOnShutdown。
+// Shutdown 停止接受新连接，已有连接写完排着的帧后以 1001 关闭（最多 closeGrace），等它们结束或 ctx 到期。用于 http.Server.RegisterOnShutdown。
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	s.closed = true

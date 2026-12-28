@@ -48,8 +48,8 @@ type Accounts interface {
 type Gateway interface {
 	Online(deviceID string) bool
 	OnlineDevices() []gateway.Identity
-	PushDevices(deviceIDs []string, t string, d any)
-	Close(deviceID string, code int, reason string)
+	// CloseWith 推送内容为 event 的 event.push，随后以 code 断开该终端。
+	CloseWith(deviceID string, event any, code int, reason string)
 	// RecallWindowChanged 在撤回时限改了并提交以后，把现在的值推给全部在线终端。
 	RecallWindowChanged(ctx context.Context)
 }

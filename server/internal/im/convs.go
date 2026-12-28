@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"im/server/internal/gateway"
@@ -21,6 +22,9 @@ func (s *Service) handleSyncConvs(ctx context.Context, c *gateway.Conn, _ json.R
 // SyncConvs 返回本人的会话，按置顶优先、最后一条消息时间倒序。含已离开的群；不含还没有消息的单聊、应用会话和
 // 文件传输助手，也不含从列表移除后没有新消息的会话。
 func (s *Service) SyncConvs(ctx context.Context, userID int64) (*protocol.SyncConvsResponse, error) {
+	if err := s.rateLimit(ctx, "sync.convs", strconv.FormatInt(userID, 10), limitSyncConvs, "请求得太快了，请稍后再试"); err != nil {
+		return nil, err
+	}
 	items, err := s.store.UserConvs(ctx, userID)
 	if err != nil {
 		return nil, err
