@@ -41,7 +41,7 @@ interface Crl {
 }
 
 export interface CachedMembers {
-  /** 发请求的时刻。 */
+  /** 发请求的时刻；0 是知道成员变了、还没取到新的。 */
   at: number
   /** 发请求时会话的 max_seq：不大于它的成员变化都在里面了。 */
   seq?: number
@@ -222,7 +222,8 @@ export class Trust {
   async membersOf(convId: number): Promise<CachedMembers | undefined> {
     let list = this.members.get(convId)
     if (!list) {
-      list = (await this.opts.store.getMeta(membersKey(convId))) as CachedMembers | undefined
+      const saved = (await this.opts.store.getMeta(membersKey(convId))) as CachedMembers | undefined
+      list = this.members.get(convId) ?? saved // 读的时候可能已经取到新的：不能用旧的盖掉
       if (list) this.members.set(convId, list)
     }
     return list
@@ -248,7 +249,18 @@ export class Trust {
     const want = Math.max(seq, this.missing.get(convId) ?? 0)
     this.missing.delete(convId)
     this.missing = new Map([[convId, want], ...this.missing])
+    void this.outdate(convId, want).catch((e: unknown) => console.error('记下名单过期失败', e))
     void this.fill()
+  }
+
+  /** missing 只在内存里：存下的那份标成过期，没取到就退出了的，下次打开、上线后照样会取。 */
+  private async outdate(convId: number, want: number): Promise<void> {
+    const cached = await this.membersOf(convId)
+    if (this.stopped || !cached?.at || (cached.seq ?? 0) >= want) return
+    if (this.members.get(convId) !== cached) return // 刚取到了新的
+    const old = { ...cached, at: 0 }
+    this.members.set(convId, old)
+    await this.opts.store.putMeta(membersKey(convId), old)
   }
 
   /** 上线后检查全部群：没存过的先取，再取超过一天的、人数对不上的。 */

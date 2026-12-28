@@ -227,6 +227,47 @@ describe('群成员名单', () => {
     trust.stop()
   })
 
+  it('成员变了、名单没取到就退出：再打开、上线后取一次，取到以后不再取', async () => {
+    const { trust, members, make, store, asked } = await online(groups(1, 1))
+    await trust.fillMembers(groups(1, 1))
+    members.mockRejectedValue(new Error('忙'))
+    await store.putConversation({ id: 1, max_seq: 1 })
+    trust.wantMembers(1, 1)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(asked()).toEqual([1, 1, 1])
+    trust.stop()
+    members.mockClear()
+    members.mockResolvedValue({ items: [{ user: { id: 17, display_name: '' }, role: 'member' }] })
+    for (const times of [1, 1]) {
+      const again = make()
+      await again.load(self)
+      again.setOnline(true)
+      await again.fillMembers(await store.listConversations())
+      expect(members).toHaveBeenCalledTimes(times)
+      expect((await again.membersOf(1))?.items.map((m) => m.id)).toEqual([17])
+      again.stop()
+    }
+  })
+
+  it('标成过期时正好取到了新的：不盖掉', async () => {
+    const { trust, store } = await online([])
+    const get = store.getMeta.bind(store)
+    let release = (): void => undefined
+    await store.putMeta('p2p.members.7', { at: NOW - 1000, seq: 0, items: [{ id: 9, role: 'member', name: '' }] })
+    store.getMeta = async (key) => {
+      const saved = await get(key)
+      await new Promise<void>((r) => (release = r))
+      return saved
+    }
+    trust.setOnline(false)
+    trust.wantMembers(7, 1)
+    await trust.putMembers(7, { items: [{ user: { id: 17, display_name: '' }, role: 'member' }] } as never, trust.askMembers(1))
+    release()
+    await vi.advanceTimersByTimeAsync(10)
+    for (const list of [await trust.membersOf(7), await get('p2p.members.7')]) expect(list).toMatchObject({ at: NOW, items: [{ id: 17 }] })
+    trust.stop()
+  })
+
   /** 甲：打开群时取的，成员变化之前发出；乙：知道成员变了以后排队取的。乙的响应由用例给。 */
   async function twice() {
     const all = await online(groups(1, 1))
