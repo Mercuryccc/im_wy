@@ -7,158 +7,310 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // 汇总 outage.js 的记录：逐个停掉依赖服务时，各种功能受不受影响、恢复后多久好，确认过的消息丢没丢。
+// 应当怎样见 README.md。
 
-// recoverMax 是服务能用以后，各种功能最晚多久要恢复。
-const recoverMax = 30 * time.Second
+const (
+	// recoverMax 是服务能用以后，各种功能最晚多久要恢复。需求没有写，是这里自己定的。
+	recoverMax = 30 * time.Second
+	sendMax    = time.Second // 停别的服务时，发消息的 P95
+	slowMax    = time.Second // 停着时能用的功能，P95 比停之前最多慢这么多
+)
 
-// cut 是停一个依赖服务：停掉、发出启动命令、服务自己能用、这一段结束的时刻，毫秒。
-// may 是按接口文档停着时可以不能用的功能，其余的应当照常、终端也不断线；停 MySQL 是“全部”。
+// functions 是要试的功能，少了哪一种都不算测过。
+var functions = []string{"发消息", "新建连接", "对账、上报已读", "登录", "通讯录", "上传图片", "下载文件", "申请下载票据",
+	"会话内搜索", "全局搜索", "AI写作", "AI查结果", "就绪检查"}
+
+// cut 是停一个依赖服务：停掉、发出启动命令、服务自己能用、这一段结束的时刻，毫秒；up 是 0 表示一直没起来。
 type cut struct {
-	name                   string
-	may                    []string
+	name string
+	all  bool // 什么都可以不能用，停 MySQL 时
+	// may 是停着时应当不能用的功能，和应有的错误：必须出现过，也不能是别的错误。其余的应当照常。
+	may                    map[string]string
 	stopped, start, up, to int64
 }
 
 // try 是把一种功能试一次。
 type try struct {
-	name     string
 	from, to int64
 	why      string // 没成的原因
 }
 
-type outageLog struct {
-	Events                        [][4]any `json:"events"`
+// terminal 是一个聊天终端的记录；试别的功能的只有 Events。
+type terminal struct {
+	Chat                          bool     `json:"chat"`
+	Events                        [][4]any `json:"events"` // 功能、开始的时刻、用了几毫秒、没成的原因
 	Sent, Acked, Expected, Pushed int
-	Down                          []int64 // 断线的时刻
+	Down                          []int64 `json:"down"` // 断线的时刻
 }
 
-// outageReport 的 stored 是这段时间数据库里多出来的消息条数。
-func outageReport(k6Log, cutsFile string, stored int, to io.Writer) error {
-	cuts, err := readCuts(cutsFile)
-	if err != nil {
+type outageReport struct {
+	cuts  []cut
+	chats []terminal
+	tries map[string][]try
+	to    io.Writer
+	bad   []string
+}
+
+func (r *outageReport) print(format string, args ...any) { _, _ = fmt.Fprintf(r.to, format, args...) }
+
+func (r *outageReport) fail(format string, args ...any) {
+	r.bad = append(r.bad, fmt.Sprintf(format, args...))
+}
+
+// reportOutage 对着停和恢复的时刻汇总 k6 的输出。stored 是这段时间数据库里多出来的消息条数，terminals 是应有多少个聊天终端。
+func reportOutage(k6Log, cutsFile string, stored, terminals int, to io.Writer) error {
+	r := &outageReport{tries: map[string][]try{}, to: to}
+	var err error
+	if r.cuts, err = readCuts(cutsFile); err != nil {
 		return err
 	}
-	log, err := os.ReadFile(k6Log)
-	if err != nil {
+	if err := r.read(k6Log); err != nil {
 		return err
 	}
-	var sum outageLog
-	var names []string
-	tries := map[string][]try{}
-	for s := range strings.Lines(string(log)) {
-		if !strings.HasPrefix(s, `{"events"`) {
-			continue
-		}
-		var one outageLog
-		if err := json.Unmarshal([]byte(s), &one); err != nil {
-			return fmt.Errorf("k6 的输出读不出来：%w", err)
-		}
-		sum.Sent, sum.Acked, sum.Expected, sum.Pushed = sum.Sent+one.Sent, sum.Acked+one.Acked, sum.Expected+one.Expected, sum.Pushed+one.Pushed
-		sum.Down = append(sum.Down, one.Down...)
-		for _, e := range one.Events {
-			name, at, ms, why := e[0].(string), int64(e[1].(float64)), int64(e[2].(float64)), e[3].(string)
-			if tries[name] == nil {
-				names = append(names, name)
-			}
-			tries[name] = append(tries[name], try{name, at, at + ms, why})
+	if len(r.chats) != terminals {
+		r.fail("只有 %d 个终端留下记录，应当有 %d 个", len(r.chats), terminals)
+	}
+	for _, name := range functions {
+		if i := slices.IndexFunc(r.tries[name], func(t try) bool { return t.why != "" && t.to < r.cuts[0].stopped }); i >= 0 {
+			r.fail("还没停服务时“%s”就失败过（%s）", name, r.tries[name][i].why)
 		}
 	}
-	if len(names) == 0 {
-		return errors.New("k6 没有留下记录")
+	for _, c := range r.cuts {
+		r.cut(c)
 	}
-	slices.Sort(names)
-	var bad []string
-	for _, name := range names {
-		for _, t := range tries[name] {
-			if t.why != "" && t.to < cuts[0].stopped {
-				bad = append(bad, fmt.Sprintf("还没停服务时“%s”就失败过（%s）", name, t.why))
-				break
-			}
-		}
+	if lines, times := r.down(func(at int64) bool {
+		return !slices.ContainsFunc(r.cuts, func(c cut) bool { return at >= c.stopped && at < c.to })
+	}); times > 0 {
+		r.fail("没停服务的时候有 %d 个终端断线，共 %d 次", lines, times)
 	}
-	for _, c := range cuts {
-		_, _ = fmt.Fprintf(to, "\n**停 %s**：停了 %.0f 秒，发出启动命令后 %.1f 秒服务自己能用。这段时间有 %d 个终端断线。\n\n", c.name,
-			float64(c.start-c.stopped)/1000, float64(c.up-c.start)/1000, count(sum.Down, c.stopped, c.to))
-		_, _ = fmt.Fprint(to, "| 功能 | 停着时试了几次 | 没成 | 最长 | 没成的原因 | 服务能用后多久全好 |\n| --- | --- | --- | --- | --- | --- |\n")
-		for _, name := range names {
-			line, failed, back := c.line(tries[name])
-			_, _ = fmt.Fprintf(to, "| %s | %s |\n", name, line)
-			if back > recoverMax {
-				bad = append(bad, fmt.Sprintf("%s 恢复后，“%s”没有在 %.0f 秒内好", c.name, name, recoverMax.Seconds()))
-			}
-			if (failed > 0 || back > 0) && !c.all() && !slices.Contains(c.may, name) {
-				bad = append(bad, fmt.Sprintf("停 %s 影响了“%s”，按文档应当照常", c.name, name))
-			}
-		}
-		if n := count(sum.Down, c.stopped, c.to); !c.all() && n > 0 {
-			bad = append(bad, fmt.Sprintf("停 %s 时有 %d 个终端断线", c.name, n))
-		}
+	r.messages(stored)
+	for _, b := range r.bad {
+		r.print("- **%s**\n", b)
 	}
-	_, _ = fmt.Fprintf(to, "\n- 发出 %d 条消息，最后都确认的 %d 条；数据库里 %d 条；按成员应收到推送 %d 次，实际 %d 次\n", sum.Sent, sum.Acked, stored, sum.Expected, sum.Pushed)
-	if sum.Acked != sum.Sent {
-		bad = append(bad, fmt.Sprintf("有 %d 条消息到最后也没有确认", sum.Sent-sum.Acked))
-	}
-	if stored != sum.Acked {
-		bad = append(bad, "确认过的和数据库里的条数不一样，丢了或者存重了")
-	}
-	for _, b := range bad {
-		_, _ = fmt.Fprintln(to, "- **"+b+"**")
-	}
-	if len(bad) > 0 {
+	if len(r.bad) > 0 {
 		return errors.New("和要求对不上")
 	}
 	return nil
 }
 
-func (c cut) all() bool { return slices.Contains(c.may, "全部") }
-
-func count(at []int64, from, to int64) (n int) {
-	for _, x := range at {
-		if x >= from && x < to {
-			n++
+func (r *outageReport) read(k6Log string) error {
+	log, err := os.ReadFile(k6Log)
+	if err != nil {
+		return err
+	}
+	for s := range strings.Lines(string(log)) {
+		if !strings.HasPrefix(s, "{") || !strings.Contains(s, `"events"`) {
+			continue
+		}
+		var one terminal
+		if err := json.Unmarshal([]byte(s), &one); err != nil {
+			return fmt.Errorf("k6 的输出读不出来：%w", err)
+		}
+		if one.Chat {
+			r.chats = append(r.chats, one)
+		}
+		for _, e := range one.Events {
+			name, at, ms, why := e[0].(string), int64(e[1].(float64)), int64(e[2].(float64)), e[3].(string)
+			r.tries[name] = append(r.tries[name], try{at, at + ms, why})
 		}
 	}
-	return n
+	if len(r.tries) == 0 {
+		return errors.New("k6 没有留下记录")
+	}
+	return nil
 }
 
-// line 汇总一种功能在这一段里的情况。停着时算到服务自己能用为止，含停掉那一刻正在做的；back 是服务能用以后最后一次失败结束的时刻。
-func (c cut) line(tries []try) (line string, failed int, back time.Duration) {
-	n, longest := 0, int64(0)
-	reasons := map[string]int{}
-	for _, t := range tries {
+// down 数断线：几个终端，共几次。
+func (r *outageReport) down(when func(at int64) bool) (lines, times int) {
+	for _, t := range r.chats {
+		n := 0
+		for _, at := range t.Down {
+			if when(at) {
+				n++
+			}
+		}
+		lines, times = lines+min(n, 1), times+n
+	}
+	return lines, times
+}
+
+func (r *outageReport) cut(c cut) {
+	r.print("\n**停 %s**：停了 %.0f 秒，", c.name, float64(c.start-c.stopped)/1000)
+	if c.up == 0 {
+		r.print("发出启动命令后**一直没有起来**。")
+		r.fail("%s 没有起来，后面的没有再停", c.name)
+		c.up = c.to
+	} else {
+		r.print("发出启动命令后 %.1f 秒服务自己能用。", float64(c.up-c.start)/1000)
+		if left := time.Duration(c.to-c.up) * time.Millisecond; left < recoverMax {
+			r.fail("%s 能用以后只看了 %.0f 秒，没有测到恢复", c.name, left.Seconds())
+		}
+	}
+	lines, times := r.down(func(at int64) bool { return at >= c.stopped && at < c.to })
+	r.print("这段时间有 %d 个终端断线，共 %d 次。\n\n", lines, times)
+	from := c.stopped
+	if c.all {
+		from = c.up
+	}
+	if lines, times = r.down(func(at int64) bool { return at >= from && at < c.to }); times > 0 {
+		r.fail("停 %s 时不该断线，有 %d 个终端断了 %d 次", c.name, lines, times)
+	}
+	r.print("| 功能 | 停着时试了几次 | 没成（含降级） | P95（停之前） | 停着时没成的原因 | 恢复后没成的 | 服务能用后多久全好 |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, name := range functions {
+		r.function(c, name)
+	}
+}
+
+// function 汇总一种功能在这一段里的情况。停着时算到服务自己能用为止，含停掉那一刻正在做的。
+func (r *outageReport) function(c cut, name string) {
+	want, may := c.may[name]
+	var before, took []time.Duration
+	during, after := reasons{since: c.stopped}, reasons{since: c.up}
+	var last try
+	n, back := 0, time.Duration(0)
+	for _, t := range r.tries[name] {
+		used := time.Duration(t.to-t.from) * time.Millisecond
+		if t.to < r.cuts[0].stopped && t.why == "" {
+			before = append(before, used)
+		}
 		if t.to < c.stopped || t.from >= c.to {
 			continue
 		}
+		if t.from >= last.from {
+			last = t
+		}
 		if t.from < c.up {
 			n++
-			longest = max(longest, t.to-t.from)
-			if t.why != "" {
-				failed++
-				reasons[t.why]++
+			if t.why == "" {
+				took = append(took, used)
 			}
 		}
-		if t.why != "" {
-			back = max(back, time.Duration(t.to-c.up)*time.Millisecond)
+		if t.why == "" {
+			continue
+		}
+		back = max(back, time.Duration(t.to-c.up)*time.Millisecond)
+		if t.from < c.up {
+			during.add(t)
+		} else {
+			after.add(t)
 		}
 	}
-	why := make([]string, 0, len(reasons))
-	for r, k := range reasons {
-		why = append(why, fmt.Sprintf("%s ×%d", r, k))
-	}
-	slices.Sort(why)
-	good := "不受影响"
-	if failed > 0 || back > 0 {
+	failed, good := during.n+after.n, "不受影响"
+	if failed > 0 {
 		good = fmt.Sprintf("%.1f 秒", back.Seconds())
 	}
-	return fmt.Sprintf("%d | %d | %.1f 秒 | %s | %s", n, failed, float64(longest)/1000, strings.Join(why, "，"), good), failed, back
+	if n == 0 {
+		good = "**没有测到**"
+	}
+	r.print("| %s | %d | %d | %s（%s） | %s | %s | %s |\n", name, n, during.n, p95(took), p95(before), &during, &after, good)
+
+	switch {
+	case n == 0:
+		r.fail("停 %s 时“%s”一次也没有试到", c.name, name)
+	case back > recoverMax:
+		r.fail("%s 恢复后，“%s”没有在 %.0f 秒内好", c.name, name, recoverMax.Seconds())
+	case last.why != "":
+		r.fail("停 %s 这一段的最后一次“%s”还是没成", c.name, name)
+	}
+	if may && n > 0 && !during.has(want) {
+		r.fail("停 %s 时“%s”应当返回“%s”，没有出现", c.name, name, want)
+	}
+	if c.all {
+		return
+	}
+	if may {
+		if other := during.other(want); other != "" {
+			r.fail("停 %s 时“%s”应当返回“%s”，还出现了“%s”", c.name, name, want, other)
+		}
+		return
+	}
+	if failed > 0 {
+		r.fail("停 %s 影响了“%s”，按文档应当照常", c.name, name)
+	}
+	if name == "发消息" && quantile(took, 0.95) >= sendMax {
+		r.fail("停 %s 时发消息的 P95 不小于 %.0f 秒", c.name, sendMax.Seconds())
+	}
+	if len(took) > 0 && quantile(took, 0.95) > quantile(before, 0.95)+slowMax {
+		r.fail("停 %s 时“%s”比停之前慢了 %.0f 秒以上", c.name, name, slowMax.Seconds())
+	}
 }
 
-// readCuts 读 outage.sh 记下的时刻：每行“名称 可以不能用的功能，用 / 分开 停掉 启动 能用 结束”。
+func p95(d []time.Duration) string {
+	if len(d) == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%.2f 秒", quantile(d, 0.95).Seconds())
+}
+
+// reasons 按原因数没成的，记下每种第一次和最后一次是 since 之后多少毫秒。
+type reasons struct {
+	since int64
+	n     int
+	list  []reason
+}
+
+type reason struct {
+	why         string
+	n           int
+	first, last int64
+}
+
+func (r *reasons) add(t try) {
+	r.n++
+	at := t.to - r.since
+	i := slices.IndexFunc(r.list, func(x reason) bool { return x.why == t.why })
+	if i < 0 {
+		r.list = append(r.list, reason{t.why, 1, at, at})
+		return
+	}
+	x := &r.list[i]
+	x.n, x.first, x.last = x.n+1, min(x.first, at), max(x.last, at)
+}
+
+func (r *reasons) has(why string) bool {
+	return slices.ContainsFunc(r.list, func(x reason) bool { return x.why == why })
+}
+
+func (r *reasons) other(why string) string {
+	for _, x := range r.list {
+		if x.why != why {
+			return x.why
+		}
+	}
+	return ""
+}
+
+func (r *reasons) String() string {
+	var out []string
+	for _, x := range r.list {
+		out = append(out, fmt.Sprintf("%s ×%d，第 %.1f–%.1f 秒", x.why, x.n, float64(x.first)/1000, float64(x.last)/1000))
+	}
+	return strings.Join(out, "；")
+}
+
+// messages 核对消息：发出的都确认了，确认的和数据库里的一样多。
+func (r *outageReport) messages(stored int) {
+	sent, acked, expected, pushed := 0, 0, 0, 0
+	for _, t := range r.chats {
+		sent, acked, expected, pushed = sent+t.Sent, acked+t.Acked, expected+t.Expected, pushed+t.Pushed
+	}
+	r.print("\n- 发出 %d 条消息，最后都确认的 %d 条；数据库里 %d 条；按成员应收到推送 %d 次，实际 %d 次\n", sent, acked, stored, expected, pushed)
+	if acked != sent {
+		r.fail("有 %d 条消息到最后也没有确认", sent-acked)
+	}
+	if stored != acked {
+		r.fail("确认过的和数据库里的条数不一样，丢了或者存重了")
+	}
+}
+
+// readCuts 读 outage.sh 记下的时刻，每行用制表符分开：名称、应当不能用的“功能=错误”（用 / 分开，“全部”是什么都可以不能用）、
+// 停掉、启动、能用、结束。
 func readCuts(path string) ([]cut, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -166,12 +318,23 @@ func readCuts(path string) ([]cut, error) {
 	}
 	var out []cut
 	for line := range strings.Lines(string(data)) {
-		var c cut
-		var may string
-		if _, err := fmt.Sscan(line, &c.name, &may, &c.stopped, &c.start, &c.up, &c.to); err != nil {
-			return nil, fmt.Errorf("停服务的记录 %q：%w", line, err)
+		f := strings.Split(strings.TrimSpace(line), "\t")
+		if len(f) != 6 {
+			return nil, fmt.Errorf("停服务的记录 %q 不对", line)
 		}
-		c.may = strings.Split(may, "/")
+		c := cut{name: f[0], may: map[string]string{}}
+		for _, s := range strings.Split(f[1], "/") {
+			if name, why, ok := strings.Cut(s, "="); ok {
+				c.may[name] = why
+			} else {
+				c.all = c.all || s == "全部"
+			}
+		}
+		for i, to := range []*int64{&c.stopped, &c.start, &c.up, &c.to} {
+			if *to, err = strconv.ParseInt(f[i+2], 10, 64); err != nil {
+				return nil, fmt.Errorf("停服务的记录 %q：%w", line, err)
+			}
+		}
 		out = append(out, c)
 	}
 	if len(out) == 0 {
