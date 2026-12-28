@@ -117,10 +117,10 @@ func TestAuditLogs(t *testing.T) {
 	// 只给 q 时只查最近 30 天：把时钟拨后 2 天，30 天前的第 1 条就查不到了，加了其他条件仍能查到。
 	adminLocked(s, func() { s.now = func() time.Time { return time.Now().Add(2 * 24 * time.Hour) } })
 	sys = adminToken(t, srv, "IT0021") // 原来的访问令牌按新时钟已过期
-	if got := auditIDs(auditGet(t, srv, sys, "?q="+url.QueryEscape("通过 吴昊")).Items); len(got) != 0 {
+	if got := auditIDs(auditGet(t, srv, sys, "?q="+url.QueryEscape("通过吴昊")).Items); len(got) != 0 {
 		t.Fatalf("q only = %v", got)
 	}
-	if got := auditIDs(auditGet(t, srv, sys, "?q="+url.QueryEscape("通过 吴昊")+"&actor_role=dept_admin").Items); !slices.Equal(got, []int64{1}) {
+	if got := auditIDs(auditGet(t, srv, sys, "?q="+url.QueryEscape("通过吴昊")+"&actor_role=dept_admin").Items); !slices.Equal(got, []int64{1}) {
 		t.Fatalf("q + role = %v", got)
 	}
 
@@ -146,7 +146,7 @@ func TestAuditHashChain(t *testing.T) {
 	adminLocked(s, func() {
 		rec := s.auditDB().logs[0]
 		content := `[1,"` + rec.entry.At.UTC().Format("2006-01-02T15:04:05") + `.000000Z","dept_admin",21,"admin.registration.approve",` +
-			`"registration:7000","吴昊（IT0019）","通过 吴昊（IT0019） 的注册申请",{"dept_id":33,"name":"吴昊","user_id":19,"username":"IT0019"},"10.10.20.22"]`
+			`"registration:7000","吴昊（IT0019）","通过吴昊（IT0019）的注册申请",{"dept_id":33,"name":"吴昊","user_id":19,"username":"IT0019"},"10.10.20.22"]`
 		sum := sha256.Sum256([]byte(auditZeroHash + "\n" + content))
 		if rec.prevHash != auditZeroHash || rec.hash != hex.EncodeToString(sum[:]) {
 			t.Errorf("hash of #1: got %s, content %s", rec.hash, auditContent(rec.entry))

@@ -61,7 +61,7 @@ func (s *Service) ResetPassword(ctx context.Context, a *Actor, userID int64) (*p
 			return err
 		}
 		done = func() { out.Done(true) }
-		x.log(entry{action: "admin.user.reset_password", target: p.target(), label: p.label(), summary: "重置 " + p.label() + " 的密码",
+		x.log(entry{action: "admin.user.reset_password", target: p.target(), label: p.label(), summary: "重置" + p.label() + "的密码",
 			detail: map[string]any{"revoked_devices": len(out.Devices)}})
 		return nil
 	})
@@ -82,7 +82,7 @@ func (h *Handler) unlockUser(c *gin.Context, a *Actor) (int, any, error) {
 		if !p.locked(x.now) {
 			return nil // 没有锁定：不写日志
 		}
-		x.log(entry{action: "admin.user.unlock", target: p.target(), label: p.label(), summary: "解除 " + p.label() + " 的锁定"})
+		x.log(entry{action: "admin.user.unlock", target: p.target(), label: p.label(), summary: "解除" + p.label() + "的锁定"})
 		return x.q.UnlockUser(ctx, db.UnlockUserParams{UpdatedAt: x.now, ID: p.ID})
 	})
 }

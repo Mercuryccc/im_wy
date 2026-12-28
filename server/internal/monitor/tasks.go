@@ -57,14 +57,14 @@ func (s *Service) DeadTasks(ctx context.Context, q protocol.MonitorDeadTaskListR
 
 // Requeue 把死信按原来的任务重新投递。
 func (s *Service) Requeue(ctx context.Context, a Actor, req protocol.MonitorDeadTaskActionRequest) (any, error) {
-	return s.handleDead(ctx, a, req, "admin.dead_task.requeue", "重新投递死信", func(act task.DeadAction) (int, int, error) {
+	return s.handleDead(ctx, a, req, "admin.dead_task.requeue", "重新投递失败的后台任务", func(act task.DeadAction) (int, int, error) {
 		return task.Requeue(ctx, s.DB, s.Topology, s.Registry, act, a.UserID, s.Now())
 	})
 }
 
 // Discard 放弃死信，只标记，不再处理。
 func (s *Service) Discard(ctx context.Context, a Actor, req protocol.MonitorDeadTaskActionRequest) (any, error) {
-	return s.handleDead(ctx, a, req, "admin.dead_task.discard", "放弃死信", func(act task.DeadAction) (int, int, error) {
+	return s.handleDead(ctx, a, req, "admin.dead_task.discard", "放弃失败的后台任务", func(act task.DeadAction) (int, int, error) {
 		return task.Discard(ctx, s.DB, act, a.UserID, s.Now())
 	})
 }
@@ -102,7 +102,7 @@ func (s *Service) handleDead(ctx context.Context, a Actor, req protocol.MonitorD
 	if resp.Done > 0 || failed == nil { // 中途出错时，前面几批已经生效，照样记日志
 		detail["done"], detail["skipped"] = resp.Done, resp.Skipped
 		s.Auditor.Record(ctx, auth.AuditEntry{Action: action, ActorID: a.UserID, Role: protocol.AuditActorSysadmin, IP: a.IP,
-			Summary: fmt.Sprintf("%s %d 条", what, resp.Done), Detail: detail})
+			Summary: fmt.Sprintf("%s %d 个", what, resp.Done), Detail: detail})
 		s.Kick()
 	}
 	if failed != nil {

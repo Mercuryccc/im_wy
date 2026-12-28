@@ -36,7 +36,7 @@ func TestLogFilters(t *testing.T) {
 	}{
 		{40 * 24 * time.Hour, auth.AuditEntry{Action: "admin.user.disable", ActorID: wang, Role: "sysadmin", Target: "user:17", TargetLabel: "张伟（IT0012）", Summary: "禁用账号 张伟（IT0012）", IP: "10.0.0.1"}},
 		{10 * 24 * time.Hour, auth.AuditEntry{Action: "admin.user.enable", ActorID: li, Role: "dept_admin", Target: "user:17", TargetLabel: "张伟（IT0012）", Summary: "恢复账号", IP: "10.0.0.2"}},
-		{5 * time.Hour, auth.AuditEntry{Action: "auth.login", ActorID: wang, Target: "user:9", Summary: "王强 在浏览器登录", IP: "10.0.0.1"}},
+		{5 * time.Hour, auth.AuditEntry{Action: "auth.login", ActorID: wang, Target: "user:9", Summary: "王强在浏览器登录", IP: "10.0.0.1"}},
 		{4 * time.Hour, auth.AuditEntry{Action: "auth.login_failed", Summary: "工号 X1 登录失败"}},
 		{3 * time.Hour, auth.AuditEntry{Action: "open.message.send", ActorID: wang, Role: "app", Summary: "发消息"}},
 		{2 * time.Hour, auth.AuditEntry{Action: "search.reconcile.run", Role: "system"}},

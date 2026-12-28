@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,13 +27,14 @@ func deptLine(d protocol.AdminDept) string {
 	if d.ParentID != nil {
 		parent = *d.ParentID
 	}
-	names := func(us []protocol.UserRef) (s string) {
-		for _, u := range us {
-			s += u.DisplayName
-		}
-		return s
+	var leaders, admins string
+	for _, u := range d.Leaders {
+		leaders += u.DisplayName
 	}
-	return strings.Join([]string{fmt.Sprint(parent, "/", d.ID), d.Name, d.Code, names(d.Leaders), names(d.Admins),
+	for _, u := range d.Admins {
+		admins += u.DisplayName
+	}
+	return strings.Join([]string{fmt.Sprint(parent, "/", d.ID), d.Name, d.Code, leaders, admins,
 		fmt.Sprint(d.MemberCount, "/", d.TotalCount)}, " ")
 }
 
@@ -47,6 +49,33 @@ func TestDeptTree(t *testing.T) {
 	if got := e.depts(t, li); !slices.Equal(got, []string{"0/1 本单位    0/0", "1/3 信息技术部 D-01 张伟李娜 李娜 3/5", "3/32 运维组    2/2"}) {
 		t.Errorf("部门管理员 = %q", got)
 	}
+}
+
+// 部门管理员和人员隐藏规则里的人带主部门和在主部门的职务，没有的是空字符串，不缺字段。
+func TestAdminRefs(t *testing.T) {
+	e := newEnv(t)
+	e.exec(t, "UPDATE user_departments SET title = '部门副主任' WHERE user_id = ? AND dept_id = 3", li)
+	e.exec(t, "INSERT INTO user_departments (user_id, dept_id, title, is_primary, sort) VALUES (?, 1, '兼职', FALSE, 1)", li)
+	e.exec(t, "UPDATE user_departments SET title = '' WHERE user_id = ?", qian)
+	e.exec(t, "DELETE FROM user_departments WHERE user_id = ?", boss)
+	refs := func(name string, got []protocol.AdminUserRef, want string) {
+		t.Helper()
+		if raw, _ := json.Marshal(got); string(raw) != want {
+			t.Errorf("%s = %s，应为 %s", name, raw, want)
+		}
+	}
+	const lina = `{"id":21,"display_name":"李娜","dept_name":"信息技术部","title":"部门副主任"}`
+	var rule protocol.AdminVisibilityRule
+	want(t, "新建规则", e.call(t, root, "POST", "/visibility/rules", protocol.AdminVisibilityRuleCreateRequest{Kind: "user_hidden",
+		HiddenUserIDs: []int64{li, qian}, VisibleUserIDs: []int64{boss}}, &rule), "201")
+	refs("隐藏的人", rule.HiddenUsers, `[`+lina+`,{"id":30,"display_name":"钱敏","dept_name":"财务部","title":""}]`)
+	refs("看得到的人", rule.VisibleUsers, `[{"id":61,"display_name":"吴总","dept_name":"","title":""}]`)
+	var tree protocol.AdminDeptListResponse
+	want(t, "部门树", e.call(t, root, "GET", "/depts", nil, &tree), "200")
+	refs("部门管理员", tree.Items[1].Admins, `[`+lina+`]`)
+	var dept protocol.AdminDept
+	want(t, "设在兼职的部门", e.call(t, root, "PUT", "/depts/1/admins", protocol.AdminDeptAdminsRequest{UserIDs: []int64{li}}, &dept), "200")
+	refs("兼职部门的管理员", dept.Admins, `[`+lina+`]`)
 }
 
 func TestCreateDept(t *testing.T) {

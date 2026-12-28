@@ -173,18 +173,27 @@
 | `disk_usage` | 任一挂载点使用超过 80% | 挂载点，如 `/data` | 超过 80% 为 `warn`，超过 90% 为 `bad` | 降到 80% 以下 |
 | `backup_failed` | 最近一次备份失败；或计划时间过了 2 小时还没有成功的自动备份 | — | `bad` | 下一次备份成功 |
 | `cert_expiring` | 证书 30 天内到期 | `https`、`root_ca`、`device_ca` | 30 天内 `warn`，7 天内 `bad` | 证书更新 |
-| `health_check_failed` | MySQL、Redis、RabbitMQ 任一连续 3 次检查失败；或超过 3 分钟没收到 imctl 的集群状态 | `mysql`、`redis`、`rabbitmq`、`cluster_report` | `bad` | 连续 2 次检查正常 |
-| `audit_chain_broken` | 哈希链校验发现断裂（[audit.md](audit.md#哈希链校验)） | — | `bad` | 下一次校验通过 |
-| `dead_letters` | 有待处理的死信 | 队列名 | `warn` | 该队列的死信都已处理 |
-| `queue_backlog` | 任一队列最早的等待任务超过 10 分钟，或 outbox 最早的未投递事件超过 10 分钟 | 队列名或 `outbox` | `warn` | 降到 10 分钟以下 |
+| `health_check_failed` | MySQL、Redis、RabbitMQ 任一连续 3 次检查失败；或超过 3 分钟没有收到集群状态 | `mysql`、`redis`、`rabbitmq`、`cluster_report` | `bad` | 连续 2 次检查正常 |
+| `audit_chain_broken` | 哈希链校验发现断裂 | — | `bad` | 下一次校验通过（[audit.md](audit.md#哈希链校验)） |
+| `dead_letters` | 有后台任务重试用完仍然失败，还没有处理 | 队列名 | `warn` | 该队列失败的任务都已处理 |
+| `queue_backlog` | 任一队列里最早的任务等了超过 10 分钟，或有后台任务超过 10 分钟没有投递出去 | 队列名或 `outbox` | `warn` | 降到 10 分钟以下 |
 | `search_lag` | 搜索索引延迟超过 5 分钟 | — | `warn` | 降到 5 分钟以下 |
-| `search_not_green` | Elasticsearch 不是 green，连续 2 次检查 | — | yellow 为 `warn`，red 或连不上为 `bad` | 恢复 green |
-| `redundancy_lost` | imctl 上报：备机不是 running、DRBD 没连上或任一边不是 UpToDate、仲裁不可达 | — | `bad` | 恢复冗余 |
-| `cpu_high` | 主节点 CPU 使用率（`host.cpu_percent`）超过 85%，持续 5 分钟 | 主机名，如 `server-a` | `warn` | 连续 2 次检查不超过 85% |
-| `ai_queue_backlog` | AI 排队超过 20 人（排队的请求数 `queue_len`），持续 5 分钟 | — | `warn` | 连续 2 次检查不超过 20 |
-| `ai_providers_down` | 已配置模型的某项 AI 能力，首选和备选模型都不可用，或者内网模型不可用、只有开放了公网的部门还能用（其他人提问会返回 `ai_unavailable`，`reason` 为 `provider_down`） | 能力：`chat`、`summary`、`writing`、`kb` | `bad` | 该能力有任一全单位能用的模型恢复可用（没有配内网模型、公网只开放给部分部门的，这些部门能用的恢复一个就算），或者不再开放公网、没有要用的模型了 |
-| `ai_kb_backlog` | 知识库索引积压超过 10 分钟：积压里最早一个文件入队超过 10 分钟（`oldest_pending_at`） | — | `warn` | 降到 10 分钟以下 |
+| `search_not_green` | Elasticsearch 连续 2 次检查不健康：有分片没有分配，搜索仍能用 | — | yellow 为 `warn`；有主分片不可用（red）或连不上为 `bad` | 恢复 green |
+| `redundancy_lost` | 备机没有运行、两台服务器的数据没有连上或没有同步完，或者仲裁机连不上 | — | `bad` | 恢复冗余 |
+| `cpu_high` | 主机 CPU 使用率超过 85%，持续 5 分钟 | 主机名，如 `server-a` | `warn` | 连续 2 次检查不超过 85% |
+| `ai_queue_backlog` | AI 排队超过 20 人，持续 5 分钟 | — | `warn` | 连续 2 次检查不超过 20 |
+| `ai_providers_down` | 已配置模型的某项 AI 能力，首选和备选模型都不可用，或者内网模型不可用、只有开放了公网的部门还能用 | 能力：`chat`、`summary`、`writing`、`kb` | `bad` | 该能力有任一全单位能用的模型恢复可用（没有配内网模型、公网只开放给部分部门的，这些部门能用的恢复一个就算），或者不再开放公网、没有要用的模型了 |
+| `ai_kb_backlog` | 知识库索引积压超过 10 分钟，按等得最久的文件算 | — | `warn` | 降到 10 分钟以下 |
 
+- “条件”一列就是 `alert-rules` 接口的 `condition`，给管理员看，不写字段名和英文状态。各条实际判断的是：
+  - `dead_letters`：死信表里有待处理的（见「死信」；界面上都叫“失败的后台任务”）。
+  - `queue_backlog`：队列的 `oldest_seconds`；没有投递出去的看 `outbox` 里最早的一条。
+  - `search_not_green`：Elasticsearch 的健康状态不是 green。
+  - `redundancy_lost`：imctl 上报的集群状态里 `issues` 不为空（见「集群」的 `redundant`）。
+  - `cpu_high`：`host.cpu_percent`。
+  - `ai_queue_backlog`：`queue_len`，数的是排队的请求。
+  - `ai_providers_down`：没有开放公网的人这时提问会返回 `ai_unavailable`，`reason` 为 `provider_down`。
+  - `ai_kb_backlog`：`oldest_pending_at`。
 - 前九项来自技术设计「监控与告警」；`redundancy_lost` 来自「部署、运维与高可用 · 双机高可用」（“备机离线时后台立即告警”）；`cpu_high` 和三项 AI 告警是产品负责人确定新增的（原型 AdminOverview、[ai.md](ai.md)）。
 - AI 三项判定所需的数值由 ai 模块提供，同 [ai.md](ai.md#get-apiv1adminaimetrics) 的 `GET /api/v1/admin/ai/metrics` 和 [ai.md](ai.md#get-apiv1adminaikbstats) 的 `GET /api/v1/admin/ai/kb/stats`；没有配置任何模型时不判断这三项，未配置的能力也不判断 `ai_providers_down`。
 - MySQL 不可用时服务端无法记录告警和发通知；恢复后补记一条，实时发现依靠 Pacemaker 的切换和 imctl。
@@ -237,7 +246,7 @@
 
 ### GET /api/v1/admin/alert-rules
 
-响应 200：`{items: [{kind, label, condition, tone, bad_condition}], recipients: [{id, display_name}]}`。`condition` 是上表“条件”列的中文；`tone` 是触发时的严重程度；分两级的规则（`disk_usage`、`cert_expiring`、`search_not_green`）另带 `bad_condition`，是升为 `bad` 的条件，如“超过 90%”，其他规则缺省；`recipients` 是当前的全部系统管理员（原型“告警规则”链接）。
+响应 200：`{items: [{kind, label, condition, tone, bad_condition}], recipients: [{id, display_name}]}`。`condition` 就是上表的“条件”列；`tone` 是触发时的严重程度；分两级的规则（`disk_usage`、`cert_expiring`、`search_not_green`）另带 `bad_condition`，是升为 `bad` 的条件，如“超过 90%”，其他规则缺省；`recipients` 是当前的全部系统管理员（原型“告警规则”链接）。
 
 ## 死信
 
@@ -457,9 +466,9 @@
 
 - 备份策略由服务器上的 imctl 配置决定，后台只读：页面显示 imctl 上报的值（技术设计：02:00、保留 7 份）。原型的“每天 03:00 / 03:00 和 13:00”“保留 7 / 14 / 30 份”“备份主机 / USB 硬盘”设置项不做，改策略在服务器上改 imctl 配置。
 - 原型的“立即备份”按钮不做，改为显示命令 `imctl backup`；在服务器上执行后，这次备份照常登记（`kind` 为 `manual`），页面能看到进度和结果。
-- 恢复不在网页上执行：原型的“恢复”按钮改为打开 `restore_guide`，内容包括选定快照的 `imctl restore <snapshot_id>` 命令、恢复前会自动做一次 `pre_restore` 备份、恢复后要执行 `imctl search reindex`、恢复会丢失快照之后的数据、需要恢复密钥。
+- 恢复不在网页上执行：原型的“恢复”按钮改为打开 `restore_guide`，内容包括复制并执行弹窗上方的恢复命令（页面用这次备份的 `snapshot_id` 拼好 `imctl restore …`）、恢复前会自动做一次 `pre_restore` 备份、恢复后要执行 `imctl search reindex`、恢复会丢失快照之后的数据、需要恢复密钥。
 - 原型的“版本升级 · 上传升级包”也不做，升级在服务器上执行 `imctl upgrade <离线包>`（技术设计「升级与回滚」）。
-- `commands` 的内容由服务端固定生成，例如 `{"label": "立即备份", "command": "imctl backup"}`、`{"label": "从备份恢复", "command": "imctl restore <snapshot_id>", "note": "会丢失快照之后的数据，先看恢复说明"}`、`{"label": "升级", "command": "imctl upgrade <离线包>", "note": "升级前自动完整备份"}`、`{"label": "回滚到上一版本", "command": "imctl rollback"}`。
+- `commands` 的内容由服务端固定生成，例如 `{"label": "立即备份", "command": "imctl backup"}`、`{"label": "从备份恢复", "command": "imctl restore <快照 ID>", "note": "会丢失快照之后的数据，先看恢复说明"}`、`{"label": "升级", "command": "imctl upgrade <离线包>", "note": "升级前自动完整备份"}`、`{"label": "回滚到上一版本", "command": "imctl rollback"}`。
 
 ### GET /api/v1/admin/backups/{backup_id}
 

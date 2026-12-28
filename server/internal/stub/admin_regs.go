@@ -259,7 +259,7 @@ func (s *Server) adminApproveReg(r *adminReq) (int, any, *apiError) {
 	s.adminSyncGroups(u)
 	s.orgPushChanged()
 	s.adminLog(r, "admin.registration.approve", fmt.Sprintf("registration:%d", rec.id), adminRegLabel(rec),
-		"通过 "+adminRegLabel(rec)+" 的注册申请",
+		"通过"+adminRegLabel(rec)+"的注册申请",
 		map[string]any{"username": rec.username, "name": rec.name, "dept_id": rec.deptID, "user_id": u.id})
 	return http.StatusOK, s.adminRegView(rec), nil
 }
@@ -288,7 +288,7 @@ func (s *Server) adminRejectReg(r *adminReq) (int, any, *apiError) {
 	s.authNoteReview(rec.username, r.u)
 	rec.status, rec.reviewerID, rec.reviewedAt, rec.rejectReason = protocol.AuthRegStatusRejected, r.u.id, &now, reason
 	s.adminLog(r, "admin.registration.reject", fmt.Sprintf("registration:%d", rec.id), adminRegLabel(rec),
-		"退回 "+adminRegLabel(rec)+" 的注册申请",
+		"退回"+adminRegLabel(rec)+"的注册申请",
 		map[string]any{"username": rec.username, "name": rec.name, "dept_id": rec.deptID, "reason": reason})
 	return http.StatusOK, s.adminRegView(rec), nil
 }

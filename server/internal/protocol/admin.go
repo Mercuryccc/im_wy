@@ -340,6 +340,18 @@ type AdminSetRolesRequest struct {
 // 部门
 // ---------------------------------------------------------------------------
 
+// AdminUserRef 是后台列表里引用的一个人，带上部门和职务，重名时分得清是谁。
+type AdminUserRef struct {
+	// ID 是用户 ID。
+	ID int64 `json:"id"`
+	// DisplayName 是姓名。
+	DisplayName string `json:"display_name"`
+	// DeptName 是主部门名称，没有部门时为空。
+	DeptName string `json:"dept_name"`
+	// Title 是在主部门的职务，没有填时为空。
+	Title string `json:"title"`
+}
+
 // AdminDept 是后台看到的一个部门。
 type AdminDept struct {
 	// ID 是部门 ID。
@@ -355,7 +367,7 @@ type AdminDept struct {
 	// Leaders 是部门领导，第一个是部门负责人；没有维护时为空列表。
 	Leaders []UserRef `json:"leaders"`
 	// Admins 是部门管理员。
-	Admins []UserRef `json:"admins"`
+	Admins []AdminUserRef `json:"admins"`
 	// MemberCount 是直属本部门、账号未禁用的人数。
 	MemberCount int `json:"member_count"`
 	// TotalCount 是本部门及全部下级部门里账号未禁用的人数，一人多部门只算一次（也是部门群的人数）。
@@ -632,11 +644,11 @@ type AdminVisibilityRule struct {
 	// Depts 是互相隔离的两个部门，只在 dept_isolation 时出现。
 	Depts []DeptRef `json:"depts,omitempty"`
 	// HiddenUsers 是被隐藏的人员，只在 user_hidden 时出现。
-	HiddenUsers []UserRef `json:"hidden_users,omitempty"`
+	HiddenUsers []AdminUserRef `json:"hidden_users,omitempty"`
 	// VisibleDepts 是能看到这些人员的部门（含下级部门），只在 user_hidden 时出现。
 	VisibleDepts []DeptRef `json:"visible_depts,omitempty"`
 	// VisibleUsers 是另外能看到这些人员的人，只在 user_hidden 时出现。
-	VisibleUsers []UserRef `json:"visible_users,omitempty"`
+	VisibleUsers []AdminUserRef `json:"visible_users,omitempty"`
 	// UpdatedAt 是最后修改时间。
 	UpdatedAt time.Time `json:"updated_at"`
 }

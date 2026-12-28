@@ -145,7 +145,8 @@ func TestDeadTasks(t *testing.T) {
 	if ids, r = list("?status=discarded&queue=im.file"); !slices.Equal(ids, []int64{3, 2}) || r.Items[0].HandledBy == nil || r.Items[0].HandledBy.DisplayName != "王强" || !r.Items[0].HandledAt.Equal(t0) {
 		t.Errorf("放弃的 = %v %+v", ids, r.Items)
 	}
-	if len(e.audit.got) != 2 || e.audit.got[0].Action != "admin.dead_task.requeue" || e.audit.got[1].Action != "admin.dead_task.discard" || e.audit.got[1].Detail["queue"] != "im.file" || e.audit.got[1].Detail["done"] != 2 {
+	if len(e.audit.got) != 2 || e.audit.got[0].Action != "admin.dead_task.requeue" || e.audit.got[1].Action != "admin.dead_task.discard" || e.audit.got[1].Detail["queue"] != "im.file" || e.audit.got[1].Detail["done"] != 2 ||
+		e.audit.got[0].Summary != "重新投递失败的后台任务 1 个" || e.audit.got[1].Summary != "放弃失败的后台任务 2 个" {
 		t.Errorf("日志 = %+v", e.audit.got)
 	}
 }

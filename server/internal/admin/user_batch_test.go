@@ -161,7 +161,7 @@ func TestBatch(t *testing.T) {
 		e.audits[1].Detail["action"] != "move_dept" || e.audits[1].Detail["path"] != prefix+"/users/batch" {
 		t.Errorf("越权的日志 = %+v", e.audits)
 	}
-	if a := e.audits; a[0].Target != fmt.Sprint("user:", li) || a[0].Summary != "把 李娜（T0021） 从信息技术部调到运维组" ||
+	if a := e.audits; a[0].Target != fmt.Sprint("user:", li) || a[0].Summary != "把李娜（T0021）从信息技术部调到运维组" ||
 		a[0].Detail["revoked_roles"] == nil {
 		t.Errorf("日志 = %+v", a)
 	}

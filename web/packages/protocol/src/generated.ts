@@ -577,6 +577,27 @@ export interface AdminSetRolesRequest {
   roles: AdminRoleGrant[];
 }
 /**
+ * AdminUserRef 是后台列表里引用的一个人，带上部门和职务，重名时分得清是谁。
+ */
+export interface AdminUserRef {
+  /**
+   * ID 是用户 ID。
+   */
+  id: number /* int64 */;
+  /**
+   * DisplayName 是姓名。
+   */
+  display_name: string;
+  /**
+   * DeptName 是主部门名称，没有部门时为空。
+   */
+  dept_name: string;
+  /**
+   * Title 是在主部门的职务，没有填时为空。
+   */
+  title: string;
+}
+/**
  * AdminDept 是后台看到的一个部门。
  */
 export interface AdminDept {
@@ -607,7 +628,7 @@ export interface AdminDept {
   /**
    * Admins 是部门管理员。
    */
-  admins: UserRef[];
+  admins: AdminUserRef[];
   /**
    * MemberCount 是直属本部门、账号未禁用的人数。
    */
@@ -1087,7 +1108,7 @@ export interface AdminVisibilityRule {
   /**
    * HiddenUsers 是被隐藏的人员，只在 user_hidden 时出现。
    */
-  hidden_users?: UserRef[];
+  hidden_users?: AdminUserRef[];
   /**
    * VisibleDepts 是能看到这些人员的部门（含下级部门），只在 user_hidden 时出现。
    */
@@ -1095,7 +1116,7 @@ export interface AdminVisibilityRule {
   /**
    * VisibleUsers 是另外能看到这些人员的人，只在 user_hidden 时出现。
    */
-  visible_users?: UserRef[];
+  visible_users?: AdminUserRef[];
   /**
    * UpdatedAt 是最后修改时间。
    */

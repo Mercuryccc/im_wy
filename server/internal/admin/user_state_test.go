@@ -212,7 +212,7 @@ func TestDisableUserAgain(t *testing.T) {
 	if resp.Incomplete || resp.TransferredGroups != 1 || resp.User.DisabledReason != "离职" {
 		t.Errorf("响应 = %+v", resp)
 	}
-	if a := e.audits[0]; len(e.audits) != 1 || a.Action != "admin.user.disable_cleanup" || a.Summary != "禁用账号 王强（T0009） 后转让群主 1 个群，删除文件夹共享 2 个" || a.Detail["incomplete"] != nil {
+	if a := e.audits[0]; len(e.audits) != 1 || a.Action != "admin.user.disable_cleanup" || a.Summary != "禁用账号 王强（T0009）后转让群主 1 个群，删除文件夹共享 2 个" || a.Detail["incomplete"] != nil {
 		t.Errorf("日志 = %+v", e.audits)
 	}
 	if got := e.row(t, "SELECT owner_id FROM conversations WHERE id = ?", g); got != fmt.Sprint(zhang) {

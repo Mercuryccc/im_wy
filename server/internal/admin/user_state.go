@@ -144,7 +144,7 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 		return nil, conflict("账号已经是禁用状态")
 	}
 	if incomplete || len(transferred) > 0 || len(left) > 0 || shares > 0 {
-		summary := fmt.Sprintf("禁用账号 %s 后转让群主 %d 个群，删除文件夹共享 %d 个", p.label(), len(transferred), shares)
+		summary := fmt.Sprintf("禁用账号 %s后转让群主 %d 个群，删除文件夹共享 %d 个", p.label(), len(transferred), shares)
 		detail := map[string]any{"transferred": transfers(transferred), "untransferred": append([]int64{}, left...), "removed_shares": shares}
 		if incomplete {
 			summary += "，没有做完"

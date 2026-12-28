@@ -1,6 +1,8 @@
 package monitor
 
 import (
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -47,6 +49,29 @@ func TestAlerts(t *testing.T) {
 	}
 }
 
+// 规则是给管理员看的：不写字段名和英文状态，和 monitor.md 的“条件”列一样；恢复说明也不写字段名。
+func TestRuleWording(t *testing.T) {
+	doc, err := os.ReadFile("../../../docs/api/http/monitor.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	word := regexp.MustCompile(`[A-Za-z][\w.]*`)
+	known := []string{"AI", "CPU", "MySQL", "Redis", "RabbitMQ", "Elasticsearch"}
+	for _, r := range Rules {
+		for _, w := range word.FindAllString(r.Label+" "+r.Condition+" "+r.BadCondition, -1) {
+			if !slices.Contains(known, w) {
+				t.Errorf("%s 露出了 %q", r.Kind, w)
+			}
+		}
+		if !strings.Contains(string(doc), "| `"+r.Kind+"` | "+r.Condition+" |") {
+			t.Errorf("monitor.md 里 %s 的条件不是 %q", r.Kind, r.Condition)
+		}
+	}
+	if strings.Contains(RestoreGuide, "snapshot_id") || strings.Contains(RestoreGuide, "节点") {
+		t.Errorf("恢复说明 = %s", RestoreGuide)
+	}
+}
+
 // 规则清单和现在的收件人；告警的开始和恢复出现在最近事件里。
 func TestAlertRulesAndEvents(t *testing.T) {
 	e := newEnv(t)
@@ -55,11 +80,6 @@ func TestAlertRulesAndEvents(t *testing.T) {
 	var rules protocol.MonitorAlertRuleListResponse
 	if code := e.call(t, "GET", "/alert-rules", "", &rules); code != 200 || len(rules.Items) != 14 || len(rules.Recipients) != 1 || rules.Recipients[0].DisplayName != "王强" {
 		t.Errorf("规则 = %d %+v", code, rules)
-	}
-	for _, r := range rules.Items {
-		if r.Kind == protocol.MonitorAlertAIProvidersDown && !strings.Contains(r.Condition, "或者内网模型不可用、只有开放了公网的部门还能用（") {
-			t.Errorf("AI 模型不可用的条件 = %q", r.Condition)
-		}
 	}
 	var ev protocol.MonitorEventListResponse
 	if e.call(t, "GET", "/monitor/events", "", &ev); len(ev.Items) != 2 || ev.Items[0].Title != "已恢复：磁盘 /data 已用 83%" || ev.Items[0].Tone != "ok" || ev.Items[1].Source != "alert" || !ev.Items[1].At.Equal(t0.Add(-time.Hour)) {

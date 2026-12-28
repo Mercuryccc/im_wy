@@ -79,7 +79,7 @@ func (s *Service) evaluate(ctx context.Context, v *protocol.MonitorOverview, fai
 	if s.Index != nil && v.Search.Health != protocol.MonitorESGreen {
 		c := check{kind: protocol.MonitorAlertSearchNotGreen, tone: protocol.ToneBad, fire: 2, title: "搜索服务不可用", detail: "搜索暂时用不了，聊天不受影响；请在服务器上查看 Elasticsearch 是否在运行"}
 		if v.Search.Health == protocol.MonitorESYellow {
-			c.tone, c.title, c.detail = protocol.ToneWarn, "搜索服务不健康", "Elasticsearch 是 yellow：有分片没有分配，搜索仍能用；请查看它的日志和磁盘空间"
+			c.tone, c.title, c.detail = protocol.ToneWarn, "搜索服务不健康", "Elasticsearch 有分片没有分配，搜索仍能用；请查看它的日志和磁盘空间"
 		}
 		add(c)
 	}

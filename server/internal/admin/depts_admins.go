@@ -49,7 +49,7 @@ func (h *Handler) sortDepts(c *gin.Context, a *Actor) (int, any, error) {
 				return err
 			}
 		}
-		x.log(entry{action: "admin.dept.sort", target: deptTarget(p.ID), label: p.Name, summary: "调整 " + p.Name + " 下级部门的顺序",
+		x.log(entry{action: "admin.dept.sort", target: deptTarget(p.ID), label: p.Name, summary: "调整" + p.Name + "下级部门的顺序",
 			detail: map[string]any{"dept_ids": req.DeptIDs}})
 		return nil
 	})
@@ -104,7 +104,7 @@ func (h *Handler) setDeptAdmins(c *gin.Context, a *Actor) (int, any, error) {
 				return err
 			}
 		}
-		x.log(entry{action: "admin.dept.set_admins", target: deptTarget(d.ID), label: d.Name, summary: "设置 " + d.Name + " 的部门管理员",
+		x.log(entry{action: "admin.dept.set_admins", target: deptTarget(d.ID), label: d.Name, summary: "设置" + d.Name + "的部门管理员",
 			detail: map[string]any{"before": before, "after": after}})
 		return nil
 	})
