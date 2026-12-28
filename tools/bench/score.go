@@ -7,8 +7,10 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,11 +18,14 @@ import (
 )
 
 // CI 每次分到的机器快慢能差一倍，压测端、服务端和数据库又在同一台上抢 CPU：同样的强度，慢的机器上用时能差四五倍。
-// 压测前后各用一段固定的计算给机器打分，分数不够的，快慢不作判定。不看压测时的 CPU 占用：服务端自己变慢，占用也会高。
+// 压测前后各用一段固定的计算和刷盘给机器打分，分数不够的，快慢不作判定。不看压测时的 CPU 占用：服务端自己变慢，占用也会高。
 
 // minScore 是分数线。CI 上打过 20 台：386 到 443 分的 9 台（AMD 7763、Intel 8370C、较慢的 AMD 9V74），466 到 762 分的 11 台。
 // 476 分的 Intel 8573C 上，混合压测时 CPU 平均 55%，P95 都不到 0.3 秒，还看得出服务端的快慢，所以线定在它下面的空档里。
 const minScore = 450
+
+// minSyncs 是每秒刷盘次数的线。
+const minSyncs = 0
 
 // scoreRow 是打分用的数据，和服务端平常做的差不多：编解码 JSON、排序、查表、分配内存。
 type scoreRow struct {
@@ -89,12 +94,43 @@ func score(d time.Duration) (float64, error) {
 	return float64(done.Load()) / time.Since(begin).Seconds(), nil
 }
 
-// machine 是打一次分的结果；Stolen、Total 是打完那一刻累计的 CPU 时间，用来算两次之间被抢走多少。
+// scoreDisk 在 dir 里每次写 16 KB、等它写到磁盘，做 d 这么久，返回平均每秒几次和最慢的一次。
+// 数据库每次提交都要刷盘：磁盘慢，发消息、上传都慢，上面那一段看不出来。
+func scoreDisk(dir string, d time.Duration) (perSecond float64, slowest time.Duration, err error) {
+	f, err := os.CreateTemp(dir, "score-*")
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { err = errors.Join(err, f.Close(), os.Remove(f.Name())) }()
+	const blocks = 64
+	block := make([]byte, 16<<10)
+	if _, err := f.Write(make([]byte, blocks*len(block))); err != nil { // 先占好地方，和数据库的日志文件一样反复写
+		return 0, 0, err
+	}
+	n, begin := 0, time.Now()
+	for time.Since(begin) < d {
+		at := time.Now()
+		block[0]++
+		if _, err := f.WriteAt(block, int64(n%blocks*len(block))); err != nil {
+			return 0, 0, err
+		}
+		if err := f.Sync(); err != nil {
+			return 0, 0, err
+		}
+		slowest = max(slowest, time.Since(at))
+		n++
+	}
+	return float64(n) / time.Since(begin).Seconds(), slowest, nil
+}
+
+// machine 是打一次分的结果。后面几项是打完那一刻累计的，用来算两次之间的：Stolen、Total 是 CPU 时间，
+// Waited 是至少有一个进程在等磁盘的时间，At 是时刻，都是微秒。
 type machine struct {
-	Model         string
-	Cores         int
-	Score         float64
-	Stolen, Total int64
+	Model              string
+	Cores              int
+	Score, Syncs, Slow float64 // 每秒做完几份、刷盘几次、最慢的一次刷盘几毫秒
+	Stolen, Total      int64
+	Waited, At         int64
 }
 
 // saveScore 打一次分，在 path 末尾加一行。
@@ -103,7 +139,11 @@ func saveScore(path string, d time.Duration) error {
 	if err != nil {
 		return err
 	}
-	m := machine{Model: "型号不明", Cores: runtime.NumCPU(), Score: n}
+	syncs, slowest, err := scoreDisk(filepath.Dir(path), d/2)
+	if err != nil {
+		return err
+	}
+	m := machine{Model: "型号不明", Cores: runtime.NumCPU(), Score: n, Syncs: syncs, Slow: float64(slowest.Microseconds()) / 1000, At: time.Now().UnixMicro()}
 	if info, err := os.ReadFile("/proc/cpuinfo"); err == nil {
 		if _, rest, ok := strings.Cut(string(info), "model name"); ok {
 			line, _, _ := strings.Cut(rest, "\n")
@@ -114,6 +154,11 @@ func saveScore(path string, d time.Duration) error {
 		if l, ok := parseLoad(string(stat), time.Now()); ok {
 			m.Stolen, m.Total = l.stolen, l.total
 		}
+	}
+	if io, err := os.ReadFile("/proc/pressure/io"); err == nil { // 第一行：some avg10=0.00 avg60=0.00 avg300=0.00 total=123
+		some, _, _ := strings.Cut(string(io), "\n")
+		_, total, _ := strings.Cut(some, "total=")
+		m.Waited, _ = strconv.ParseInt(total, 10, 64)
 	}
 	line, err := json.Marshal(m)
 	if err != nil {
@@ -149,7 +194,7 @@ func judge(scores, path string, to io.Writer) error {
 	if err != nil {
 		return err
 	}
-	slow := min(m[0].Score, m[1].Score) < minScore
+	slow := min(m[0].Score, m[1].Score) < minScore || min(m[0].Syncs, m[1].Syncs) < minSyncs
 	unsure := strings.NewReplacer("**不达标，", "**不达标，", "**不达标**", "没有判定", "达标", "没有判定") // 第一对是不换的
 	var out strings.Builder
 	right, speed := false, false
@@ -165,12 +210,17 @@ func judge(scores, path string, to io.Writer) error {
 		}
 		out.WriteString(line)
 	}
-	text, stolen := out.String(), "-"
-	if d := m[1].Total - m[0].Total; m[0].Total > 0 && d > 0 {
-		stolen = fmt.Sprintf("%.1f%%", float64(m[1].Stolen-m[0].Stolen)*100/float64(d))
+	text := out.String()
+	share := func(from, to, begin, end int64) string { // 两次之间占百分之几
+		if begin == 0 || end <= begin {
+			return "-"
+		}
+		return fmt.Sprintf("%.1f%%", float64(to-from)*100/float64(end-begin))
 	}
-	_, _ = fmt.Fprintf(to, "%s- 机器：%s，%d 核；压测前打 %.0f 分，压测后 %.0f 分，低于 %d 分的不判定快慢；两次之间被别的虚拟机抢走的 CPU %s\n",
-		text, m[1].Model, m[1].Cores, m[0].Score, m[1].Score, minScore, stolen)
+	_, _ = fmt.Fprintf(to, "%s- 机器：%s，%d 核；压测前、后各打 %.0f、%.0f 分，每秒刷盘 %.0f、%.0f 次，最慢的一次 %.0f 毫秒；低于 %d 分或 %d 次的不判定快慢\n",
+		text, m[1].Model, m[1].Cores, m[0].Score, m[1].Score, m[0].Syncs, m[1].Syncs, max(m[0].Slow, m[1].Slow), minScore, minSyncs)
+	_, _ = fmt.Fprintf(to, "- 压测期间：被别的虚拟机抢走的 CPU %s，有进程在等磁盘的时间 %s\n",
+		share(m[0].Stolen, m[1].Stolen, m[0].Total, m[1].Total), share(m[0].Waited, m[1].Waited, m[0].At, m[1].At))
 	if !right || !speed {
 		return errors.New("k6 没有跑完")
 	}

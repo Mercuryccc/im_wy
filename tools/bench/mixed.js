@@ -320,7 +320,7 @@ export function handleSummary(data) {
   const row = (label, m, limit, stat = 'p(95)') => {
     const v = value(m)
     const top = Math.max(limit, 3000)
-    const why = !v.count ? '没有测到' : v[stat] >= top ? `到了 ${top / 1000} 秒` : ''
+    const why = !v.count ? '没有测到' : v['p(95)'] >= top ? `P95 到了 ${top / 1000} 秒` : ''
     const verdict = limit ? `${stat === 'max' ? '最长' : 'P95'} < ${limit / 1000} 秒：${grade(v.count > 0 && v[stat] < limit, why)}` : ''
     return `| ${label} | ${v.count} | ${ms(v.med)} | ${ms(v['p(95)'])} | ${ms(v['p(99)'])} | ${ms(v.max)} | ${verdict} |`
   }
