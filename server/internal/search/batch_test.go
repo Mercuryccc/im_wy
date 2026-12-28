@@ -183,6 +183,78 @@ func TestBatchBadFile(t *testing.T) {
 	}
 }
 
+// 从回收站恢复一个目录，还没做完就把里面的子目录移出去：子目录里的文件照样进知识库。已经都有状态的目录移动时不重写。
+func TestMovedWhileRestoring(t *testing.T) {
+	for segments := range 2 {
+		e := newKBEnv(t)
+		e.in.quota.files = 10
+		blob := e.blob(t, "巡检")
+		e.setText(t, blob, "巡检记录")
+		dir := e.entry(t, 7, "/", "甲", nil)
+		sub := e.entry(t, 7, fmt.Sprintf("/%d/", dir), "乙", nil)
+		under := fmt.Sprintf("/%d/%d/", dir, sub)
+		for i := range 15 {
+			e.entry(t, 7, fmt.Sprintf("/%d/", dir), fmt.Sprintf("%d.txt", i), &blob)
+		}
+		var inSub []int64
+		for i := range 25 {
+			inSub = append(inSub, e.entry(t, 7, under, fmt.Sprintf("%d.txt", i), &blob))
+		}
+		change := func(trash any) {
+			t.Helper()
+			e.exec(t, "UPDATE space_entries SET trash_id = ?, rev = rev + 1 WHERE space_id = 7", trash)
+			e.entriesChanged(t, dir)
+		}
+		change(dir)
+		e.drain(t, QueueKB)
+		change(nil)
+		for range segments {
+			if errs, err := e.in.handleKB(t.Context(), e.take(t, QueueKB)); err != nil || errors.Join(errs...) != nil {
+				t.Fatalf("第一段 = %v，%v", errs, err)
+			}
+		}
+		moved := func(from, to string) {
+			t.Helper()
+			e.exec(t, "UPDATE space_entries SET path = REPLACE(path, ?, ?), rev = rev + 1 WHERE id = ? OR path LIKE ?", from, to, sub, "%/"+fmt.Sprint(sub)+"/%")
+			if err := DirMoved(t.Context(), db.New(e.conn), sub); err != nil {
+				t.Fatal(err)
+			}
+		}
+		moved(fmt.Sprintf("/%d/", dir), "/")
+		e.drain(t, QueueKB)
+		for _, id := range inSub {
+			if e.indexed(t, id) == "" || !strings.HasPrefix(e.job(t, id), "done") {
+				t.Errorf("做了 %d 段时移走：文件 %d = %q，状态 %q", segments, id, e.indexed(t, id), e.job(t, id))
+			}
+		}
+		if n := len(e.es.live("im-kb")); n != 40 {
+			t.Errorf("知识库里有 %d 个文件", n)
+		}
+		clear(e.es.writes)
+		moved("/", fmt.Sprintf("/%d/", dir))
+		if errs, err := e.in.handleKB(t.Context(), e.take(t, QueueKB)); err != nil || errors.Join(errs...) != nil || len(e.es.writes) != 0 {
+			t.Errorf("都有状态的目录移动 = %v，%v，写了 %d 份", errs, err, len(e.es.writes))
+		}
+	}
+}
+
+// 回收站里的文件不写正文，不占正文的额度：删除大目录时按个数分段。
+func TestTrashQuota(t *testing.T) {
+	e := newKBEnv(t)
+	e.in.quota.bytes = 32
+	dir, files := e.folder(t, "甲", 40) // 每份 15 字节
+	e.entriesChanged(t, dir)
+	e.drain(t, QueueKB)
+	e.exec(t, "UPDATE space_entries SET trash_id = ?, rev = 2", dir)
+	e.entriesChanged(t, dir)
+	if errs, err := e.in.handleKB(t.Context(), e.take(t, QueueKB)); err != nil || errors.Join(errs...) != nil || len(e.take(t, QueueKB)) != 0 {
+		t.Errorf("= %v，%v，应当一段做完", errs, err)
+	}
+	if n := len(e.es.live("im-kb")); n != 0 || e.job(t, files[39]) != "" {
+		t.Errorf("还剩 %d 份，状态 %q", n, e.job(t, files[39]))
+	}
+}
+
 // 同一内容存了很多份、发了很多次：正文抽取好以后也一段一段做。
 func TestBatchBlob(t *testing.T) {
 	e := newKBEnv(t)

@@ -278,6 +278,21 @@ type entryWriter struct {
 	kind task.Kind
 	file func(r db.EntriesToIndexRow, owners []int) (size int64, err error) // size 是要写多少字节正文
 	gone func(id int64) document                                            // 已经彻底删除的
+
+	missing bool // 目录里只做还没有知识库状态的文件
+}
+
+// under 取目录下各级的文件，w.missing 时只要还没有知识库状态的。
+func (s *Indexer) under(ctx context.Context, p db.EntriesUnderParams, w entryWriter) ([]db.EntriesUnderRow, error) {
+	if !w.missing {
+		return s.q.EntriesUnder(ctx, p)
+	}
+	rows, err := s.q.EntriesUnindexed(ctx, db.EntriesUnindexedParams(p))
+	out := make([]db.EntriesUnderRow, len(rows))
+	for i, r := range rows {
+		out[i] = db.EntriesUnderRow(r)
+	}
+	return out, err
 }
 
 // addEntries 加上这些目录项里的文件，含目录下各级的。直接点名的文件和目录各有一份额度；只带一个文件的任务总是当批做完。
@@ -323,13 +338,17 @@ func (s *Indexer) addEntries(ctx context.Context, b *batch, n *need, q quota, w 
 		dir := dirs[i]
 		owners, under := n.owners[dir.ID], space.ChildPath(dir.Path, dir.ID)+"%"
 		after, done, err := pages(n.after[dir.ID], left, func(after int64) ([]db.EntriesUnderRow, error) {
-			return s.q.EntriesUnder(ctx, db.EntriesUnderParams{SpaceID: dir.SpaceID, Under: under, AfterID: after, Limit: filePage})
+			return s.under(ctx, db.EntriesUnderParams{SpaceID: dir.SpaceID, Under: under, AfterID: after, Limit: filePage}, w)
 		}, func(r db.EntriesUnderRow) (int64, int64, error) {
 			size, err := w.file(db.EntriesToIndexRow(r), owners)
 			return r.ID, size, err
 		})
 		if err == nil && !done {
-			b.later(w.kind, entryJob{Entries: []int64{dir.ID}, After: after}, owners)
+			var next any = entryJob{Entries: []int64{dir.ID}, After: after}
+			if w.missing {
+				next = kbJob{Entries: []int64{dir.ID}, After: after, Missing: true}
+			}
+			b.later(w.kind, next, owners)
 		}
 		return err
 	})

@@ -140,11 +140,12 @@ func TestEntryDocuments(t *testing.T) {
 		doc["dirs"].([]int64)[0] != dir || doc["text"] != nil {
 		t.Errorf("文档 = %v", doc)
 	}
-	if err := DirMoved(ctx, db.New(e.conn), dir); err != nil { // 移动目录：只更新搜索索引，知识库里没有位置
+	if err := DirMoved(ctx, db.New(e.conn), dir); err != nil { // 移动目录：更新搜索索引，知识库里没有位置，只补没有状态的
 		t.Fatal(err)
 	}
 	var moved string
-	if err := e.conn.QueryRow("SELECT CONCAT_WS(' ', kind, payload) FROM outbox ORDER BY id DESC LIMIT 1").Scan(&moved); err != nil || moved != fmt.Sprintf(`search.index_entry {"entries": [%d]}`, dir) {
+	if err := e.conn.QueryRow("SELECT GROUP_CONCAT(kind, ' ', payload ORDER BY id SEPARATOR '；') FROM outbox").Scan(&moved); err != nil ||
+		moved != fmt.Sprintf(`search.index_entry {"entries": [%d]}；ai.kb_index {"entries": [%d], "missing": true}`, dir, dir) {
 		t.Errorf("移动目录安排的任务 = %s，%v", moved, err)
 	}
 	e.tasks(t)

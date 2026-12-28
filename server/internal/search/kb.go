@@ -40,8 +40,9 @@ var KindKB = task.Kind{Name: "ai.kb_index", Queue: QueueKB, Summary: func(p []by
 
 type kbJob struct {
 	Entries []int64 `json:"entries,omitempty"`
-	Blob    string  `json:"blob,omitempty"`  // 或者当前版本是这个 blob 的文件，32 位十六进制
-	After   int64   `json:"after,omitempty"` // 上一段做到这个文件
+	Blob    string  `json:"blob,omitempty"`    // 或者当前版本是这个 blob 的文件，32 位十六进制
+	After   int64   `json:"after,omitempty"`   // 上一段做到这个文件
+	Missing bool    `json:"missing,omitempty"` // 目录里只补还没有状态的文件
 }
 
 var kb = &family{name: "im-kb", timeField: "at", tieField: "entry_id", mappings: properties(obj{
@@ -180,7 +181,7 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 		owner int
 	}
 	var jobs []blobJob
-	n := newNeed()
+	n, missing := newNeed(), newNeed()
 	for i, t := range tasks {
 		var j kbJob
 		if b.errs[i] = t.Decode(&j); b.errs[i] != nil {
@@ -195,10 +196,19 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 			jobs = append(jobs, blobJob{j, blob, i})
 			continue
 		}
+		if j.Missing {
+			missing.add(i, j.Entries, j.After)
+			continue
+		}
 		n.add(i, j.Entries, j.After)
 	}
 	w := s.kbEntries(ctx, b)
 	if err := s.addEntries(ctx, b, n, s.quota, w); err != nil {
+		return nil, err
+	}
+	some := w
+	some.missing = true
+	if err := s.addEntries(ctx, b, missing, s.quota, some); err != nil {
 		return nil, err
 	}
 	if err := s.quota.split(len(jobs), 1, func(k int, left *quota) error {
@@ -217,7 +227,7 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 // kbEntries 写进知识库的索引。正文还没抽取好的，上一个版本的片段也删掉；抽取好以后会再来一次。
 func (s *Indexer) kbEntries(ctx context.Context, b *batch) entryWriter {
 	texts := &textCache{texts: s.texts}
-	return entryWriter{KindKB, func(r db.EntriesToIndexRow, owners []int) (int64, error) {
+	return entryWriter{kind: KindKB, file: func(r db.EntriesToIndexRow, owners []int) (int64, error) {
 		d := document{family: kb, id: entryKey(r.ID)}
 		if _, ok := b.at[d.key()]; ok {
 			b.add(d, owners...)
@@ -233,7 +243,7 @@ func (s *Indexer) kbEntries(ctx context.Context, b *batch) entryWriter {
 			return 0, nil
 		}
 		return r.TextSize.Int64, nil
-	}, func(id int64) document {
+	}, gone: func(id int64) document {
 		return document{family: kb, id: entryKey(id), version: deleteVersion, after: func(ctx context.Context, err error) error { return s.saveKB(ctx, id, nil, err) }}
 	}}
 }
