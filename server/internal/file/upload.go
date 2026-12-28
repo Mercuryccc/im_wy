@@ -314,13 +314,14 @@ func blobBySHA(ctx context.Context, q *db.Queries, sum []byte) (db.Blob, error) 
 
 // insertFile 在事务 tx 里为上传会话在 blob 上新建文件记录，返回文件 ID；并按名称的类型安排缩略图、Office 转换和正文抽取。
 func (s *Service) insertFile(ctx context.Context, tx *sql.Tx, blob BlobID, up db.UploadSession) (int64, error) {
-	id, err := s.q.WithTx(tx).InsertFile(ctx, db.InsertFileParams{BlobID: blob[:], Name: up.Name, Mime: MimeOf(up.Name),
+	q := s.q.WithTx(tx)
+	id, err := q.InsertFile(ctx, db.InsertFileParams{BlobID: blob[:], Name: up.Name, Mime: MimeOf(up.Name),
 		UploaderKind: protocol.SenderUser, UploaderID: up.UserID, Purpose: up.Purpose, ConvID: up.ConvID,
 		SpaceID: up.SpaceID, CreatedAt: s.now().UTC()})
 	if err != nil {
 		return 0, err
 	}
-	return id, s.queueBlob(ctx, tx, blob, up.Name, byUser(up.UserID))
+	return id, s.queueBlob(ctx, q, blob, up.Name, s.laneOf(ctx, byUser(up.UserID)))
 }
 
 func blobIDFrom(b []byte) (BlobID, error) {
