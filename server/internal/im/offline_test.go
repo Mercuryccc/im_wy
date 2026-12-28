@@ -255,4 +255,57 @@ func TestOfflineDedupe(t *testing.T) {
 	}
 }
 
+// takenCerts 在取证书时先跑一遍 before：模拟查完消息 ID 以后、入库以前，这个 ID 被别人占用。
+type takenCerts struct {
+	fakeCerts
+	before func()
+}
+
+func (c takenCerts) Cert(ctx context.Context, serial string) (*ca.Cert, error) {
+	c.before()
+	return c.fakeCerts.Cert(ctx, serial)
+}
+
+// 消息 ID 被别的会话、别的人占用时返回 id_conflict，不说已有的那条在哪里；同一个人在同一个会话里在线发过的算已存在。
+func TestOfflineIDConflict(t *testing.T) {
+	e := newOfflineEnv(t)
+	conv, other := newGroup(t, e.svc.store, 1, 2, 3), newGroup(t, e.svc.store, 2, 3)
+	at := t0.Add(30 * time.Minute)
+	put := func(uid, conv int64, n int) {
+		t.Helper()
+		if _, err := e.send(uid, conv, n, protocol.MsgKindText, `{"text":"占用"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(3, other, 1)
+	put(3, conv, 2)
+	put(2, other, 3)
+	put(2, conv, 4)
+	put(2, conv, 5)
+	e.exec(t, "UPDATE messages SET sender_kind = 'app' WHERE id = ?", idBytes(5))
+	conflict := func(name string, uid int64, r protocol.OfflineSyncResult, n int) {
+		t.Helper()
+		want := protocol.OfflineSyncResult{ID: testID(n).String(), Result: protocol.OfflineResultRejected, ConvID: conv, Reason: protocol.OfflineRejectIDConflict}
+		if r != want {
+			t.Errorf("%s，%d 提交 = %+v", name, uid, r)
+		}
+	}
+	for n, name := range map[int]string{1: "别人在别的会话", 2: "别人在同一个会话", 3: "本人在别的会话", 5: "应用发的"} {
+		for _, uid := range []int64{2, 1} {
+			conflict(name, uid, e.sync(t, uid, e.sign(t, text(2, conv, n, at, "原文")))[0], n)
+		}
+	}
+	if r := e.sync(t, 1, e.sign(t, text(2, conv, 4, at, "原文")))[0]; r.Result != protocol.OfflineResultExists || r.Seq != 2 || r.ConvID != conv {
+		t.Errorf("在线发过的 = %+v", r)
+	}
+	// 查的时候还没有、入库时才撞上的也一样。
+	for n, where := range map[int]int64{6: other, 7: conv} {
+		e.svc.certs = takenCerts{e.certs, func() { put(3, where, n) }}
+		conflict("入库时撞上", 2, e.sync(t, 2, e.sign(t, text(2, conv, n, at, "原文")))[0], n)
+	}
+	if n := e.count(t, conv); n != 4 {
+		t.Errorf("会话里 %d 条，应为 4 条", n)
+	}
+}
+
 func idBytes(n int) []byte { id := testID(n); return id[:] }

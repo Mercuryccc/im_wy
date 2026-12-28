@@ -88,7 +88,7 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 		return err
 	}
 	if old, err := s.store.MessageByID(ctx, id); err == nil {
-		return s.offlineExists(ctx, old, submitter, it.FileID, r)
+		return s.offlineExists(ctx, old, m, submitter, it.FileID, r)
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -141,8 +141,8 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	if err != nil {
 		return err
 	}
-	if dup { // 另一方同时补传了同一条
-		return s.offlineExists(ctx, stored, submitter, it.FileID, r)
+	if dup { // 另一方同时补传了同一条，或者这个 ID 刚被占用
+		return s.offlineExists(ctx, stored, m, submitter, it.FileID, r)
 	}
 	s.pusher.Push(members, protocol.FrameMsgPush, messageView(stored), nil)
 	r.Result, r.Seq, r.HLC = protocol.OfflineResultCreated, stored.Seq, strconv.FormatInt(stored.HLC, 10)
@@ -150,8 +150,12 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	return nil
 }
 
-// offlineExists 是消息 ID 已经有了的结果，不比较内容；已有的消息还缺文件时顺便补上。
-func (s *Service) offlineExists(ctx context.Context, old Message, submitter, fileID int64, r *protocol.OfflineSyncResult) (err error) {
+// offlineExists 是消息 ID 已经有了的结果：同一个人在同一个会话里的才算同一条，否则返回 id_conflict，让终端留着原文，
+// 也不把已有的那条在哪里告诉提交者。不比较内容：在线发过、没收到应答又转直连的会不一样。已有的消息还缺文件时顺便补上。
+func (s *Service) offlineExists(ctx context.Context, old Message, m protocol.OfflineSignedMessage, submitter, fileID int64, r *protocol.OfflineSyncResult) (err error) {
+	if old.SenderKind != protocol.SenderUser || old.SenderID != m.SenderID || old.ConvID != m.ConvID {
+		return rejected(protocol.OfflineRejectIDConflict)
+	}
 	r.Result, r.ConvID, r.Seq, r.HLC = protocol.OfflineResultExists, old.ConvID, old.Seq, strconv.FormatInt(old.HLC, 10)
 	r.FileAttached, err = s.offlineAttach(ctx, old, submitter, fileID)
 	return err
