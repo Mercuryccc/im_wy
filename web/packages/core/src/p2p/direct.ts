@@ -141,6 +141,8 @@ export class DirectEngine implements DirectSender {
       this.client.onStateChange((s) => this.onState(s)),
       this.client.onPush((f) => this.onPush(f)),
       this.sync.onDirect((m) => void this.files.received(m)),
+      // 新进的群：来系统消息时会话还没取到本机，等它写进来再取名单，不用等打开群或重连
+      this.sync.onAdded((convId) => this.trust.wantMembers(convId)),
     ]
     this.client.setResyncGate(() => this.resync.pending)
     await this.trust.load({ user_id: this.meId, device_id: deviceId }).catch((e: unknown) => console.error('读直连的本地数据失败', e))
@@ -180,7 +182,7 @@ export class DirectEngine implements DirectSender {
 
   private async refreshMembers(convId: number): Promise<void> {
     const conv = await this.sync.getConversation(convId)
-    if (conv) await this.trust.refreshMembers([conv], true)
+    if (conv) await this.trust.refreshMembers(conv)
   }
 
   private onState(state: ImState): void {
@@ -195,7 +197,7 @@ export class DirectEngine implements DirectSender {
       void this.sync.reconcile().then(async () => {
         // 有要补传的，补传时再报
         if (!this.resync.pending) await this.resync.reportRead()
-        await this.trust.refreshMembers(await this.sync.listConversations())
+        await this.trust.fillMembers(await this.sync.listConversations())
       })
     }
     if (changed && !up) this.resync.stop()

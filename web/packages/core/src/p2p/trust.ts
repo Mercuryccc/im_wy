@@ -27,6 +27,9 @@ const CRL_KEY = 'p2p.crl'
 const membersKey = (convId: number): string => `p2p.members.${convId}`
 /** 群成员名单多久重新取一次（平时靠系统消息得知变化）。 */
 const MEMBERS_FRESH_MS = 24 * 3600_000
+/** 补名单时连着取几个就歇一会：群多的人刚上线时，不一口气把所有群都请求一遍。 */
+const MEMBERS_BATCH = 10
+const MEMBERS_REST_MS = 5000
 /** 两次申请证书至少隔这么久，失败重试也一样（一小时最多 6 次，服务端的上限是 10 次）。 */
 const CERT_GAP_MS = 10 * 60_000
 /** 一次 setTimeout 最多等一小时，睡眠唤醒后也能及时发现到期。 */
@@ -52,12 +55,18 @@ export interface TrustOptions {
   onChange?: () => void
 }
 
+const isActiveGroup = (conv: StoredConversation): boolean => conv.type === 'group' && (conv.status === undefined || conv.status === 'active')
+
 export class Trust {
   /** 地址表：device_id → 终端。 */
   peers = new Map<string, P2PPeer>()
   cert: DirectCert | undefined
   private crl: Crl | undefined
   private readonly members = new Map<number, CachedMembers>()
+  /** 等着取名单的群：会话 → 什么时候以后取的才算数。没有名单的排在前面。 */
+  private missing = new Map<number, number>()
+  private readonly stale = new Map<number, number>()
+  private filling: Promise<void> | undefined
   /** 全量分帧：generated_at 相同的攒在一起，收齐才替换。 */
   private parts: { at: string; got: Map<number, P2PPeer[]> } | undefined
   private certTimer?: ReturnType<typeof setTimeout>
@@ -212,19 +221,80 @@ export class Trust {
     await this.opts.store.putMeta(membersKey(convId), list)
   }
 
-  /** 逐个群检查名单，过期或人数对不上就重新取；一次一个，不和别的请求抢。 */
-  async refreshMembers(convs: StoredConversation[], force = false): Promise<void> {
+  /** 成员有变化：马上重新取。没取到的排队再取，这之前沿用旧名单。 */
+  async refreshMembers(conv: StoredConversation): Promise<void> {
+    if (!this.online || this.stopped || !isActiveGroup(conv)) return
+    await this.fetchMembers(conv.id).catch(() => this.wantMembers(conv.id))
+  }
+
+  /** 本机刚有的群：排到最前面取。以前存过的不算数（退出过又进来的，旧名单里没有自己）。 */
+  wantMembers(convId: number): void {
+    if (!this.online || this.stopped) return
+    this.missing.delete(convId)
+    this.missing = new Map([[convId, this.now()], ...this.missing])
+    void this.fill()
+  }
+
+  /** 上线后检查全部群：没存过的先取，再取超过一天的、人数对不上的。 */
+  async fillMembers(convs: StoredConversation[]): Promise<void> {
     for (const conv of convs) {
       if (!this.online || this.stopped) return
-      if (conv.type !== 'group' || (conv.status !== undefined && conv.status !== 'active')) continue
+      if (!isActiveGroup(conv)) continue
       const cached = await this.membersOf(conv.id)
-      const fresh = cached && this.now() - cached.at < MEMBERS_FRESH_MS && (conv.member_count === undefined || conv.member_count === cached.items.length)
-      if (fresh && !force) continue
-      try {
-        await this.putMembers(conv.id, await this.opts.convs.members(conv.id))
-      } catch {
-        /* 取不到就沿用旧名单，下次上线再取 */
-      }
+      if (!cached) this.missing.set(conv.id, this.missing.get(conv.id) ?? 0)
+      else if (!this.isFresh(conv, cached)) this.stale.set(conv.id, 0)
     }
+    await this.fill()
+  }
+
+  private isFresh(conv: StoredConversation, cached: CachedMembers): boolean {
+    return this.now() - cached.at < MEMBERS_FRESH_MS && (conv.member_count === undefined || conv.member_count === cached.items.length)
+  }
+
+  /** 排着队取：一次一个，取满一组歇一会，不和别的请求抢；断线就停，剩下的下次上线再查。 */
+  private fill(): Promise<void> {
+    this.filling ??= this.drain()
+    return this.filling
+  }
+
+  private async drain(): Promise<void> {
+    await undefined // 先让 filling 记上，再开始
+    const tried = new Set<number>()
+    let asked = 0
+    while (this.online && !this.stopped) {
+      const none = this.missing.size > 0
+      const list = none ? this.missing : this.stale
+      const next = list.entries().next()
+      if (next.done) break
+      const [convId, since] = next.value
+      list.delete(convId)
+      try {
+        if (!(await this.checkMembers(convId, since))) continue
+      } catch {
+        // 没有能用的名单，排到最后再试一次；还不行就等下次上线
+        if (none && !tried.has(convId)) this.missing.set(convId, since)
+        tried.add(convId)
+      }
+      asked += 1
+      if (asked % MEMBERS_BATCH === 0 && this.missing.size + this.stale.size) await new Promise((done) => setTimeout(done, MEMBERS_REST_MS))
+    }
+    this.missing.clear()
+    this.stale.clear()
+    this.filling = undefined
+  }
+
+  /** 轮到一个群：排队时打开过、来过成员变化的，名单已经是新的，不再请求。返回请求过没有。 */
+  private async checkMembers(convId: number, since: number): Promise<boolean> {
+    const [conv, cached] = [await this.opts.store.getConversation(convId), await this.membersOf(convId)]
+    if (!conv || !isActiveGroup(conv) || (cached && cached.at >= since && this.isFresh(conv, cached))) return false
+    await this.fetchMembers(convId)
+    return true
+  }
+
+  private async fetchMembers(convId: number): Promise<void> {
+    const asked = this.now()
+    const res = await this.opts.convs.members(convId)
+    // 等的时候别处取到了更新的，不用这份旧的盖掉
+    if (((await this.membersOf(convId))?.at ?? 0) <= asked) await this.putMembers(convId, res)
   }
 }

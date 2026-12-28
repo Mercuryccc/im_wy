@@ -131,7 +131,7 @@ describe('吊销列表和地址表', () => {
 
 describe('群成员名单', () => {
   it('没有缓存、人数变了、超过一天才重新取；已退出的群、单聊不取', async () => {
-    const { trust, members } = setup(true)
+    const { trust, members, store } = setup(true)
     await trust.load(self)
     trust.setOnline(true)
     const convs = [
@@ -139,14 +139,86 @@ describe('群成员名单', () => {
       { id: 2, type: 'group', max_seq: 0, status: 'left' },
       { id: 3, type: 'direct', max_seq: 0 },
     ]
-    await trust.refreshMembers(convs)
-    await trust.refreshMembers(convs)
+    for (const c of convs) await store.putConversation(c)
+    await trust.fillMembers(convs)
+    await trust.fillMembers(convs)
     expect(members.mock.calls).toEqual([[1]])
     expect((await trust.membersOf(1))?.items).toEqual([{ id: 9, role: 'member', name: '王强' }])
-    await trust.refreshMembers([{ ...convs[0]!, member_count: 2 }])
+    await store.putConversation({ id: 1, member_count: 2 })
+    await trust.fillMembers(await store.listConversations())
     vi.setSystemTime(NOW + 25 * HOUR)
-    await trust.refreshMembers(convs)
+    await trust.fillMembers(convs)
     expect(members).toHaveBeenCalledTimes(3)
+    trust.stop()
+  })
+
+  const groups = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ id: from + i, type: 'group', max_seq: 0, member_count: 1 }))
+  async function online(convs: ReturnType<typeof groups>) {
+    const all = setup(true)
+    for (const c of convs) await all.store.putConversation(c)
+    await all.trust.load(self)
+    all.trust.setOnline(true)
+    return { ...all, asked: () => all.members.mock.calls.map(([id]) => id) }
+  }
+
+  it('上线后一次取一个，取满 10 个歇 5 秒；这时新进的群排到最前面', async () => {
+    const convs = groups(1, 25)
+    const { trust, store, asked } = await online([...convs, ...groups(99, 1)])
+    void trust.fillMembers(convs)
+    await vi.advanceTimersByTimeAsync(4900)
+    expect(asked()).toHaveLength(10)
+    await store.putMeta('p2p.members.99', { at: Date.now() - 1000, items: [{ id: 9, role: 'member', name: '' }] }) // 上次在群里时存的
+    trust.wantMembers(99)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(asked()).toHaveLength(20)
+    expect(asked()).toContain(99)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([...asked()].sort((a, b) => a - b)).toEqual([...convs.map((c) => c.id), 99])
+    trust.stop()
+  })
+
+  it('断线就停，剩下的等下次上线再查；取过的不再取', async () => {
+    const convs = groups(1, 25)
+    const { trust, asked } = await online(convs)
+    void trust.fillMembers(convs)
+    await vi.advanceTimersByTimeAsync(0)
+    trust.setOnline(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(asked()).toHaveLength(10)
+    trust.setOnline(true)
+    void trust.fillMembers(convs)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(asked()).toEqual(convs.map((c) => c.id))
+    trust.stop()
+  })
+
+  it('没取到的排到最后再试一次；成员变化时没取到，也会再取', async () => {
+    const { trust, members, asked } = await online(groups(1, 3))
+    members.mockRejectedValueOnce(new Error('忙'))
+    await trust.fillMembers(groups(1, 3))
+    expect(asked()).toEqual([1, 2, 3, 1])
+    members.mockClear()
+    members.mockRejectedValue(new Error('忙'))
+    await vi.advanceTimersByTimeAsync(10)
+    await trust.refreshMembers(groups(1, 1)[0]!)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(asked()).toEqual([1, 1, 1])
+    expect((await trust.membersOf(1))?.items).toHaveLength(1)
+    trust.stop()
+  })
+
+  it('同时取了两次，先发出的后回来：不盖掉新的', async () => {
+    const { trust, members } = await online(groups(1, 1))
+    const reply = (id: number) => ({ items: [{ user: { id, display_name: '' }, role: 'member' }] })
+    let late: (v: ReturnType<typeof reply>) => void = () => {}
+    members.mockReturnValueOnce(new Promise((r) => (late = r)))
+    const first = trust.refreshMembers(groups(1, 1)[0]!)
+    await vi.advanceTimersByTimeAsync(10)
+    members.mockResolvedValueOnce(reply(17))
+    await trust.refreshMembers(groups(1, 1)[0]!)
+    late(reply(9))
+    await first
+    expect((await trust.membersOf(1))?.items.map((m) => m.id)).toEqual([17])
     trust.stop()
   })
 })

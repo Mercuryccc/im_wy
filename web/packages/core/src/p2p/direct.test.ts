@@ -32,6 +32,20 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('降级时的发送', () => {
+  it('在线时新进的群，没打开过、没重连过就断网：照样能发能收', async () => {
+    const { server, all, wang, zhang, chen } = await office()
+    server.convs.push({ id: 4, type: 'group', members: [{ id: 9, role: 'owner' }, { id: 17 }] })
+    server.add({ conv_id: 4, id: uuid7(), sender_kind: 'system', kind: 'system', content: { action: 'group_created' }, hlc: hlcAt(Date.now()), origin: 'online' } as never)
+    await run()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(4, 'text', text('新群里说一句'))
+    await run(300)
+    await zhang.sync.sendMessage(4, 'text', text('收到'))
+    await run(300)
+    for (const t of [wang, zhang]) expect((await t.texts(4)).filter(Boolean)).toEqual(['新群里说一句', '收到'])
+    expect((await chen.texts(4)).filter(Boolean)).toEqual([])
+  })
+
   it('单聊：发给对方和自己的其他终端，对方写进本地才算送达', async () => {
     const { all, wang, wang2, zhang, chen } = await office()
     for (const t of all) t.down()

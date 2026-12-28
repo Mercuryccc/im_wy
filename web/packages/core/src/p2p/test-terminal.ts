@@ -162,7 +162,7 @@ export class Terminal {
         })
       },
     } as unknown as ImClient
-    this.sync = new SyncEngine({ client: this.client, store: this.store, hlc: new HlcClock({ node: deviceId }) })
+    this.sync = new SyncEngine({ client: this.client, store: this.store, hlc: new HlcClock({ node: deviceId }), fetchConversation: async (id) => server.conv(server.convs.find((c) => c.id === id)!, userId) })
     this.direct = new DirectEngine({ client: this.client, sync: this.sync, link: this.link, isContact: (id) => this.contacts.has(id), random: () => 0 })
     server.terminals.push(this)
   }

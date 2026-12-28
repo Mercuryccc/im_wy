@@ -107,6 +107,7 @@ type Events = {
   orgChanged: void
   stickersChanged: void
   direct: StoredMessage
+  added: number
 }
 
 function emitter<E extends Record<string, unknown>>() {
@@ -319,6 +320,11 @@ export class SyncEngine {
   /** 本人的收藏表情有变化（stickers.md，含本终端发起的修改）：重新取列表。 */
   onStickersChanged(cb: Listener<void>): () => void {
     return this.events.on('stickersChanged', cb)
+  }
+
+  /** 本机新有了一个会话（新进的群、别人发起的单聊、对账补到的）。 */
+  onAdded(cb: Listener<number>): () => void {
+    return this.events.on('added', cb)
   }
 
   /** 收到一条直连消息（已入库）：界面据此提醒。 */
@@ -1011,6 +1017,7 @@ export class SyncEngine {
         if (later.length) next.unread = (conv.unread ?? 0) + later.length
       }
       await this.store.putConversation(next)
+      if (!local) this.events.emit('added', conv.id)
       await this.store.setReadSeq(conv.id, next.read_seq ?? 0, next.unread)
       // 晚补传的消息序号最大、时间却早，服务端给的最后一条是它：本机已经拉齐的按本机消息重取。
       // 没拉齐的先用服务端给的，拉齐时再取（fillLate）：中间可能有更晚的，本机原来那条也可能已经被撤回
