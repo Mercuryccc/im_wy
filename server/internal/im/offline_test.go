@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 
 	"im/server/internal/ca"
 	"im/server/internal/gateway"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 	"im/server/internal/signedmsg"
 )
@@ -252,6 +254,46 @@ func TestOfflineDedupe(t *testing.T) {
 	}
 	if rs := []string{<-got, <-got}; !slices.Contains(rs, protocol.OfflineResultCreated) || !slices.Contains(rs, protocol.OfflineResultExists) || e.count(t, conv) != 2 {
 		t.Errorf("同时补传 = %v，共 %d 条", rs, e.count(t, conv))
+	}
+}
+
+// countLimiter 每个对象放行 left 次。
+type countLimiter struct {
+	left int
+	got  []string
+}
+
+func (l *countLimiter) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	l.got = append(l.got, fmt.Sprintf("%s %s %d/%v", name, subject, lim.Count, lim.Per))
+	l.left--
+	return l.left >= 0, 3 * time.Second, nil
+}
+
+// 新入库的按签名里的发送者限频，已存在的、被拒绝的不计；超出时整帧返回 rate_limited，已入库的留着，重传时算已存在。
+func TestOfflineRateLimit(t *testing.T) {
+	e := newOfflineEnv(t)
+	conv := newGroup(t, e.svc.store, 1, 2, 3)
+	at := t0.Add(30 * time.Minute)
+	one, two := e.sign(t, text(2, conv, 1, at, "一")), e.sign(t, text(1, conv, 2, at, "二"))
+	three := e.sign(t, text(2, conv, 3, at, "三"))
+	bad := e.sign(t, text(4, conv, 4, at, "不是成员"))
+	lim := &countLimiter{left: 2}
+	e.svc.limiter = lim
+	from := gateway.Identity{UserID: 3, DeviceID: "dv_3", Platform: protocol.PlatformWindows}
+	batch := protocol.OfflineSyncRequest{Items: []protocol.OfflineSyncItem{one, bad, one, two, three}}
+	_, err := e.svc.SyncOffline(context.Background(), from, batch)
+	var me *Error
+	if !errors.As(err, &me) || me.Status != 429 || me.Body.Code != protocol.CodeRateLimited || me.Body.Details["retry_after"] != 3 {
+		t.Fatalf("超出限额 = %v", err)
+	}
+	if n := e.count(t, conv); n != 2 || !slices.Equal(lim.got, []string{"sync.offline 2 1000/50s", "sync.offline 1 1000/50s", "sync.offline 2 1000/50s"}) {
+		t.Errorf("入库 %d 条，计数 %q", n, lim.got)
+	}
+	*lim = countLimiter{left: 1}
+	r, err := e.svc.SyncOffline(context.Background(), from, batch)
+	if err != nil || r.Results[0].Result != protocol.OfflineResultExists || r.Results[3].Result != protocol.OfflineResultExists ||
+		r.Results[4].Result != protocol.OfflineResultCreated || len(lim.got) != 1 {
+		t.Errorf("重传 = %+v %v，计数 %q", r, err, lim.got)
 	}
 }
 

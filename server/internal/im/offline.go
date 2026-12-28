@@ -17,6 +17,7 @@ import (
 	"im/server/internal/ca"
 	"im/server/internal/db"
 	"im/server/internal/gateway"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
 	"im/server/internal/signedmsg"
@@ -27,6 +28,10 @@ import (
 const (
 	offlineMaxItems = 100
 )
+
+// limitOffline 是补传入库的限额：持续每秒 20 条，和 msg.send 一样；突发 1000 条，留给恢复时集中补传。
+// 按签名里的发送者计，谁交的都算他的，所以替别人补传的人不受影响。
+var limitOffline = kv.Limit{Count: 1000, Per: 50 * time.Second}
 
 // Certs 是设备证书模块（*ca.Service）。
 type Certs interface {
@@ -120,6 +125,9 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 		msg.Content, msg.ContentText, attach, err = s.offlineFile(ctx, conv, sender, submitter, m, it.FileID)
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.rateLimit(ctx, "sync.offline", strconv.FormatInt(m.SenderID, 10), limitOffline, "补传得太快了，请稍后再试"); err != nil {
 		return err
 	}
 	msg.prepare = func(ctx context.Context, q *db.Queries, x *Message) error {
