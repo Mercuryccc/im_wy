@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,22 +43,19 @@ func outageReport(k6Log, cutsFile string, stored int, to io.Writer) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(k6Log)
+	log, err := os.ReadFile(k6Log)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
 	var sum outageLog
 	var names []string
 	tries := map[string][]try{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 64<<20)
-	for sc.Scan() {
-		if !strings.HasPrefix(sc.Text(), `{"events"`) {
+	for s := range strings.Lines(string(log)) {
+		if !strings.HasPrefix(s, `{"events"`) {
 			continue
 		}
 		var one outageLog
-		if err := json.Unmarshal(sc.Bytes(), &one); err != nil {
+		if err := json.Unmarshal([]byte(s), &one); err != nil {
 			return fmt.Errorf("k6 的输出读不出来：%w", err)
 		}
 		sum.Sent, sum.Acked, sum.Expected, sum.Pushed = sum.Sent+one.Sent, sum.Acked+one.Acked, sum.Expected+one.Expected, sum.Pushed+one.Pushed
@@ -71,9 +67,6 @@ func outageReport(k6Log, cutsFile string, stored int, to io.Writer) error {
 			}
 			tries[name] = append(tries[name], try{name, at, at + ms, why})
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return err
 	}
 	if len(names) == 0 {
 		return errors.New("k6 没有留下记录")
@@ -98,8 +91,8 @@ func outageReport(k6Log, cutsFile string, stored int, to io.Writer) error {
 			if back > recoverMax {
 				bad = append(bad, fmt.Sprintf("%s 恢复后，“%s”没有在 %.0f 秒内好", c.name, name, recoverMax.Seconds()))
 			}
-			if failed > 0 && !c.all() && !slices.Contains(c.may, name) {
-				bad = append(bad, fmt.Sprintf("停 %s 时“%s”有 %d 次没成，按文档应当照常", c.name, name, failed))
+			if (failed > 0 || back > 0) && !c.all() && !slices.Contains(c.may, name) {
+				bad = append(bad, fmt.Sprintf("停 %s 影响了“%s”，按文档应当照常", c.name, name))
 			}
 		}
 		if n := count(sum.Down, c.stopped, c.to); !c.all() && n > 0 {
@@ -133,7 +126,7 @@ func count(at []int64, from, to int64) (n int) {
 	return n
 }
 
-// line 汇总一种功能在这一段里的情况。停着时的失败数含停掉那一刻正在做的；back 是服务能用以后最后一次失败结束的时刻。
+// line 汇总一种功能在这一段里的情况。停着时算到服务自己能用为止，含停掉那一刻正在做的；back 是服务能用以后最后一次失败结束的时刻。
 func (c cut) line(tries []try) (line string, failed int, back time.Duration) {
 	n, longest := 0, int64(0)
 	reasons := map[string]int{}
@@ -141,7 +134,7 @@ func (c cut) line(tries []try) (line string, failed int, back time.Duration) {
 		if t.to < c.stopped || t.from >= c.to {
 			continue
 		}
-		if t.from < c.start {
+		if t.from < c.up {
 			n++
 			longest = max(longest, t.to-t.from)
 			if t.why != "" {

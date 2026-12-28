@@ -35,12 +35,13 @@ func TestOutageReport(t *testing.T) {
 		}
 	}
 	for name, c := range map[string]struct{ cuts, log, want string }{
-		"聊天受影响": {redis, chat(`,["发消息",20000,900,"internal"]`, "15000"), "停 Redis 时“发消息”有 1 次没成"},
-		"断线":    {redis, chat("", "15000"), "停 Redis 时有 1 个终端断线"},
-		"一直没恢复": {redis, chat("", "") + `{"events":[["登录",80000,10,"HTTP 500"]]}`, "没有在 30 秒内好"},
-		"停之前就坏": {redis, chat(`,["发消息",3000,10,"internal"]`, ""), "还没停服务时“发消息”就失败过"},
-		"丢了":    {redis, chat("", "") + `{"events":[],"sent":1,"acked":1}`, "丢了或者存重了"},
-		"没确认":   {redis, strings.Replace(chat("", ""), `"acked":2`, `"acked":1`, 1), "有 1 条消息到最后也没有确认"},
+		"聊天受影响":  {redis, chat(`,["发消息",20000,900,"internal"]`, "15000"), "停 Redis 影响了“发消息”"},
+		"启动时受影响": {redis, chat(`,["发消息",40500,10,"internal"]`, ""), "停 Redis 影响了“发消息”"},
+		"断线":     {redis, chat("", "15000"), "停 Redis 时有 1 个终端断线"},
+		"一直没恢复":  {redis, chat("", "") + `{"events":[["登录",80000,10,"HTTP 500"]]}`, "没有在 30 秒内好"},
+		"停之前就坏":  {redis, chat(`,["发消息",3000,10,"internal"]`, ""), "还没停服务时“发消息”就失败过"},
+		"丢了":     {redis, chat("", "") + `{"events":[],"sent":1,"acked":1}`, "丢了或者存重了"},
+		"没确认":    {redis, strings.Replace(chat("", ""), `"acked":2`, `"acked":1`, 1), "有 1 条消息到最后也没有确认"},
 	} {
 		if got, err := run(c.cuts, c.log); err == nil || !strings.Contains(got, c.want) {
 			t.Errorf("%s：没有报出 %q：%v\n%s", name, c.want, err, got)
