@@ -377,7 +377,7 @@
 服务端逐条处理，按请求里的顺序：
 
 1. **解析**：Base64 解码，解析 JSON，写法符合「签名格式」的编码规则，`v` 为 1，必填字段齐全，`kind` 只能是 `text`、`image`、`file`。不通过：`bad_format`。
-2. **去重**：消息 ID 已存在时结果为 `exists`，返回已有的 `seq`、`hlc`，不比较内容；如果已有的消息还缺文件、而本条带了有效的 `file_id`，顺便补上（`file_attached` 为 true）。
+2. **去重**：消息 ID 已存在、而且是同一个发送者在同一个会话里的，结果为 `exists`，返回已有的 `seq`、`hlc`，不比较内容（在线发过、没收到应答又转直连的会不一样）；ID 被别人的消息、别的会话的消息占用时不通过：`id_conflict`，不返回已有那条的会话和序号。入库时才撞上的同样处理。结果是 `exists` 时，如果已有的消息还缺文件、而本条带了有效的 `file_id`，顺便补上（`file_attached` 为 true）。
 3. **找证书**：按 `cert_serial` 在设备证书表里查签发记录，必须是设备 CA 签发给 `sender_id` 和 `device_id` 的证书。不通过：`cert_unknown`。
 4. **验签**：用该证书的公钥验证 `sig`。不通过：`bad_signature`。
 5. **核对时间点**：消息时间点取 `hlc` 的高 48 位（毫秒）；晚于服务端当前时间时按当前时间算。
@@ -426,11 +426,12 @@
 | `submitter_not_member` | 提交者既不是发送者，也不是该会话的成员 |
 | `invalid_content` | 内容不符合 `msg.send` 的规则（含全员禁言时普通成员发言） |
 | `file_mismatch` | `file_id` 不存在，或与签名对象里的文件描述不一致 |
+| `id_conflict` | 消息 ID 已被别人的消息或别的会话的消息占用，这一条没有存档 |
 
 客户端处理：
 
 - `created`、`exists`：本地消息按 `id` 更新为纠正后的 `hlc`，标记为已存档；不必等 `msg.push`。`seq` 不从这里单独写：每批之后从 `local_max_seq` 补拉一次（`sync.msgs`），连同中间的消息一起带上；序号在本机最近一页之前、补拉不到的，先不带序号，向上翻历史翻到那一页时再带上（只给这一条写上较小的序号，往前翻会从它开始，它和最近一页之间的就取不到了）。收到 `msg.push`、`sync.msgs`、历史时都按消息 ID 合并，补上序号，并用服务端的内容替换（文件描述换成带 `file.id` 的文件引用）。没有序号期间不能撤回、转发，也不显示已读。
-- `rejected`：本地保留，标记为“未能存档”，不再重传；界面怎么显示见 docs/design/降级状态机.md。`file_mismatch` 说明客户端绑定错了文件，可改正 `file_id` 后重传这一条。`retention_expired` 的消息按 [http/monitor.md](http/monitor.md#retention) 的 `retention` 规则从本地删除。
+- `rejected`：本地保留，标记为“未能存档”，不再重传；界面怎么显示见 docs/design/降级状态机.md。`file_mismatch` 说明客户端绑定错了文件，可改正 `file_id` 后重传这一条。`id_conflict` 时原文和签名都要留着；自己发的，换一个新的消息 ID，按原来的内容和 HLC 重新签名，再补传一次。合并服务端的消息时，本机同一 ID 的是还没存档的直连消息、发送者又不同的，不要用服务端的内容盖掉。`retention_expired` 的消息按 [http/monitor.md](http/monitor.md#retention) 的 `retention` 规则从本地删除。
 - 被拒绝的条目服务端写安全日志（提交者、消息 ID、原因，不含正文），验签失败计入运行监控。
 
 整帧失败（`res` 的 `ok` 为 false）：

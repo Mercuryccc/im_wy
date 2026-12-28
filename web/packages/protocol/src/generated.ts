@@ -9629,6 +9629,10 @@ export const OfflineRejectInvalidContent = "invalid_content"; // 内容不符合
  */
 export const OfflineRejectFileMismatch = "file_mismatch"; // file_id 不存在或与文件描述不一致
 /**
+ * 补传被拒绝的原因（OfflineSyncResult.Reason）。
+ */
+export const OfflineRejectIDConflict = "id_conflict"; // 消息 ID 已被别人的消息或别的会话占用
+/**
  * OfflineSyncResponse 是 sync.offline 成功响应的 d。
  */
 export interface OfflineSyncResponse {

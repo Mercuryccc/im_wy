@@ -553,6 +553,9 @@ func (s *Server) offlineSyncOne(submitter int64, it protocol.OfflineSyncItem) pr
 	// 2. 去重
 	if ref, ok := s.msgByID[sm.ID]; ok {
 		m := &s.convs[ref.convID].msgs[ref.seq-1]
+		if m.SenderKind != protocol.SenderUser || m.SenderID != sm.SenderID || ref.convID != sm.ConvID {
+			return reject(protocol.OfflineRejectIDConflict)
+		}
 		res.Result, res.ConvID, res.Seq, res.HLC = protocol.OfflineResultExists, ref.convID, m.Seq, m.HLC
 		res.FileAttached = s.offlineAttachFile(submitter, m, it.FileID)
 		return res
