@@ -20,6 +20,8 @@ type adminWiped struct {
 	platform   string
 	loggedInAt time.Time
 	status     string // pending 或 delivered
+	access     string // 下达时它的令牌，拿着这个来的才是它
+	refresh    string
 }
 
 // adminCheckWiped：设备 ID 已被远程擦除时返回 403 device_wiped，并把进度改为 delivered；
@@ -174,7 +176,8 @@ func (s *Server) adminWipeDevice(r *adminReq) (int, any, *apiError) {
 	if sess.platform == protocol.PlatformWeb {
 		return 0, nil, fail(http.StatusBadRequest, protocol.CodeAdminWipeNotSupported, "浏览器端不在本地保存数据，只能强制下线", nil)
 	}
-	w := &adminWiped{userID: sess.userID, platform: sess.platform, loggedInAt: s.adminLoginAt(sess), status: protocol.AdminWipePending}
+	w := &adminWiped{userID: sess.userID, platform: sess.platform, loggedInAt: s.adminLoginAt(sess), status: protocol.AdminWipePending,
+		access: sess.access, refresh: sess.refresh}
 	s.revoke(sess)
 	delete(s.sessions, id)
 	conn := s.conns[id]
