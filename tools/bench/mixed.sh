@@ -51,28 +51,35 @@ sampler() {
   while sleep "$1"; do sample >> "$dir/samples" || true; done
 }
 
-prepare
-ulimit -n 65536
+# start_all：清空、造数、建索引，起 im-server、im-worker 和假的模型服务
+start_all() {
+  prepare
+  ulimit -n 65536
+  "$dir/bench" messages-sql -n "$messages" | mysql_run
+  scalar "UPDATE conversations SET max_seq = $messages; UPDATE conversation_members SET read_seq = $messages; ANALYZE TABLE messages" > /dev/null
+  compose up -d --build --wait elasticsearch >&2
+  (cd "$root/server" && go build -o "$dir/imctl" ./cmd/imctl)
+  IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
+  export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
+  "$dir/bench" ai-model -listen 127.0.0.1:18090 -first 1s -speed 40 2> "$dir/model.log" &
+  model_pid=$!
+  scalar "INSERT INTO ai_providers (id, name, kind, base_url, models, max_concurrency, timeout_s, enabled, created_at, updated_at, updated_by)
+      VALUES (1, 'bench', 'intranet', 'http://127.0.0.1:18090/v1', JSON_ARRAY('fake'), 50, 30, TRUE, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 1);
+    INSERT INTO ai_routes (feature, primary_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by)
+      VALUES ('writing', '1:fake', JSON_ARRAY(), FALSE, 'depts', JSON_ARRAY(), UTC_TIMESTAMP(3), 1)"
+  IM_BENCH_STATS=$SERVE_STATS start_serve
+  wait_ready
+  IM_BENCH_STATS=$WORKER_STATS "$dir/imserver" worker >> "$dir/worker.log" 2>&1 &
+  worker_pid=$!
+  "$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
+}
+
+# outage.sh 只要上面这些函数
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
+start_all
 echo "### 混合压测：1000 个终端，同时聊天、已读、搜索、传文件、用 AI，$seconds 秒"
 echo
-"$dir/bench" messages-sql -n "$messages" | mysql_run
-scalar "UPDATE conversations SET max_seq = $messages; UPDATE conversation_members SET read_seq = $messages; ANALYZE TABLE messages" > /dev/null
-compose up -d --build --wait elasticsearch >&2
-(cd "$root/server" && go build -o "$dir/imctl" ./cmd/imctl)
-IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
-export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
-"$dir/bench" ai-model -listen 127.0.0.1:18090 -first 1s -speed 40 2> "$dir/model.log" &
-model_pid=$!
-scalar "INSERT INTO ai_providers (id, name, kind, base_url, models, max_concurrency, timeout_s, enabled, created_at, updated_at, updated_by)
-    VALUES (1, 'bench', 'intranet', 'http://127.0.0.1:18090/v1', JSON_ARRAY('fake'), 50, 30, TRUE, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 1);
-  INSERT INTO ai_routes (feature, primary_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by)
-    VALUES ('writing', '1:fake', JSON_ARRAY(), FALSE, 'depts', JSON_ARRAY(), UTC_TIMESTAMP(3), 1)"
-IM_BENCH_STATS=$SERVE_STATS start_serve
-wait_ready
-IM_BENCH_STATS=$WORKER_STATS "$dir/imserver" worker >> "$dir/worker.log" 2>&1 &
-worker_pid=$!
-"$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
-
 began=$SECONDS
 echo "$columns" > "$dir/samples"
 quiet_sample
