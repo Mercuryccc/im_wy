@@ -92,7 +92,7 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = obj{"aggregations": obj{"days": obj{"buckets": days}}}
 	case strings.HasPrefix(name, "_cluster/health/") && f.slow > 0:
 		f.slow--
-		out = obj{"status": "red", "timed_out": true}
+		w.WriteHeader(http.StatusRequestTimeout)
 	case strings.Contains(name, "/"): // 模板、设置、刷新、搜索
 	case r.Method == http.MethodPut && f.docs[name] != nil:
 		w.WriteHeader(http.StatusBadRequest)

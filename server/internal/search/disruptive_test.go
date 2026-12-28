@@ -32,7 +32,7 @@ func TestDisruptiveElasticsearchDown(t *testing.T) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			// 分片分配好才能搜；单个节点没有副本可放，最多是 yellow
-			return e.x.waitHealth(c, "?wait_for_status=yellow&timeout=4s") == nil
+			return e.x.es.Do(c, "GET", "/_cluster/health?wait_for_status=yellow&timeout=4s", nil, nil) == nil
 		})
 		up = true
 	}
