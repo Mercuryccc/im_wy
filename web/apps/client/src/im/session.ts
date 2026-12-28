@@ -42,7 +42,7 @@ import { aiAppId, askKb, keepAiApp, resumeAi, startAi, stopAi } from './ai'
 import { appSender, clearApps, keepApps, refreshApps } from './apps'
 import { clearDrafts } from '../chat/drafts'
 import { clearImages } from './images'
-import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
+import { askMembers, blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
 import { prefs, quietNow } from './prefs'
 import { presence, putPresence } from './presence'
@@ -685,11 +685,12 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
   }
   try {
     if (serverDown.value) throw new Error('服务器连接中断') // 不等请求超时，直接用存下的
+    const ask = askMembers(current?.max_seq)
     const [members, reads] = await Promise.all([im.convs.members(convId), im.convs.reads(convId)])
     if (token !== openToken) return
     meta.members = members.items
     meta.reads = reads.items
-    rememberMembers(convId, members)
+    rememberMembers(convId, members, ask)
     for (const m of members.items) extraNames.set(m.user.id, m.user.display_name)
     state.metaTick++
   } catch {

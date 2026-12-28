@@ -31,7 +31,7 @@ import type {
   SyncStore,
 } from './store-adapter'
 import { createMemorySyncStore } from './store-adapter'
-import { PROFILE_FIELDS, systemEventPatch } from './system-event'
+import { MEMBER_EVENTS, PROFILE_FIELDS, systemEventPatch } from './system-event'
 
 export interface SyncEngineOptions {
   client: ImClient
@@ -107,6 +107,7 @@ type Events = {
   orgChanged: void
   stickersChanged: void
   direct: StoredMessage
+  members: { convId: number; seq: number }
 }
 
 function emitter<E extends Record<string, unknown>>() {
@@ -319,6 +320,14 @@ export class SyncEngine {
   /** 本人的收藏表情有变化（stickers.md，含本终端发起的修改）：重新取列表。 */
   onStickersChanged(cb: Listener<void>): () => void {
     return this.events.on('stickersChanged', cb)
+  }
+
+  /**
+   * 群成员变了，会话资料已经写好：成员变化的系统消息第一次写进本机（推送、补拉都算）、本机新有了一个会话、又回到了群里。
+   * seq 是知道这件事时的序号：发请求时 max_seq 不小于它，取到的名单就已经包含了。
+   */
+  onMembers(cb: Listener<{ convId: number; seq: number }>): () => void {
+    return this.events.on('members', cb)
   }
 
   /** 收到一条直连消息（已入库）：界面据此提醒。 */
@@ -1011,6 +1020,8 @@ export class SyncEngine {
         if (later.length) next.unread = (conv.unread ?? 0) + later.length
       }
       await this.store.putConversation(next)
+      const active = (c: StoredConversation) => !c.status || c.status === 'active'
+      if (!local || (!active(local) && active(next))) this.events.emit('members', { convId: conv.id, seq: next.max_seq })
       await this.store.setReadSeq(conv.id, next.read_seq ?? 0, next.unread)
       // 晚补传的消息序号最大、时间却早，服务端给的最后一条是它：本机已经拉齐的按本机消息重取。
       // 没拉齐的先用服务端给的，拉齐时再取（fillLate）：中间可能有更晚的，本机原来那条也可能已经被撤回
@@ -1101,6 +1112,9 @@ export class SyncEngine {
           }
         }
         await this.store.putConversation(update)
+        if (msg.kind === 'system' && known?.seq === undefined && MEMBER_EVENTS.has((msg.content as SystemContent | undefined)?.event)) {
+          this.events.emit('members', { convId: conv.id, seq: msg.seq })
+        }
         out.list()
       }
     }
