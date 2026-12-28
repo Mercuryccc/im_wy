@@ -244,6 +244,8 @@ export const activeReads = computed(() => {
   return meta.reads
 })
 export const hasOlder = computed(() => meta.hasMore)
+/** 打开着的会话最近一页已经拉到：之前屏幕上只有本机存着的那几条，不满一屏也不用往前取。 */
+export const pageReady = ref(false)
 
 // ---- 生命周期 ----
 
@@ -437,11 +439,6 @@ async function refreshConversations(): Promise<void> {
   if (activeConvId.value && !list.some((c) => c.id === activeConvId.value) && !activeDetail.value) void refreshConversation(activeConvId.value)
 }
 
-/** 本机已有的最早一条的序号。补传的消息序号大、时间早，会显示在最前面：不能用显示在最前的那条。 */
-function oldestSeq(list: StoredMessage[]): number | undefined {
-  return list.reduce<number | undefined>((min, m) => (m.seq !== undefined && (min === undefined || m.seq < min) ? m.seq : min), undefined)
-}
-
 export async function refreshConversation(convId: number): Promise<void> {
   const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
@@ -568,7 +565,7 @@ function switchTo(convId: number): void {
  */
 function activate(convId: number): Promise<void> {
   const token = ++openToken
-  pullFailed = false
+  pullFailed = pageReady.value = false
   watching = convId
   const show = async () => {
     const list = await engine.listMessages(convId)
@@ -588,6 +585,7 @@ function activate(convId: number): Promise<void> {
     if (token === openToken && chatting(view.value) && isConnected(im.state)) {
       const error = await engine.openConversation(convId).then(() => undefined, (e: unknown) => e ?? true)
       await show()
+      if (!error && token === openToken) pageReady.value = true
       // 断线的横幅上已经写了；连接还在的要说出来，不然空白的聊天区像是没有聊过
       if (error && token === openToken && isConnected(im.state)) {
         pullFailed = true
@@ -1152,24 +1150,38 @@ export async function loadOlder(): Promise<boolean> {
   const convId = activeConvId.value
   if (!convId || !meta.hasMore || !isConnected(im.state)) return false
   const epoch = engine.epoch
+  const { seq, since } = await engine.oldestHere(convId)
   const conv = await engine.store.getConversation(convId)
-  const before = oldestSeq(activeMessages.value) ?? (conv?.max_seq ?? 0) + 1
+  const here = () => epoch === engine.epoch && activeConvId.value === convId && engine.stillSince(since)
+  if (!here()) return false
+  const before = seq ?? (conv?.max_seq ?? 0) + 1
   if (before - 1 <= (conv?.joined_seq ?? 0)) {
     meta.hasMore = false
     return true
   }
-  const here = () => epoch === engine.epoch && activeConvId.value === convId
   try {
     const res = await im.convs.history(convId, { before_seq: before, limit: 50 })
-    if (epoch !== engine.epoch) return false
-    await engine.putHistory(res.items as StoredMessage[])
+    if (epoch !== engine.epoch || !engine.stillSince(since)) return false
+    await engine.putHistory(res.items as StoredMessage[], since)
     const list = await engine.listMessages(convId)
     if (!here()) return false
-    meta.hasMore = res.has_more
+    meta.hasMore = res.has_more && res.items.length > 0
     activeMessages.value = list
     return true
   } catch {
     return false
+  }
+}
+
+/** 清理本机的聊天记录缓存（桌面端设置）。打开着的会话跟着变，原来翻到头了的也能重新往前翻。返回删了几条。 */
+export async function clearMessageCache(): Promise<number | undefined> {
+  try {
+    return await engine.clearSynced()
+  } finally {
+    // 中途失败的，前面的会话已经清掉了
+    meta.hasMore = true
+    state.metaTick++
+    if (activeConvId.value) await onEngineMessages(activeConvId.value)
   }
 }
 
@@ -1234,14 +1246,14 @@ async function loadUntil(convId: number, seq: number, here: () => boolean): Prom
   }
   if (!here()) return 'end'
   for (let page = 0; page < 10; page++) {
-    const before = oldestSeq(activeMessages.value)
-    if (before === undefined || before <= seq) return 'end'
+    const { seq: before, since } = await engine.oldestHere(convId)
+    if (!here() || before === undefined || before <= seq) return 'end'
     try {
       const res = await im.convs.history(convId, { before_seq: before, limit: 200 })
-      if (epoch !== engine.epoch || !res.items.length) return 'end'
-      await engine.putHistory(res.items as StoredMessage[])
+      if (epoch !== engine.epoch || !engine.stillSince(since) || !res.items.length) return 'end'
+      await engine.putHistory(res.items as StoredMessage[], since)
       const list = await engine.listMessages(convId)
-      if (!here()) return 'end'
+      if (!here() || !engine.stillSince(since)) return 'end'
       activeMessages.value = list
       meta.hasMore = res.has_more
       if (!res.has_more) return 'end'
@@ -1249,7 +1261,7 @@ async function loadUntil(convId: number, seq: number, here: () => boolean): Prom
       return 'failed'
     }
   }
-  return (oldestSeq(activeMessages.value) ?? 0) <= seq ? 'end' : 'far'
+  return ((await engine.oldestHere(convId)).seq ?? 0) <= seq ? 'end' : 'far'
 }
 
 // ---- 搜索（搜索界面交付项）----
