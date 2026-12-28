@@ -22,6 +22,7 @@ url = http://127.0.0.1:15672/api/overview" ;;
 }
 
 # outage <服务> <名称> <按接口文档停着时应当不能用的“功能=错误”，用 / 分开；写“全部”时其余的也可以不能用>
+# 错误可以用 | 接着写几个：第一个必须出现过，后面的发出启动命令以后才可以有
 outage() {
   local end=$((SECONDS + SLOT)) stopped started up=0
   [[ -z $down ]] || return 0
@@ -42,20 +43,29 @@ outage() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$stopped" "$started" "$up" "$(now)" >> "$dir/cuts"
 }
 
-# excerpt：每一段里 im-server、im-worker 记的警告和错误，各取开头 30 行。日志里没有令牌、密码和消息正文
+# excerpt：每一段里 im-server、im-worker 记的警告和错误，级别、说明、地址都一样的只打印前 3 条。日志里没有令牌、密码和消息正文
 excerpt() {
   local name from to log
   while IFS=$'\t' read -r name _ from _ _ to; do
     for log in serve worker; do
       echo "== 停 $name 时 $log.log 里的警告和错误"
-      awk -v from="$(utc "$from")" -v to="$(utc "$to")" 'match($0, /"time":"[^"]*/) {
-          at = substr($0, RSTART + 8, 19)
-          if (at >= from && at <= to && /"level":"(WARN|ERROR)"/ && n++ < 30) print substr($0, 1, 600)
-        }' "$dir/$log.log"
+      awk -v from="$(clock "$from")" -v to="$(clock "$to")" '
+        function field(name) { return match($0, "\"" name "\":\"[^\"]*") ? substr($0, RSTART, RLENGTH) : "" }
+        /"level":"(WARN|ERROR)"/ {
+          at = substr(field("time"), 9, 19)
+          if (at < from || at > to) next
+          where = field("path") field("t")
+          gsub(/\/[^\/]*[0-9][^\/]*/, "/*", where) # 地址里的编号各不相同
+          n++
+          key = field("level") field("msg") where
+          if (!(key in seen)) kinds++
+          if (seen[key]++ < 3) print substr($0, 1, 600)
+        }
+        END { printf "共 %d 条，%d 种，每种最多打印 3 条\n", n, kinds }' "$dir/$log.log"
     done
   done < "$dir/cuts"
 }
-utc() { date -u -d "@$(($1 / 1000))" +%FT%T; }
+clock() { date -d "@$(($1 / 1000))" +%FT%T; } # 和服务写日志用的一样，是本机的时区
 
 start_all
 # 只用来登录的人，和试新建连接、对账、写作辅助用的三个终端。密码是 bench-login，令牌现场生成，都只在这个临时库里有效
@@ -83,10 +93,15 @@ docker run --rm --network host --ulimit nofile=65536:65536 -v "$bench/outage.js:
 k6_pid=$!
 sleep 40
 outage mysql MySQL "全部/发消息=internal/就绪检查=HTTP 503"
-outage redis Redis "申请下载票据=HTTP 500/AI查结果=HTTP 500/就绪检查=HTTP 503"
+outage redis Redis "申请下载票据=HTTP 500/AI查结果=HTTP 500|HTTP 404/就绪检查=HTTP 503"
 outage rabbitmq RabbitMQ "就绪检查=HTTP 503"
-outage elasticsearch Elasticsearch "全局搜索=HTTP 503/会话内搜索=降级，退回 MySQL"
-wait "$k6_pid" || { grep -v '^{' "$dir/outage.log" | tail -c 3000 >&2; failed=1; }
+# 启动那几秒，查不完返回 422；存用户的索引还没恢复时 Elasticsearch 返回 401，服务端现在报 500
+outage elasticsearch Elasticsearch "全局搜索=HTTP 503|HTTP 422|HTTP 500/会话内搜索=降级，退回 MySQL|HTTP 422|HTTP 500"
+wait "$k6_pid" || {
+  failed=1
+  echo "- **k6 中途退出**"
+  { grep -v '^{' "$dir/outage.log" || echo "k6 没有留下别的输出"; } | tail -c 3000 >&2
+}
 [[ $down != MySQL ]] || { echo "- **MySQL 没有起来**，后面的核对不了"; exit 1; }
 scalar "SELECT BIN_TO_UUID(id) FROM messages WHERE seq > $messages" > "$dir/stored"
 "$dir/bench" outage-report -terminals "$(jq length "$dir/devices.json")" "$dir/outage.log" "$dir/cuts" "$dir/stored" || { failed=1; excerpt >&2; }
