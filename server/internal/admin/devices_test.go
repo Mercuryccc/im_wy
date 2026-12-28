@@ -159,8 +159,13 @@ func TestWipeDevice(t *testing.T) {
 	if got := state(); got != "dv_w1 false delivered, dv_web false , dv_w2 false pending" {
 		t.Errorf("列表 = %s", got)
 	}
-	_, err := e.auth.AuthenticateDevice(t.Context(), "imat_x", "dv_w2")
-	if err == nil || !strings.Contains(err.Error(), "device_wiped") {
+	if _, err := e.auth.AuthenticateDevice(t.Context(), "at_x", "dv_w2"); err == nil || !strings.Contains(err.Error(), "unauthorized") || !strings.HasSuffix(state(), "dv_w2 false pending") {
+		t.Errorf("拿别的令牌建连 = %v，%s", err, state())
+	}
+	own := "at_dv_w2"
+	h := sha256.Sum256([]byte(own))
+	e.exec(t, "UPDATE sessions SET access_hash = ? WHERE device_id = 'dv_w2'", h[:])
+	if _, err := e.auth.AuthenticateDevice(t.Context(), own, "dv_w2"); err == nil || !strings.Contains(err.Error(), "device_wiped") {
 		t.Errorf("擦除后建连 = %v", err)
 	}
 	if got := state(); !strings.HasSuffix(got, "dv_w2 false delivered") {

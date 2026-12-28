@@ -47,6 +47,15 @@ type seeder interface {
 	sessionExpiry(t *testing.T, deviceID string) time.Time // 该设备最近一次登录的会话的刷新令牌到期时间
 }
 
+// revoke 吊销刷新令牌所在的会话。
+func (e *env) revoke(refresh string) {
+	e.t.Helper()
+	sid, _, _ := parseRefreshToken(refresh)
+	if err := e.svc.store.RevokeSession(context.Background(), sid, e.clock.Now(), "device_wiped"); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 // eachStore 在两种 Store 上各跑一遍 fn。
 func eachStore(t *testing.T, fn func(t *testing.T, e *env)) {
 	t.Run("mem", func(t *testing.T) {

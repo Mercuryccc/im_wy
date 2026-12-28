@@ -146,6 +146,13 @@ describe('修改应用', () => {
     expect(saving().disabled).toBe(true)
   })
 
+  it('打开已有群的应用：标签上是群名，取不到名称的写编号', async () => {
+    apps[1] = { ...apps[1]!, group_ids: [1031, 1032], groups: [{ id: 1031, name: '监控告警群' }, { id: 1032, name: '' }] }
+    await backup()
+    expect([...box('可发消息的群').closest('.el-select')!.querySelectorAll('.el-select__tags-text')].map((e) => e.textContent!.trim())).toEqual(['监控告警群', '群 #1032'])
+    expect(saving().disabled).toBe(true)
+  })
+
   it('开单点登录：默认 OIDC，要填回跳地址；去掉发消息时不带群', async () => {
     apps[1] = { ...apps[1]!, group_ids: [1031], groups: [{ id: 1031, name: '监控告警群' }] }
     await backup()

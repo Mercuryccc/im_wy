@@ -4918,7 +4918,7 @@ export interface Conv {
   type: string;
   /**
    * Name 是群名，部门群的群名跟随部门名称；单聊、应用会话、文件传输助手不出现，
-   * 客户端显示对方姓名、应用名称或“文件传输助手”。
+   * 客户端显示对方姓名、应用名称或“文件传输助手”。Status 不是 active 时是离开时的群名。
    */
   name?: string;
   /**
@@ -4934,7 +4934,7 @@ export interface Conv {
    */
   peer_app_id?: number /* int64 */;
   /**
-   * OwnerID 是群主的用户 ID；非群聊和部门群（没有群主）不出现。
+   * OwnerID 是群主的用户 ID；非群聊、部门群（没有群主）和 Status 不是 active 时不出现。
    */
   owner_id?: number /* int64 */;
   /**
@@ -4942,15 +4942,15 @@ export interface Conv {
    */
   dept_id?: number /* int64 */;
   /**
-   * MemberCount 是当前成员数：群聊为在群里的人数，单聊为 2，应用会话和文件传输助手为 1。
+   * MemberCount 是当前成员数：群聊为在群里的人数，单聊为 2，应用会话和文件传输助手为 1；群聊的 Status 不是 active 时为 0。
    */
   member_count: number /* int */;
   /**
-   * Notice 是群公告；没有公告或不是群聊时不出现。
+   * Notice 是群公告；没有公告、不是群聊或 Status 不是 active 时不出现。
    */
   notice?: ConvNotice;
   /**
-   * MuteAll 为 true 表示群开启了全员禁言，只有群主和群管理员能发言；没开或不是群聊时不出现。
+   * MuteAll 为 true 表示群开启了全员禁言，只有群主和群管理员能发言；没开、不是群聊或 Status 不是 active 时不出现。
    */
   mute_all?: boolean;
   /**

@@ -23,7 +23,7 @@ func (s *Service) Preview(ctx context.Context, userID, fileID int64) (*protocol.
 		return nil, err
 	}
 	p := s.previewOf(f)
-	return &p, s.ensureOffice(ctx, f, p)
+	return &p, s.ensureOffice(ctx, userID, f, p)
 }
 
 // thumbBlob 是文件的缩略图（files.md「GET /api/v1/files/{file_id}/thumbnail」），随 blob 共享。
@@ -49,10 +49,10 @@ func derivedBlob(b db.GetBlobRow) blobRef {
 	return blobRef{id: BlobID(b.ID), wrapped: b.DekWrapped, size: b.Size, etag: `"` + hex.EncodeToString(b.ID) + `"`}
 }
 
-// previewBlob 是文件的预览内容和类型；还在转换的回 preview_not_ready，不能预览的回 preview_unavailable。
-func (s *Service) previewBlob(ctx context.Context, f db.GetFileRow) (blobRef, string, error) {
+// previewBlob 是 userID 要看的预览内容和类型；还在转换的回 preview_not_ready，不能预览的回 preview_unavailable。
+func (s *Service) previewBlob(ctx context.Context, userID int64, f db.GetFileRow) (blobRef, string, error) {
 	p := s.previewOf(f)
-	if err := s.ensureOffice(ctx, f, p); err != nil {
+	if err := s.ensureOffice(ctx, userID, f, p); err != nil {
 		return blobRef{}, "", err
 	}
 	switch {
@@ -122,7 +122,7 @@ func (h *Handler) previewContent(c *gin.Context) {
 	var b blobRef
 	var contentType string
 	if err == nil {
-		b, contentType, err = h.svc.previewBlob(c.Request.Context(), f)
+		b, contentType, err = h.svc.previewBlob(c.Request.Context(), userID, f)
 	}
 	if err != nil {
 		h.fail(c, err)

@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -142,4 +143,95 @@ func TestAddAndRemoveMembers(t *testing.T) {
 	}
 	_, err = e.svc.AddMembers(ctx, 1, d.ID, protocol.ConvAddMembersRequest{UserIDs: []int64{3}})
 	wantCode(t, err, protocol.CodeInvalidRequest)
+}
+
+// 离开以后，会话对象里还是离开时的群名，群后来的改名、换群主、人数、禁言和公告都看不到；重新加入以后又看得到。
+func TestConvAfterLeave(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	g := newGroup(t, e.svc.store, 1, 2, 3, 5)
+	name := func(uid int64, s string) {
+		t.Helper()
+		if _, err := e.svc.UpdateGroup(ctx, uid, g, protocol.ConvUpdateRequest{Name: &s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// see 是 uid 从两个接口看到的，两个应当一样。
+	see := func(uid int64) string {
+		t.Helper()
+		show := func(c protocol.Conv) string {
+			return fmt.Sprint(c.Name, " ", c.Status, " 群主", c.OwnerID, " ", c.MemberCount, "人 ", c.MuteAll, " ", c.Notice != nil, " ", c.ReadonlyReason)
+		}
+		one, err := e.svc.Conv(ctx, uid, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, err := e.svc.SyncConvs(ctx, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(all.Items, func(c protocol.Conv) bool { return c.ID == g })
+		if got := show(*one); i < 0 || show(all.Items[i]) != got {
+			t.Errorf("%d 号两个接口不一样：%s，%+v", uid, got, all.Items)
+		}
+		return show(*one)
+	}
+	name(1, "旧名字")
+	if _, err := e.send(1, g, 77, "text", `{"text":"大家好"}`); err != nil {
+		t.Fatal(err)
+	}
+	hello := testID(77)
+	if err := e.svc.RemoveMember(ctx, 1, g, 3); err != nil {
+		t.Fatal(err)
+	}
+	name(1, "第二个名字")
+	if err := e.svc.Leave(ctx, 5, g); err != nil {
+		t.Fatal(err)
+	}
+	mute, notice := true, "新公告"
+	if _, err := e.svc.UpdateGroup(ctx, 1, g, protocol.ConvUpdateRequest{MuteAll: &mute, Notice: &notice}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.TransferOwner(ctx, 1, g, protocol.ConvTransferOwnerRequest{UserID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	name(2, "第三个名字")
+	for uid, want := range map[int64]string{
+		2: "第三个名字 active 群主2 2人 true true ",
+		3: "旧名字 removed 群主0 0人 false false removed",
+		5: "第二个名字 left 群主0 0人 false false left",
+	} {
+		if got := see(uid); got != want {
+			t.Errorf("%d 号看到 %q，应为 %q", uid, got, want)
+		}
+	}
+	// 转发离开的群里的消息，聊天记录的标题也是离开时的群名。
+	self, _, err := e.svc.SelfConv(ctx, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Forward(ctx, 3, g, protocol.ConvForwardRequest{ID: NewMsgID(t0).String(), MsgIDs: []string{hello.String()}, Mode: "merged", TargetConvIDs: []int64{self.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.push.pushes[len(e.push.pushes)-1].msg; !strings.Contains(string(got.Content), `"title":"旧名字的聊天记录"`) {
+		t.Errorf("转发的聊天记录 = %s", got.Content)
+	}
+	if _, err := e.svc.AddMembers(ctx, 2, g, protocol.ConvAddMembersRequest{UserIDs: []int64{3}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := see(3); got != "第三个名字 active 群主2 3人 true true conv_muted" {
+		t.Errorf("重新加入以后 = %q", got)
+	}
+	name(2, "第四个名字")
+	if err := e.svc.Dissolve(ctx, 2, g); err != nil {
+		t.Fatal(err)
+	}
+	if got := see(3); got != "第四个名字 dissolved 群主0 0人 false false dissolved" {
+		t.Errorf("解散以后 = %q", got)
+	}
+	// 加这一列以前离开的没有记下群名，仍用现在的。
+	e.exec(t, "UPDATE conversation_members SET left_name = NULL WHERE conv_id = ? AND user_id = 5", g)
+	if got := see(5); got != "第四个名字 left 群主0 0人 false false left" {
+		t.Errorf("没有记下群名的 = %q", got)
+	}
 }

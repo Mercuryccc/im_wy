@@ -320,7 +320,7 @@ func (s *Service) insertFile(ctx context.Context, tx *sql.Tx, blob BlobID, up db
 	if err != nil {
 		return 0, err
 	}
-	return id, s.queueBlob(ctx, tx, blob, up.Name)
+	return id, s.queueBlob(ctx, tx, blob, up.Name, byUser(up.UserID))
 }
 
 func blobIDFrom(b []byte) (BlobID, error) {
