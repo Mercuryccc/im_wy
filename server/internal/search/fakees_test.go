@@ -19,6 +19,7 @@ type fakeES struct {
 	mu      sync.Mutex
 	down    bool
 	refuse  string                     // 这个地址返回 503
+	slow    int                        // 新索引的分片接下来几次都等不到就绪
 	reject  string                     // 含有这段文字的文档写不进去
 	once    []int                      // 接下来几份文档的结果，用完照常
 	during  func()                     // 第一次批量写入时发生的事
@@ -85,11 +86,15 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			days = append(days, obj{"key_as_string": day, "doc_count": n})
 		}
 		out = obj{"aggregations": obj{"days": obj{"buckets": days}}}
+	case strings.HasPrefix(name, "_cluster/health/") && f.slow > 0:
+		f.slow--
+		w.WriteHeader(http.StatusRequestTimeout)
 	case strings.Contains(name, "/"): // 模板、设置、刷新、搜索
+	case r.Method == http.MethodPut && f.docs[name] != nil:
+		w.WriteHeader(http.StatusBadRequest)
+		out = obj{"error": obj{"type": "resource_already_exists_exception"}}
 	case r.Method == http.MethodPut:
-		var req struct{ Aliases map[string]obj }
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		f.aliases[name], f.docs[name] = req.Aliases, map[string]fdoc{}
+		f.aliases[name], f.docs[name] = map[string]obj{}, map[string]fdoc{}
 	case r.Method == http.MethodDelete:
 		delete(f.aliases, name)
 		delete(f.docs, name)

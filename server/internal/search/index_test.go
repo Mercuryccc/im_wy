@@ -42,6 +42,23 @@ func TestClean(t *testing.T) {
 	}
 }
 
+// 新索引的分片能查了才放进别名；一直没就绪时算搜索服务不可用，任务留着，下次接着放进去。
+func TestCreateWaits(t *testing.T) {
+	f, x := newFakeES(t)
+	f.slow = 1
+	docs := []document{msgDoc("1", time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC), "第一条")}
+	if _, err := x.write(t.Context(), docs); !errors.Is(err, es.ErrUnavailable) {
+		t.Errorf("分片没就绪时 = %v", err)
+	}
+	if l, err := x.layout(t.Context(), messages); err != nil || len(l.live) != 0 || len(l.orphans) != 1 {
+		t.Errorf("分片没就绪时的索引 = %+v %v，不该在别名里", l, err)
+	}
+	x.mustWrite(t, docs...)
+	if got := f.live("im-msg"); len(got) != 1 {
+		t.Errorf("就绪以后搜得到 %v", got)
+	}
+}
+
 // 下面对着真实的 Elasticsearch。
 
 func newIndex(t *testing.T) *Index {
@@ -111,7 +128,7 @@ func TestWriteAndMatch(t *testing.T) {
 	}
 }
 
-// 一边建新月份的索引一边搜：分片还没就绪的那一小会儿不报“暂不可用”，已有的月份照样搜得到。
+// 一边建新月份的索引一边搜：不会因为新索引的分片还没就绪而报“暂不可用”，已有的月份照样搜得到。
 func TestSearchWhileCreating(t *testing.T) {
 	x := newIndex(t)
 	jan := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)

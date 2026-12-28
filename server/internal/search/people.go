@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -124,13 +125,17 @@ func (x *Index) People(ctx context.Context, q string, depts []int64, limit int) 
 	if depts != nil {
 		query["filter"] = obj{"terms": obj{"dept_ids": depts}}
 	}
+	var res struct {
+		Hits struct {
+			Hits []struct {
+				ID string `json:"_id"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
 	ctx, cancel := context.WithTimeout(ctx, replyTimeout)
 	defer cancel()
-	res, err := ask[struct {
-		Hits []struct {
-			ID string `json:"_id"`
-		} `json:"hits"`
-	}](ctx, x, people, obj{"size": limit, "_source": false, "query": obj{"bool": query}, "sort": []obj{{"_score": "desc"}, {"id": "asc"}}})
+	err := x.es.Do(ctx, http.MethodPost, "/"+x.alias(people)+"/_search?ignore_unavailable=true", obj{"size": limit, "_source": false,
+		"query": obj{"bool": query}, "sort": []obj{{"_score": "desc"}, {"id": "asc"}}}, &res)
 	var ids []int64
 	for _, h := range res.Hits.Hits {
 		if id, err := strconv.ParseInt(h.ID, 10, 64); err == nil {
