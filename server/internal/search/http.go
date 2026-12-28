@@ -123,6 +123,9 @@ func (h *Handler) notices(c *gin.Context) {
 func (h *Handler) fail(c *gin.Context, err error) {
 	var e *Error
 	if errors.As(err, &e) {
+		if v, ok := e.Body.Details["retry_after"].(int); ok {
+			c.Header("Retry-After", strconv.Itoa(v))
+		}
 		httpapi.WriteError(c, e.Status, e.Body)
 		return
 	}
