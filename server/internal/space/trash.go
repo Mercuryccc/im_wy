@@ -127,7 +127,7 @@ func (s *Service) Restore(ctx context.Context, a Actor, spaceID, id int64, req p
 		if e.IsDir {
 			err = c.q.RestoreSpaceSubtree(ctx, db.RestoreSpaceSubtreeParams{Prefix: to, Skip: len(e.Path), TrashID: e.TrashID})
 		} else if name != e.Name {
-			err = s.files.RenameSpaceFile(ctx, c.tx, e.FileID.Int64, name)
+			err = s.files.RenameSpaceFile(ctx, c.tx, e.FileID.Int64, a.UserID, name)
 		}
 		if err == nil {
 			err = s.onChange(ctx, c.q, []int64{id})

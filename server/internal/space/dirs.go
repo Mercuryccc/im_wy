@@ -47,7 +47,7 @@ func (s *Service) Rename(ctx context.Context, a Actor, spaceID, id int64, req pr
 			return err
 		}
 		if !e.IsDir { // 目录的名称不在搜索索引里
-			if err := s.files.RenameSpaceFile(ctx, c.tx, e.FileID.Int64, name); err != nil {
+			if err := s.files.RenameSpaceFile(ctx, c.tx, e.FileID.Int64, a.UserID, name); err != nil {
 				return err
 			}
 			if err := s.onChange(ctx, c.q, []int64{id}); err != nil {

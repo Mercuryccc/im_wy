@@ -82,7 +82,7 @@ func (s *Service) takeFile(ctx context.Context, c *change, src *file.SpaceSource
 	if src.Own && src.SpaceID == c.sp.ID {
 		_, err := c.q.EntryOfFile(ctx, src.ID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return src.ID, s.files.BindSpaceFile(ctx, c.tx, src.ID, name, c.now)
+			return src.ID, s.files.BindSpaceFile(ctx, c.tx, src.ID, c.actor.UserID, name, c.now)
 		} else if err != nil {
 			return 0, err
 		}

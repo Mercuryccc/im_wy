@@ -39,12 +39,12 @@ func (s *Service) SpaceSource(ctx context.Context, userID, id int64) (*SpaceSour
 		Own: f.UploaderKind == protocol.SenderUser && f.UploaderID == userID}, nil
 }
 
-// BindSpaceFile 把上传到空间、还没登记的文件记录 id 登记为名称 name。
-func (s *Service) BindSpaceFile(ctx context.Context, tx *sql.Tx, id int64, name string, now time.Time) error {
+// BindSpaceFile 把 userID 上传到空间、还没登记的文件记录 id 登记为名称 name。
+func (s *Service) BindSpaceFile(ctx context.Context, tx *sql.Tx, id, userID int64, name string, now time.Time) error {
 	if err := s.q.WithTx(tx).MarkFileUsed(ctx, db.MarkFileUsedParams{BoundAt: sql.NullTime{Time: now, Valid: true}, ID: id}); err != nil {
 		return err
 	}
-	return s.RenameSpaceFile(ctx, tx, id, name)
+	return s.RenameSpaceFile(ctx, tx, id, userID, name)
 }
 
 // CopySpaceFile 为空间新建一条文件记录，内容和文件记录 from 相同（不重复存储），返回新记录的 ID。
@@ -61,37 +61,13 @@ func (s *Service) CopySpaceFile(ctx context.Context, tx *sql.Tx, from, spaceID, 
 	if err != nil {
 		return 0, err
 	}
-	return id, s.queueDerived(ctx, tx, id, name)
+	return id, s.queueDerived(ctx, tx, id, name, byUser(userID))
 }
 
-// RenameSpaceFile 改文件记录的名称，类型跟着扩展名变；改成图片、PDF、文本的名称时补排缩略图和正文抽取。
-func (s *Service) RenameSpaceFile(ctx context.Context, tx *sql.Tx, id int64, name string) error {
+// RenameSpaceFile 由 userID 改文件记录的名称，类型跟着扩展名变；改成图片、PDF、文本的名称时补排缩略图和正文抽取。
+func (s *Service) RenameSpaceFile(ctx context.Context, tx *sql.Tx, id, userID int64, name string) error {
 	if err := s.q.WithTx(tx).RenameFile(ctx, db.RenameFileParams{Name: name, Mime: MimeOf(name), ID: id}); err != nil {
 		return err
 	}
-	return s.queueDerived(ctx, tx, id, name)
-}
-
-// queueDerived 按名称的类型排缩略图、Office 转换和正文抽取，这份内容已经排过的不重复。
-func (s *Service) queueDerived(ctx context.Context, tx *sql.Tx, id int64, name string) error {
-	raw, err := s.q.WithTx(tx).FileBlobID(ctx, id)
-	if err != nil {
-		return err
-	}
-	blob, err := blobIDFrom(raw)
-	if err != nil {
-		return err
-	}
-	return s.queueBlob(ctx, tx, blob, name)
-}
-
-// queueBlob 按名称的类型给 blob 排缩略图、Office 转换和正文抽取。
-func (s *Service) queueBlob(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
-	if err := s.queueThumb(ctx, tx, blob, name); err != nil {
-		return err
-	}
-	if err := s.queueOffice(ctx, tx, blob, name); err != nil {
-		return err
-	}
-	return s.queueText(ctx, tx, blob, name)
+	return s.queueDerived(ctx, tx, id, name, byUser(userID))
 }

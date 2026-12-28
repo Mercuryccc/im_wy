@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/im"
 	"im/server/internal/protocol"
+	"im/server/internal/search"
 )
 
 // vendor 登记一个公网提供方，再直接在库里把地址改到 m：接口只收 https 的地址。
@@ -81,12 +83,44 @@ func TestFoldWord(t *testing.T) {
 		{"\u200b \u200b", "今天 吃什么", false},
 		{"Project-X", "看 PROJECT–X 的进度", true},
 		{"example。com", "example.com", true},
+		{"机密", "机 密★1年", true},
+		{"机密", "机\u3000密★1年", true},
+		{"机密", "机\r\n密", true},
+		{"机密", "机·密", true},
+		{"机密", "机－密", true},
+		{"机密", "**机**__密__", true},
+		{"机密", "机    密", true},
+		{"机密", "机     密", false},
+		{"机密", "手机，密码", false},
+		{"机密", "手机、密码", false},
+		{"机密", "手机。密码", false},
+		{"机 密", "机密★1年", true},
+		{"内部 资料", "内部 资料", true},
+		{"island", "is land", false},
+		{"项目X", "项目 X", false},
+		{"X项目", "X 项目", false},
+		{"五〇一项目", "五 〇 一 项 目", true},
 	} {
 		c0 := &catalog{}
 		c0.addWords([]string{c.word})
 		if got := c0.hit(c.text); got != c.want {
 			t.Errorf("词 %q，内容 %q = %v", c.word, c.text, got)
 		}
+	}
+	// 提示词里换行加了竖线，词被断开也认得出。
+	c := &catalog{}
+	c.addWords([]string{"机密"})
+	if !c.hitIn(kbPrompt("怎么报销", []search.Passage{{File: "通知.pdf", Text: "关于报销的机\n密通知"}})) {
+		t.Error("片段里被换行断开的词没有认出来")
+	}
+	if at := time.Date(2026, 12, 29, 9, 0, 0, 0, time.Local); !c.hit(material(im.Line{Name: "张三", At: at, Text: "这是机\r\n密文件"}, at, 200)) {
+		t.Error("群消息里被换行断开的词没有认出来")
+	}
+	// 词表改没改按管理员填的算。
+	old := &catalog{words: []string{"机 密"}}
+	now := &catalog{}
+	if now.addWords([]string{"机 密"}); now.wordsKey() != old.wordsKey() {
+		t.Error("多存一种写法不应该让摘要重做")
 	}
 }
 
