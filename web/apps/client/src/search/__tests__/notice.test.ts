@@ -142,7 +142,7 @@ describe('还没开始搜', () => {
     })
     expect(idleNotice('  ', true, '信息技术部', 'files')).toEqual({
       kind: 'empty',
-      title: '在「信息技术部」里搜索',
+      title: '在“信息技术部”里搜索',
       text: '输入关键词，可以按发送人和时间筛选',
     })
     expect(idleNotice('', false, '信息技术部', 'people')?.title).toBe('搜索联系人和群')

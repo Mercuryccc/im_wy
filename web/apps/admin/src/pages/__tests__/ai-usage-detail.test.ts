@@ -39,10 +39,12 @@ describe('用量明细', () => {
     expect([text('thead th'), text('tbody td')]).toEqual([['人员', '部门', '请求次数', '输入 token', '输出 token', '合计 token', '发往公网', '到上限人次'], ['王强', '信息技术部', '1,200', '3,000', '1,000', '4,000', '7', '2']])
     await click('button', '部门')
     expect([text('thead th'), text('tbody td')]).toEqual([['部门', '请求次数', '输入 token', '输出 token', '合计 token', '发往公网', '人数', '到上限人次'], ['未分配部门', '1,200', '3,000', '1,000', '4,000', '7', '5', '2']])
+    expect(pageText()).toContain('部门按使用人现在的主部门算，不含下级部门；没有请求的不列。')
     await click('button', '能力')
+    expect([pageText().includes('主部门'), pageText().includes('没有请求的不列。')]).toEqual([false, true])
     expect([text('thead th'), text('tbody td')[0]]).toEqual([['能力', '请求次数', '输入 token', '输出 token', '合计 token', '发往公网', '人数'], '知识库问答'])
     await click('button', '模型')
-    expect([text('thead th')[1], text('tbody td:nth-child(2)')]).toEqual(['提供方', ['DeepSeek · 公网', '单位大模型平台 · 内网']])
+    expect([text('thead th')[1], text('tbody td:nth-child(2)')]).toEqual(['提供方', ['DeepSeek · 第三方公网', '单位大模型平台 · 内网平台']])
   })
 
   it('换分法从第一页看；还没取到时不把原来的放进新的列', async () => {

@@ -591,7 +591,11 @@ func (s *Server) offlineSyncOne(submitter int64, it protocol.OfflineSyncItem) pr
 	if !offlineMemberAt(c, sm.SenderID, at) {
 		return reject(protocol.OfflineRejectNotMember)
 	}
-	if submitter != sm.SenderID && !offlineMemberAt(c, submitter, at) {
+	left := !convActive(c.members[sm.SenderID]) // 发送者已离开时，只收仍在会话里的人代交的
+	switch {
+	case submitter == sm.SenderID && left:
+		return reject(protocol.OfflineRejectNotMember)
+	case submitter != sm.SenderID && (!offlineMemberAt(c, submitter, at) || left && !convActive(c.members[submitter])):
 		return reject(protocol.OfflineRejectSubmitterNotMember)
 	}
 	// 7. 内容
@@ -608,7 +612,7 @@ func (s *Server) offlineSyncOne(submitter int64, it protocol.OfflineSyncItem) pr
 			if f == nil {
 				return reject(protocol.OfflineRejectFileMismatch)
 			}
-			ref, res.FileAttached = s.convBindFile(c, f, submitter), true
+			ref, res.FileAttached = s.offlineBindFile(submitter, c, f, body.desc), true
 		}
 		content = mustJSON(protocol.FileContent{File: ref, Quote: body.quote})
 		if sm.Kind == protocol.MsgKindImage {
@@ -715,10 +719,19 @@ func (s *Server) offlineFile(submitter int64, c *conv, desc protocol.OfflineFile
 		f.info.ConvID != c.id || f.info.SHA256 != desc.SHA256 || f.info.Size != desc.Size {
 		return nil
 	}
-	if _, gone := convMod(s).goneFiles[fileID]; gone {
+	if _, gone := convMod(s).goneFiles[fileID]; gone || s.fileCheckFile(protocol.FilePurposeChat, desc.Name, desc.Size) != nil {
 		return nil
 	}
 	return f
+}
+
+// offlineBindFile 把文件放进会话的消息，文件名用签名里的，不用上传时的。调用方持有 mu。
+func (s *Server) offlineBindFile(submitter int64, c *conv, f *fileRec, desc protocol.OfflineFileDesc) protocol.FileRef {
+	ref := s.convBindFile(c, f, submitter)
+	info := &s.files[ref.ID].info
+	info.Name, info.Mime = desc.Name, mimeOf(desc.Name)
+	ref.Name, ref.Mime = info.Name, info.Mime
+	return ref
 }
 
 // offlineAttachFile 给已存在、还缺文件的降级消息补上文件；补上时返回 true。调用方持有 mu。
@@ -738,7 +751,7 @@ func (s *Server) offlineAttachFile(submitter int64, m *protocol.Message, fileID 
 	if f == nil {
 		return false
 	}
-	ref := s.convBindFile(c, f, submitter)
+	ref := s.offlineBindFile(submitter, c, f, desc)
 	if m.Kind == protocol.MsgKindImage {
 		var ic protocol.ImageContent
 		_ = json.Unmarshal(m.Content, &ic)

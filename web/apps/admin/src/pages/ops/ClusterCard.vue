@@ -97,6 +97,13 @@ function detail(n: MonitorClusterNode): string {
             </div>
           </template>
         </div>
+        <div
+          v-if="cluster.nodes.length === 2"
+          class="ties"
+          aria-hidden="true"
+        >
+          <i /><i /><i />
+        </div>
         <div class="witness">
           <span class="tile"><MenuIcon name="scale" /></span><b>仲裁机</b><span class="addr">{{ cluster.quorum?.addr }}</span><StatusTag v-bind="quorum" />
           <small>同时连到两台服务器，防止两台同时当主机</small>
@@ -124,7 +131,7 @@ function detail(n: MonitorClusterNode): string {
 .vip b { font-weight: 500; color: var(--ink); }
 .empty { margin: 0; padding: 48px 20px; font-size: 13px; line-height: 20px; color: var(--ink3); text-align: center; }
 .body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
-.topo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 200px) minmax(0, 1fr); align-items: center; }
+.topo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 200px) minmax(0, 1fr); align-items: stretch; }
 .node { min-width: 0; padding: 16px; border: 1px solid var(--card-ln); border-radius: var(--r-card); background: var(--th); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .node.warn { border-color: var(--warn-ln); background: var(--warn-bg); }
 .node.bad { border-color: var(--bad-ln); background: var(--bad-bg); }
@@ -135,13 +142,19 @@ function detail(n: MonitorClusterNode): string {
 .addr { font-size: 13px; line-height: 20px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 small { font-size: 12px; line-height: 18px; color: var(--ink3); }
 .node.warn small, .node.bad small { color: var(--ink2); }
-.link { padding: 0 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; font-weight: 500; text-align: center; color: var(--ink3); }
+.link { align-self: center; padding: 0 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; font-weight: 500; text-align: center; color: var(--ink3); }
 .link.ok { color: var(--ok-tx); }
 .link.info { color: var(--info-tx); }
 .link.warn { color: var(--warn-tx); }
 /* 数据总是从主机同步到备机，切换以后箭头反过来 */
 .link.back svg { transform: scaleX(-1); }
 .link.warn path { stroke-dasharray: 5 4; }
+/* 两台服务器到仲裁机的虚线：填在上下两块之间的空里，两边从卡片中间下来，中间一竖接到仲裁机 */
+.ties { --ln: 1px dashed var(--ink4); position: relative; height: 36px; margin: -16px 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 200px) minmax(0, 1fr); }
+.ties i { height: 18px; box-sizing: border-box; border-bottom: var(--ln); }
+.ties i:first-child { margin-left: 50%; border-left: var(--ln); }
+.ties i:last-child { margin-right: 50%; border-right: var(--ln); }
+.ties::after { content: ''; position: absolute; left: 50%; top: 18px; bottom: 0; border-left: var(--ln); }
 .witness { align-self: center; max-width: 100%; box-sizing: border-box; padding: 10px 16px; border: 1px solid var(--card-ln); border-radius: var(--r-card); background: var(--th); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .witness b { font-size: 14px; line-height: 22px; font-weight: 500; }
 .tip { margin: 0; display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
@@ -151,6 +164,6 @@ small { font-size: 12px; line-height: 18px; color: var(--ink3); }
 .switch b { font-size: 14px; line-height: 22px; font-weight: 500; }
 /* 窄窗口：中间让出来，主机名不折行 */
 @media (max-width: 1439px) {
-  .topo { grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); }
+  .topo, .ties { grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); }
 }
 </style>

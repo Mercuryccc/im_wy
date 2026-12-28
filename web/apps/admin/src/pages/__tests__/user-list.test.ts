@@ -1,12 +1,12 @@
 import { ApiError } from '@im/core'
 import type { AdminUserListRequest } from '@im/protocol'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { shortTime } from '../../format'
 import UserList from '../org/UserList.vue'
 import { useDepts } from '../org/useDepts'
 import { changes, createBody, saveErrors, toForm } from '../org/userForm'
-import { DEPTS, click, fill, open, pageText, reset, settle, user } from './fake'
+import { DEPTS, byText, click, fill, open, pageText, reset, settle, user } from './fake'
 import { on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -24,6 +24,7 @@ const Page = defineComponent({
 const queries = (): AdminUserListRequest[] => sent('GET /admin/users') as AdminUserListRequest[]
 
 describe('人员列表', () => {
+  afterEach(() => void vi.unstubAllGlobals())
   beforeEach(() => {
     reset()
     deptId.value = 3
@@ -42,7 +43,7 @@ describe('人员列表', () => {
     await open(Page)
     expect(queries()).toEqual([{ dept_id: 3, page: 1, page_size: 10, q: undefined, state: undefined, source: undefined, joined_from: undefined, joined_to: undefined }])
     const text = pageText()
-    for (const part of ['信息技术部23 人 · 含下级部门', '信息技术部 / 网络与安全组、综合办公室', '内置管理员', 'Excel 导入', '已禁用 · 离职', '共 23 人 · 每页 10 人']) expect(text).toContain(part)
+    for (const part of ['信息技术部23 人 · 含下级部门和已禁用的', '信息技术部 / 网络与安全组、综合办公室', '内置管理员', 'Excel 导入', '已禁用 · 离职', '共 23 人 · 每页 10 人']) expect(text).toContain(part)
     await click('button', '编辑')
     expect(edited).toEqual(['陈静'])
   })
@@ -51,11 +52,27 @@ describe('人员列表', () => {
     deptId.value = 1
     await open(Page)
     expect(queries().at(-1)!.dept_id).toBeUndefined()
-    expect(pageText()).toContain('23 人 · 含下级部门和内置管理员')
+    expect(pageText()).toContain('23 人 · 含下级部门、已禁用的和内置管理员')
+    byText('input', '状态').closest<HTMLElement>('.el-select__wrapper')!.click()
+    await settle()
+    await click('.el-select-dropdown__item', '正常')
+    expect(document.querySelector('.admin-card')!.textContent).toContain('23 人 · 含下级部门')
+    expect(document.querySelector('.admin-card')!.textContent).not.toContain('已禁用的')
     on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => d.id === 3).map((d) => ({ ...d, parent_id: undefined })) }))
     deptId.value = 3
     await open(Page, {}, 'dept_admin', [3])
     expect(queries().at(-1)!.dept_id).toBe(3)
+  })
+
+  it('宽屏多出来的几列没有值时写“—”；两个下拉和入职日期不选时写明是什么', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }))
+    on('GET /admin/users', () => ({ items: [user({ phone: '', email: '', joined_on: undefined })], total: 1 }))
+    await open(Page)
+    const heads = [...document.querySelectorAll('thead th')].map((e) => e.textContent!.trim())
+    const cells = [...document.querySelectorAll('tbody td')].map((e) => e.textContent!.trim())
+    expect(['手机号', '邮箱', '入职日期'].map((h) => cells[heads.indexOf(h)])).toEqual(['—', '—', '—'])
+    expect(['状态', '账号来源'].map((l) => byText('input', l).closest('.el-select__wrapper')!.textContent)).toEqual([expect.stringContaining('全部状态'), expect.stringContaining('全部账号来源')])
+    expect([...document.querySelectorAll('.el-range-input')].map((e) => e.getAttribute('placeholder'))).toEqual(['入职开始日期', '入职结束日期'])
   })
 
   it('没有取到：清掉上一个部门的人，可以重新加载；部门被删掉时说明并通知页面', async () => {

@@ -1178,6 +1178,10 @@ function clearKeyword(): void {
   flex-direction: column;
   gap: 12px;
 }
+/* 列表的行自己有 8px 内边距；提示条没有，补上才和标题、页签对齐 */
+.sqb > .note {
+  margin: 0 8px;
+}
 .rl {
   display: flex;
   flex-direction: column;

@@ -102,7 +102,7 @@ async function confirmLeave(u: AdminUser): Promise<boolean> {
   const lost = adminDepts(u).filter((id) => !form.depts.some((d) => d.dept_id === id))
   if (!lost.length) return true
   const self = u.id === auth.identity?.id && !auth.isSysadmin
-  return confirmDanger(`移出后，${labelOf(u)}不再是「${lost.map(props.store.path).join('」「')}」的部门管理员。${unmanagedNote(props.store, [u], lost)}`, {
+  return confirmDanger(`移出后，${labelOf(u)}不再是“${lost.map(props.store.path).join('”“')}”的部门管理员。${unmanagedNote(props.store, [u], lost)}`, {
     title: '同时撤销管理角色',
     detail: self ? '这是你自己的账号：保存后你立即不能再管理这个部门，要由系统管理员重新任命。' : '以后移回来也不会自动恢复，要重新任命。',
     confirmText: '移出并保存',
@@ -347,7 +347,7 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
         :key="d.dept_id"
         class="other"
       >
-        <el-form-item :label="`在「${store.path(d.dept_id)}」的职务`">
+        <el-form-item :label="`在“${store.path(d.dept_id)}”的职务`">
           <el-input
             v-model="d.title"
             placeholder="可不填"
@@ -363,7 +363,7 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
           <el-input
             :model-value="d.sort || ''"
             placeholder="不填排在最后"
-            :aria-label="`在「${store.path(d.dept_id)}」的排序`"
+            :aria-label="`在“${store.path(d.dept_id)}”的排序`"
             maxlength="7"
             :disabled="!canTitle(d.dept_id)"
             @update:model-value="(v: string) => (d.sort = parseSort(v))"

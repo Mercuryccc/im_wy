@@ -52,6 +52,19 @@ function open(html = '') {
   }
 }
 
+it('没有内容时的提示：一有字就收起，删空了再出来', async () => {
+  const w = track(mount(NoticeEditor, { props: { 'modelValue': '', 'onUpdate:modelValue': (v: string) => void w.setProps({ modelValue: v }), 'placeholder': '写正文' }, attachTo: document.body }))
+  const ed = w.get('.ed').element
+  const seen: boolean[] = []
+  for (const html of ['<p>一</p>', '<p><br></p>']) {
+    ed.innerHTML = html
+    ed.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+    seen.push(w.text().includes('写正文'))
+  }
+  expect(seen).toEqual([false, true])
+})
+
 describe('放进 AI 起草的内容', () => {
   it('光标在底色外面的空段落里，接着写的字是自己的，换稿时留着；没写的空段落不算进正文', async () => {
     const e = open()

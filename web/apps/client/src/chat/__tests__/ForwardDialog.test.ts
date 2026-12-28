@@ -46,6 +46,15 @@ describe('转发弹窗', () => {
     expect(w.emitted('close')).toHaveLength(1)
   })
 
+  it('只发给一个：提示里写名称', async () => {
+    h.send.mockResolvedValue({ results: [result(3)] })
+    const w = open()
+    await box(w, 3).setValue(true)
+    await button(w, '转发').trigger('click')
+    await flushPromises()
+    expect(h.toast).toHaveBeenCalledWith('已转发给“群3”', 'ok')
+  })
+
   it('有没发出去的：列出每个目标和原因，只重试这些', async () => {
     h.send.mockResolvedValueOnce({ results: [result(0), result(1, '全员禁言中')] }).mockResolvedValueOnce({ results: [result(1)] })
     const w = open()

@@ -87,7 +87,7 @@ function onItem(item: RailItem): void {
     return
   }
   if (item.pending) {
-    toast(`「${item.label}」还没有开放`)
+    toast(`“${item.label}”还没有开放`)
     return
   }
   if (item.key === 'ai') {
@@ -115,7 +115,7 @@ function onItem(item: RailItem): void {
       class="ri"
       :aria-current="currentKey === item.key ? 'page' : undefined"
       :aria-disabled="item.pending || offText(item) ? 'true' : undefined"
-      :title="offText(item) ? offText(item) : item.pending ? `${item.label}（由「${item.pending}」交付后接入）` : item.label"
+      :title="offText(item) ? offText(item) : item.pending ? `${item.label}（由“${item.pending}”交付后接入）` : item.label"
       @click="onItem(item)"
     >
       <ImIcon

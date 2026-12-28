@@ -37,7 +37,7 @@ const options = computed(() => props.apps.map((a) => a.app))
     align-center
   >
     <div class="bar">
-      <span>{{ summary }}</span>
+      <span>{{ summary }}（含退出和退出通知）</span>
       <RecordFilter
         v-model="filter"
         :apps="options"

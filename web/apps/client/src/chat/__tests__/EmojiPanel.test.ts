@@ -183,6 +183,8 @@ describe('表情消息', () => {
   it('本人发出中的表情半透明；图片消息也能“添加到表情”，文件消息、没上传的图片不能', async () => {
     const mine = mountRow(stickerVm({ mine: true, state: 'sending' }))
     expect(mine.get('.stk-msg').classes()).toContain('pending')
+    // 没发出去的不变淡：要一直留着给人看
+    expect(mountRow(stickerVm({ mine: true, state: 'failed' })).get('.stk-msg').classes()).not.toContain('pending')
     await closeMenus()
 
     const image = mountRow(stickerVm({ file: { kind: 'image', id: 501, name: '机房平面图.png', size: 18865, width: 1200, height: 760 }, text: '[图片]', summary: '[图片]' }))

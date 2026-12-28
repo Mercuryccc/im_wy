@@ -37,7 +37,7 @@ function blankPage(name: string): Page | undefined {
   // 对方页面不能反过来操作聊天页
   w.opener = null
   w.document.title = name
-  w.document.body.textContent = `正在打开「${name}」…`
+  w.document.body.textContent = `正在打开“${name}”…`
   return { go: (url) => w.location.replace(url), cancel: () => w.close(), closed: () => w.closed }
 }
 
@@ -69,7 +69,7 @@ export async function openSystem(app: WorkbenchApp): Promise<void> {
     }
     if (!isWebUrl(target.url)) {
       page.cancel()
-      return fail(`「${app.name}」登记的地址不正确，请联系管理员`)
+      return fail(`“${app.name}”登记的地址不正确，请联系管理员`)
     }
     try {
       await page.go(target.url)
@@ -92,7 +92,7 @@ async function passwordless(id: number, app: WorkbenchApp): Promise<Target> {
   try {
     const res = await im.workbench.loginCode(id, abort.signal)
     // 等待期间电脑睡眠过：登录码已经过期，打开也进不去
-    if (Date.now() - begin >= res.expires_in * 1000) return { error: `打开「${app.name}」用的登录码已过期，请再点一次` }
+    if (Date.now() - begin >= res.expires_in * 1000) return { error: `打开“${app.name}”用的登录码已过期，请再点一次` }
     return { url: res.open_url, password: false }
   } catch (e) {
     const code = e instanceof ApiError ? e.code : ''
@@ -105,7 +105,7 @@ async function passwordless(id: number, app: WorkbenchApp): Promise<Target> {
       return { error: '无法打开这个系统' }
     }
     if (code === 'rate_limited') return { error: '打开得太频繁了，请过一分钟再试' }
-    return { error: `没能打开「${app.name}」：登录码没有换到，请检查网络后再点一次` }
+    return { error: `没能打开“${app.name}”：登录码没有换到，请检查网络后再点一次` }
   } finally {
     clearTimeout(timer)
   }

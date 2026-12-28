@@ -17,8 +17,10 @@ type Files interface {
 	Use(ctx context.Context, userID, convID int64, kind string, id int64) (protocol.FileRef, bool, error)
 	// Attach 在写消息的事务 q 里把文件放进消息：能绑定的绑定，否则为会话新建文件记录；返回消息里要写的文件 ID。
 	Attach(ctx context.Context, q *db.Queries, userID, convID int64, msgID []byte, id int64, bind bool, now time.Time) (int64, error)
-	// UseUploaded 校验文件 id 是 userID 为会话 convID 上传的聊天文件，SHA-256（十六进制）和大小一致，能用在 kind 消息里；返回能否直接绑定。
-	UseUploaded(ctx context.Context, userID, convID int64, kind string, id int64, sha256 string, size int64) (bool, error)
+	// UseUploaded 校验文件 id 是 userID 为会话 convID 上传的聊天文件，和文件描述一致，能以描述里的文件名用在 kind 消息里；返回能否直接绑定。
+	UseUploaded(ctx context.Context, userID, convID int64, kind string, id int64, d protocol.OfflineFileDesc) (bool, error)
+	// Rename 在写消息的事务 q 里改消息 msgID 的文件 id 的名称和类型。
+	Rename(ctx context.Context, q *db.Queries, id int64, msgID []byte, name string) error
 }
 
 // prepareFunc 在写消息的事务里、分配序号之后、写入之前调用，可以改写 m.Content。

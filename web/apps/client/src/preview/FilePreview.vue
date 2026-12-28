@@ -195,26 +195,28 @@ function download(): void {
             />
           </template>
           <slot name="tools" />
-          <button
-            type="button"
-            class="btn"
-            @click="download"
-          >
-            <ImIcon
-              name="download"
-              :size="16"
-            />下载
-          </button>
-          <button
-            type="button"
-            class="btn"
-            @click="sending = true"
-          >
-            <ImIcon
-              name="send-file"
-              :size="16"
-            />发到会话
-          </button>
+          <template v-if="state.at !== 'gone'">
+            <button
+              type="button"
+              class="btn"
+              @click="download"
+            >
+              <ImIcon
+                name="download"
+                :size="16"
+              />下载
+            </button>
+            <button
+              type="button"
+              class="btn"
+              @click="sending = true"
+            >
+              <ImIcon
+                name="send-file"
+                :size="16"
+              />发到会话
+            </button>
+          </template>
           <button
             type="button"
             class="ib"

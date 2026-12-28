@@ -119,14 +119,21 @@ const setPeople = (v: UserRef[]): void => void (filter.value.people = v)
       <el-select
         v-model="filter.action"
         aria-label="操作"
-        placeholder="全部操作"
         filterable
-        clearable
-        value-on-clear=""
+        :empty-values="[null, undefined]"
         :loading="getting"
-        no-data-text="操作列表没有取到，请重新点开"
         @visible-change="(open: boolean) => open && load()"
       >
+        <el-option
+          label="全部操作"
+          value=""
+        />
+        <el-option
+          v-if="!actions.length"
+          label="操作列表没有取到，请重新点开"
+          value="-"
+          disabled
+        />
         <el-option-group
           v-for="g in groups"
           :key="g.prefix"

@@ -155,7 +155,7 @@ const scopeOf = (r: AIRoute): string => (r.allow_public ? openTo(depts, r) || '�
         <span
           class="dim"
           :title="canPick(row.feature) ? undefined : NO_PICK"
-        >{{ row.selectable_models.map(fullOf).join('、') || (canPick(row.feature) ? '不能选' : '—') }}{{ !canPick(row.feature) && row.selectable_models.length ? '（不起作用）' : '' }}</span>
+        >{{ !canPick(row.feature) && row.selectable_models.length ? '不起作用：' : '' }}{{ row.selectable_models.map(fullOf).join('、') || (canPick(row.feature) ? '不能选' : '—') }}</span>
       </template>
       <template #cell-allow_public="{ row }">
         <span :class="{ dim: !row.allow_public }">{{ row.allow_public ? '允许' : '关闭' }}</span>

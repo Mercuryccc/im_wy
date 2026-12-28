@@ -60,6 +60,12 @@ it('回车发问，发起了才清空；上一个没答完时不给发', async (
   expect([w.find('.btn-p').exists(), w.get('.sd').text()]).toEqual([false, '答完再问下一个'])
 })
 
+it('回答里的外部地址不能点，写出完整地址', () => {
+  h.answers.value = [answer({ text: '[原文](https://a.example/x)，[制度](/)' })]
+  const w = open()
+  expect([w.findAll('.md a').length, w.get('.md').text()]).toEqual([0, '原文（https://a.example/x），[制度](/)'])
+})
+
 it('点出处、点回答里的编号都跳到那一页；没有页码的只写明', async () => {
   h.answers.value = [answer({ text: '分档 [2]，续期 [3]', sources: [src(1, 3), src(2, 5), src(3)] })]
   const w = open()

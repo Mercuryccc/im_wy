@@ -141,6 +141,14 @@ describe('登录与密码策略', () => {
     await vi.waitFor(() => expect(document.querySelector('.wide .el-form-item__error')?.textContent).toContain('有的不是 IP 地址或 IP 段，没有保存'))
   })
 
+  it('恢复默认：现在就是默认设置时照实说', async () => {
+    on('GET /admin/settings/login', () => ({ settings: settings({ ip_allowlist: [] }), defaults: settings({ ip_allowlist: [] }) }))
+    await open(LoginPolicy)
+    await click('button', '恢复默认')
+    await shows('现在就是默认设置')
+    expect((byText('button', '保存设置') as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('恢复默认：只填进表单，保存时确认不再限制 IP', async () => {
     await open(LoginPolicy)
     await click('button', '恢复默认')

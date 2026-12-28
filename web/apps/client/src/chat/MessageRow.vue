@@ -254,7 +254,7 @@ async function copy(): Promise<void> {
           </button>
           <ImageCard
             v-if="card.kind === 'image'"
-            :class="{ pending: vm.state }"
+            :class="{ pending: vm.state === 'sending' }"
             :file="card"
             :direct="fileState?.direct"
             @open="emit('openImage', vm)"
@@ -262,7 +262,7 @@ async function copy(): Promise<void> {
           />
           <FileCard
             v-else
-            :class="{ pending: vm.state }"
+            :class="{ pending: vm.state === 'sending' }"
             :file="card"
             mine
             :instant="!!fileState?.instant"
@@ -280,7 +280,7 @@ async function copy(): Promise<void> {
         <div
           v-else-if="sticker"
           class="stk-msg"
-          :class="{ pending: vm.state }"
+          :class="{ pending: vm.state === 'sending' }"
           :style="stickerSize"
         >
           <StickerThumb
@@ -290,7 +290,7 @@ async function copy(): Promise<void> {
         </div>
         <RecordCard
           v-else-if="vm.record"
-          :class="{ pending: vm.state }"
+          :class="{ pending: vm.state === 'sending' }"
           :record="vm.record"
           @open="emit('openRecord', vm)"
         />
@@ -302,7 +302,7 @@ async function copy(): Promise<void> {
         />
         <AppCard
           v-else-if="appCard"
-          :class="{ pending: vm.state }"
+          :class="{ pending: vm.state === 'sending' }"
           :view="appCard"
           :from="vm.from"
           @open="(e, href) => emit('openLink', e, href)"
@@ -310,7 +310,7 @@ async function copy(): Promise<void> {
         <div
           v-else
           class="bub my"
-          :class="{ pending: vm.state }"
+          :class="{ pending: vm.state === 'sending' }"
         >
           <button
             v-if="vm.quote"
@@ -940,6 +940,7 @@ async function copy(): Promise<void> {
 .bub.other {
   color: var(--ink2);
 }
+/* 只在发送中变淡：没发出去的要一直留着给人看，旁边已经有红字和“重发” */
 .bub.pending,
 .card.pending,
 .stk-msg.pending {

@@ -375,7 +375,7 @@ async function confirmRemove(): Promise<void> {
   <ImDialog
     v-if="removing"
     title="删除对话"
-    :body="`「${chatTitle(removing)}」会从你的对话列表里移除，不能恢复。${generating ? '正在生成的回答会一起停下。' : ''}`"
+    :body="`“${chatTitle(removing)}”会从你的对话列表里移除，不能恢复。${generating ? '正在生成的回答会一起停下。' : ''}`"
     confirm-text="删除"
     danger
     :busy="busy"

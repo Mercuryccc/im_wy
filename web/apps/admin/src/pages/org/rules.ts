@@ -1,5 +1,5 @@
 /** 可见性规则的中文说法（文字照原型 AdminVisibility）。 */
-import type { AdminVisibilityRule, UserRef } from '@im/protocol'
+import type { AdminUserRef, AdminVisibilityRule, UserRef } from '@im/protocol'
 
 export type RuleKind = 'dept_isolation' | 'user_hidden'
 export const RULE_KINDS: Array<{ key: RuleKind; label: string; icon: 'swap' | 'eye-off' }> = [
@@ -13,6 +13,9 @@ export function people(list: UserRef[] = [], most = 3): string {
   const names = list.slice(0, most).map((u) => u.display_name).join('、')
   return list.length > most ? `${names}等 ${list.length} 人` : names
 }
+
+/** 信息技术部 · 部门主任；没有填的不写。 */
+export const postOf = (u: AdminUserRef): string => [u.dept_name, u.title].filter(Boolean).join(' · ')
 
 /** 规则里的几份名单在页面上的名称。 */
 export const LIST_NAMES = { dept_ids: '部门', hidden_user_ids: '要隐藏的人员', visible_dept_ids: '可见的部门', visible_user_ids: '可见的人员' }
@@ -30,7 +33,13 @@ export const RULE_ERRORS = {
   'hidden_user_ids.required': '请选择要隐藏的人员',
 }
 
-export const ruleObject = (r: AdminVisibilityRule): string => (r.kind === 'dept_isolation' ? (r.depts ?? []).map((d) => d.name).join(' ↔ ') : people(r.hidden_users))
+/** 只有一个人时带上部门和职务，重名时分得清是谁。 */
+export function ruleObject(r: AdminVisibilityRule): string {
+  if (r.kind === 'dept_isolation') return (r.depts ?? []).map((d) => d.name).join(' ↔ ')
+  const [one, ...more] = r.hidden_users ?? []
+  const post = one && !more.length ? postOf(one) : ''
+  return post ? `${one!.display_name}（${post}）` : people(r.hidden_users)
+}
 
 export function ruleEffect(r: AdminVisibilityRule): string {
   if (r.kind === 'dept_isolation') return '两个部门互相看不到、搜不到，不能发起单聊'

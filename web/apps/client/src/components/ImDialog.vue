@@ -34,10 +34,15 @@ function onKey(e: KeyboardEvent): void {
   }
 }
 
+/** 打开后焦点在哪：正文里的第一个输入框；没有就是底部的确认按钮，危险操作是取消；都不能点时是弹窗本身。 */
+function firstStop(): HTMLElement | undefined {
+  const find = (sel: string) => box.value?.querySelector<HTMLElement>(sel)
+  return find('.mdb :is(input:not([type=file]), textarea, select):enabled') ?? find('.mdf .btn:not(.btn-dp):is(.btn-p, :has(+ .btn-dp)):enabled') ?? box.value
+}
+
 onMounted(() => {
   document.addEventListener('keydown', onKey, true)
-  // 把焦点交给弹窗里的第一个控件；没有就交给弹窗本身
-  void nextTick(() => box.value?.querySelector<HTMLElement>('input, textarea, select, button:not(.dlg-close)')?.focus() ?? box.value?.focus())
+  void nextTick(() => firstStop()?.focus())
 })
 
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true))
