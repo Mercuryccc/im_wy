@@ -41,11 +41,15 @@ const commands = computed(() => {
         {{ p.text }}
       </component>
     </component>
+    <p class="old">
+      恢复过数据以后，这里可能还列着服务器上已经删掉的旧备份；命令提示找不到快照时，换一份更新的。
+    </p>
   </el-dialog>
 </template>
 
 <style scoped>
 h3, p { margin: 12px 0 0; font-size: 14px; line-height: 22px; }
+.old { color: var(--ink3); font-size: 13px; line-height: 20px; }
 .li { margin-top: 8px; padding-left: 24px; counter-increment: step; position: relative; }
 .li::before { content: counter(step) '.'; position: absolute; left: 4px; color: var(--ink3); }
 code { padding: 1px 4px; border-radius: 4px; background: var(--gs); font-family: 'Cascadia Mono', Consolas, 'Microsoft YaHei', monospace; font-size: 13px; }

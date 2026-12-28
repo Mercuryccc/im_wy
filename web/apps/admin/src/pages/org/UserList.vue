@@ -106,7 +106,7 @@ defineExpose({ load, filters, rows })
 <template>
   <AdminCard
     :title="store.byId.value.get(deptId)?.name ?? '人员'"
-    :sub="failed ? '' : `${total} 人 · 含下级部门${everyone ? '、已禁用的和内置管理员' : '和已禁用的'}`"
+    :sub="failed ? '' : `${total} 人 · 含下级部门${query.state ? '' : everyone ? '、已禁用的和内置管理员' : '和已禁用的'}`"
     aria-label="人员列表"
     :selecting="picked.length > 0"
   >

@@ -24,6 +24,7 @@ const pick = async (label: string, option: string): Promise<void> => {
   await settle()
   await click('.el-select-dropdown__item', option)
 }
+const chosen = (label: string): string => byText('input', label).closest('.el-select__wrapper')!.textContent!.trim()
 
 describe('操作日志', () => {
   beforeEach(() => {
@@ -126,8 +127,15 @@ describe('操作日志', () => {
     await open(OplogPage)
     await shows('来源 IP 要写完整，例如 10.10.20.21')
     expect(pageText()).toContain('操作日志没有取到，请点“查询”重试')
+    // 固定有“全部操作”一项，不是灰色的占位字；没取到时另外说明
+    expect(chosen('操作')).toBe('全部操作')
+    expect(document.querySelector('.el-select-dropdown__item.is-disabled')!.textContent).toBe('操作列表没有取到，请重新点开')
     await pick('操作', '登录')
     expect(tries).toBe(2)
+    expect(document.querySelector('.el-select-dropdown__item.is-disabled')).toBeNull()
+    await pick('操作', '全部操作')
+    await click('button', '查询')
+    expect(asked().at(-1)).toEqual({ limit: 20 })
   })
 
   const look = async (n: number): Promise<void> => {

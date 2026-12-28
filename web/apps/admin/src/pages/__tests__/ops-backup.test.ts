@@ -69,6 +69,13 @@ describe('集群与备份 · 备份', () => {
     expect(last()).toEqual(['怎么恢复 查看日志', '已过保留份数 查看日志'])
   })
 
+  it('没有配自动备份、没有保留份数：成功的都写怎么恢复，策略写没有设置', async () => {
+    list = { ...list, policy: { ...list.policy!, times: [], keep: 0 } }
+    await open(BackupPage)
+    expect(cells().map((c) => c.at(-1))).toEqual(['查看日志', '怎么恢复 查看日志', '查看日志'])
+    expect(document.querySelector('dl')!.textContent).toContain('保留没有设置')
+  })
+
   it('查看日志：打开时才取；取不到时写明', async () => {
     await open(BackupPage)
     document.querySelectorAll<HTMLElement>('tbody tr')[2]!.querySelector<HTMLElement>('button')!.click()
@@ -84,7 +91,7 @@ describe('集群与备份 · 备份', () => {
     await open(BackupPage)
     await click('button', '怎么恢复')
     byText('button', '复制 imctl restore snap8')
-    for (const part of ['今天 03:00 的备份自动 · 新增 3.2 GB · 已校验', '恢复只能在主节点上执行。', '会丢失 <b>快照之后</b> 的数据']) expect(dialog()).toContain(part)
+    for (const part of ['今天 03:00 的备份自动 · 新增 3.2 GB · 已校验', '恢复只能在主节点上执行。', '会丢失 <b>快照之后</b> 的数据', '命令提示找不到快照时，换一份更新的']) expect(dialog()).toContain(part)
     expect([...document.querySelectorAll('.el-dialog p.li')].map((e) => e.textContent)).toEqual(['执行 imctl restore <snapshot_id>，按提示输入恢复密钥。', '重建搜索索引。'])
     expect(parseGuide('### 小标题\n按 `a` 做').map((b) => [b.kind, b.parts.length])).toEqual([['h', 1], ['p', 3]])
   })

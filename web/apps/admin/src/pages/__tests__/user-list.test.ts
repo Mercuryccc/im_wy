@@ -53,6 +53,11 @@ describe('人员列表', () => {
     await open(Page)
     expect(queries().at(-1)!.dept_id).toBeUndefined()
     expect(pageText()).toContain('23 人 · 含下级部门、已禁用的和内置管理员')
+    byText('input', '状态').closest<HTMLElement>('.el-select__wrapper')!.click()
+    await settle()
+    await click('.el-select-dropdown__item', '正常')
+    expect(document.querySelector('.admin-card')!.textContent).toContain('23 人 · 含下级部门')
+    expect(document.querySelector('.admin-card')!.textContent).not.toContain('已禁用的')
     on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => d.id === 3).map((d) => ({ ...d, parent_id: undefined })) }))
     deptId.value = 3
     await open(Page, {}, 'dept_admin', [3])

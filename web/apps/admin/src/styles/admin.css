@@ -48,7 +48,7 @@
 .el-picker-panel__shortcut { font-family: inherit; }
 .el-picker-panel :is(.el-date-table, .el-month-table, .el-year-table) td.today:not(.current, .start-date, .end-date) .el-date-table-cell__text { color: var(--link); }
 /* 不能选的日子只把字调淡，深色下不留一块黑底 */
-.el-date-table td.disabled .el-date-table-cell { background: none; }
+.el-date-table td.disabled .el-date-table-cell { background: none; color: var(--ink4); }
 .el-picker-panel__icon-btn { min-width: 28px; height: 28px; margin-top: 2px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .el-input.is-disabled .el-input__wrapper, .el-select__wrapper.is-disabled { background: var(--fld-dis); box-shadow: 0 0 0 1px var(--fld-dis-ln) inset; }
 .el-form-item__content { column-gap: 8px; }

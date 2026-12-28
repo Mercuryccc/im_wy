@@ -92,11 +92,13 @@ function mark(tasks: MonitorDeadTask[], text: string, all: boolean): void {
       <el-select
         v-model="queue"
         aria-label="队列"
-        placeholder="全部队列"
-        clearable
-        value-on-clear=""
+        :empty-values="[null, undefined]"
         @change="first"
       >
+        <el-option
+          label="全部队列"
+          value=""
+        />
         <el-option
           v-for="c in counts"
           :key="c.key"

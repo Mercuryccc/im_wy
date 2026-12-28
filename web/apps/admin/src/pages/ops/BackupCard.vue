@@ -21,20 +21,23 @@ const columns = computed<ColumnDef[]>(() => [
   { prop: 'status', label: '状态', minWidth: narrow.value ? 140 : 200, slot: true, tooltip: false },
   { prop: 'actions', label: '操作', width: 200, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ])
-/** 服务器上只留最近几份成功的，更早的快照已经删了，照着恢复会失败。记录不清理，所以按顺序数：每一页的游标前面有几份成功的。 */
+/**
+ * 服务器上只留最近几份成功的，更早的快照已经删了，照着恢复会失败。按顺序数：每一页的游标前面有几份成功的；没有设置保留份数时都算留着。
+ * 从备份恢复过以后，快照之后的备份记录会丢，这里会多数到几份已经删掉的，弹窗里有说明。
+ */
 const before = new Map<string, number>()
 async function fetchPage(cursor?: string) {
   const res = cursor ? await listBackups(cursor) : props.first
   let n = cursor ? (before.get(cursor) ?? 0) : 0
-  const keep = props.first.policy?.keep ?? Infinity
+  const keep = props.first.policy?.keep || Infinity
   const items = res.items.map((b) => ({ ...b, kept: b.status === 'succeeded' && ++n <= keep }))
   if (res.next_cursor) before.set(res.next_cursor, n)
   return { items, next_cursor: res.next_cursor }
 }
-const { rows, page, hasNext, loading, first, next, prev } = useCursorPages<MonitorBackup & { kept: boolean }>(fetchPage)
+const { rows, page, hasNext, loading, first: reload, next, prev } = useCursorPages<MonitorBackup & { kept: boolean }>(fetchPage)
 // 翻到后面时不动，回到第一页再换成新的
 watch([() => props.first, page], () => {
-  if (page.value === 1 && !loading.value) void first()
+  if (page.value === 1 && !loading.value) void reload()
 }, { immediate: true })
 
 const log = ref<MonitorBackup>()

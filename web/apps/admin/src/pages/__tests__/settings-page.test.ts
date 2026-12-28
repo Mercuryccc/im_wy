@@ -209,6 +209,13 @@ describe('消息与文件设置', () => {
     expect(pageText()).toContain('聊天消息和文件开启后每天 01:00 清理')
   })
 
+  it('恢复默认：现在就是默认设置时照实说', async () => {
+    await open(SettingsPage)
+    await click('button', '恢复默认')
+    await shows('现在就是默认设置')
+    expect(saveOff()).toBe(true)
+  })
+
   it('恢复默认：只填进表单，保存才生效', async () => {
     stored = { ...defaults, recall_window: 600, message_retention: { enabled: true, keep_years: 1 } }
     await open(SettingsPage)
