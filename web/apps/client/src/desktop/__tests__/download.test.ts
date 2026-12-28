@@ -3,14 +3,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 import { im } from '../../client'
-import { toasts } from '../../im/notify'
+import { dismissToast, toasts } from '../../im/notify'
 import { prefs } from '../../im/prefs'
-import { cancelDownload, desktopHooks, downloadFile, downloadRecords, isDownloaded, networkRestored, resetTransfers, resumeDownload, savedPathOf } from '../../im/transfers'
+import {
+  cancelDownload, desktopHooks, downloadFile, downloadRecords, isDownloaded, isInterrupted, networkRestored, resetTransfers, resumeDownload,
+  savedPathOf, savePathTaken, transferPanelOpen, transferPanelReachable,
+} from '../../im/transfers'
 import { installDownloads, pickSaveDir, revealFile, saveDir, writeBody } from '../download'
 import { fakeTauri } from './fake-tauri'
 
 vi.mock('../../client', () => ({
-  im: { state: 'online', files: { downloadTicket: vi.fn(), info: vi.fn(), downloadPart: vi.fn() } },
+  im: { state: 'online', user: { id: 9 }, files: { downloadTicket: vi.fn(), info: vi.fn(), downloadPart: vi.fn() } },
 }))
 
 const api = vi.mocked(im.files)
@@ -19,6 +22,7 @@ const tauri = fakeTauri()
 const MB = 1024 * 1024
 const PATH = 'D:\\资料\\机房改造方案.zip'
 const file = { id: 42, name: '机房改造方案.zip', size: 20 * MB }
+const dismissAll = () => toasts.value.forEach((t) => dismissToast(t.id))
 const flush = () => new Promise((r) => setTimeout(r, 0))
 const phase = () => downloadRecords.value[0]?.job?.phase
 /** Rust 那边已经写下多少；写了哪些段。 */
@@ -46,7 +50,8 @@ beforeEach(() => {
     save_dialog: () => PATH,
     download_open: () => onDisk,
     download_write: (w: never) => void writes.push(w),
-    download_finish: () => true,
+    download_target: () => null,
+    download_finish: () => PATH,
     download_discard: () => null,
   })
   prefs.saveDir = ''
@@ -62,7 +67,9 @@ afterEach(() => {
 
 describe('桌面端下载', () => {
   it('选好位置后分段取、写进临时文件；核对过才显示已下载到本机', async () => {
-    let finish = (_ok: boolean): void => undefined
+    let finish = (_path: string): void => undefined
+    const other = 'D:\\资料\\机房改造方案 (2).zip'
+    tauri.handlers.download_target = () => '原来那份'
     tauri.handlers.download_finish = () => new Promise((r) => (finish = r))
     expect(await downloadFile(file)).toBe(true)
     expect(tauri.called('save_dialog')).toEqual([{ name: '机房改造方案.zip', dir: 'C:\\Users\\a\\Downloads\\IM 文件' }])
@@ -75,8 +82,9 @@ describe('桌面端下载', () => {
     expect(api.downloadTicket).not.toHaveBeenCalled() // 票据只能用一次，断了没法接着下
     expect(isDownloaded(42)).toBe(true)
     expect(savedPathOf(42)).toBeUndefined()
-    finish(true)
-    await vi.waitFor(() => expect(savedPathOf(42)).toBe(PATH))
+    expect(tauri.called('download_finish')).toEqual([{ ...head, size: file.size, replace: '原来那份' }])
+    finish(other)
+    await vi.waitFor(() => expect(savedPathOf(42)).toBe(other)) // “打开所在文件夹”用实际保存的位置
     expect(downloadRecords.value).toMatchObject([{ fileId: 42, job: { phase: 'done', received: file.size } }])
   })
 
@@ -89,7 +97,15 @@ describe('桌面端下载', () => {
     await downloadFile(file)
     await vi.advanceTimersByTimeAsync(8000)
     expect(phase()).toBe('interrupted')
-    expect(isDownloaded(42)).toBe(true)
+    expect([isDownloaded(42), isInterrupted(42)]).toEqual([true, true])
+    const told = () => toasts.value.filter((t) => t.text === '机房改造方案.zip：网络中断，恢复后自动继续').length
+    expect(told()).toBe(1)
+    resumeDownload(downloadRecords.value[0]!.key)
+    await vi.advanceTimersByTimeAsync(2000)
+    onDisk = 8 * MB
+    dismissAll()
+    await vi.advanceTimersByTimeAsync(6000)
+    expect([phase(), told()]).toEqual(['interrupted', 0]) // 没有新进展，不再弹
     onDisk = 8 * MB
     writes = []
     api.downloadPart.mockImplementation(async (_id, begin, end) => new ArrayBuffer(end - begin))
@@ -137,13 +153,63 @@ describe('桌面端下载', () => {
       stop()
       expect(downloadRecords.value).toEqual([])
       expect(isDownloaded(42)).toBe(false)
+      await vi.waitFor(() => expect(savePathTaken(PATH)).toBe(false))
       api.downloadPart.mockClear()
     }
   })
 
-  it('同一个位置还在下载时不能再选它', async () => {
+  it('服务器出错时不说成网络问题', async () => {
+    vi.useFakeTimers()
+    api.info.mockRejectedValue(new ApiError(500, 'internal', ''))
+    await downloadFile(file)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(toasts.value.at(-1)?.text).toBe('机房改造方案.zip：服务器出错，下载已暂停，可以在传输列表里继续')
+  })
+
+  it('开始后展开传输列表；在别的页面看不到它，说一声在哪里', async () => {
+    api.downloadPart.mockImplementation(() => new Promise(() => undefined))
+    transferPanelReachable.value = true
+    dismissAll()
+    await downloadFile(file)
+    expect([transferPanelOpen.value, toasts.value.length]).toEqual([true, 0])
+    resetTransfers()
+    transferPanelReachable.value = false
+    tauri.handlers.save_dialog = () => 'D:\\另一个.zip'
+    await downloadFile(file)
+    expect(toasts.value.at(-1)?.text).toBe('已开始下载，进度在会话右侧的传输列表里')
+  })
+
+  it('中断后又点同一个文件、选同一位置：接着下，不用换名', async () => {
+    vi.useFakeTimers()
+    api.downloadPart.mockRejectedValue(new TypeError('Failed to fetch'))
+    await downloadFile(file)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(phase()).toBe('interrupted')
+    api.downloadPart.mockImplementation(async (_id, begin, end) => new ArrayBuffer(end - begin))
+    transferPanelOpen.value = false
+    expect(await downloadFile(file)).toBe(true)
+    expect(transferPanelOpen.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(downloadRecords.value).toMatchObject([{ job: { phase: 'done' } }])
+  })
+
+  it('“另存为”开着时退出、换了人：不下载，也不留记录', async () => {
+    let pick = (_path: string): void => undefined
+    tauri.handlers.save_dialog = () => new Promise((r) => (pick = r))
+    const started = downloadFile(file)
+    await vi.waitFor(() => expect(tauri.called('save_dialog')).toHaveLength(1))
+    Object.assign(im, { user: { id: 21 } })
+    pick(PATH)
+    expect(await started).toBe(false)
+    expect(downloadRecords.value).toEqual([])
+    Object.assign(im, { user: { id: 9 } })
+  })
+
+  it('同一个位置还在下载时不能再选它，直连收文件也一样', async () => {
     api.downloadPart.mockImplementation(() => new Promise(() => undefined))
     await downloadFile(file)
+    expect(savePathTaken(PATH.toLowerCase())).toBe(true)
+    expect(savePathTaken('D:\\别的.zip')).toBe(false)
     expect(await downloadFile({ ...file, id: 43 })).toBe(false)
     expect(toasts.value.at(-1)?.text).toBe('这个位置正有文件在下载，请换一个文件名')
     expect(downloadRecords.value).toHaveLength(1)

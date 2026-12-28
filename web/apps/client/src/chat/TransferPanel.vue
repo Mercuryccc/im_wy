@@ -7,6 +7,7 @@
 import { computed } from 'vue'
 import { downloadListText, downloadView, fileBadge, uploadView, type UploadSnapshot } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
+import { isDesktop } from '../desktop/bridge'
 import { fileErrorText, type DownloadRecord } from '../im/transfers'
 
 const props = defineProps<{
@@ -14,6 +15,7 @@ const props = defineProps<{
   downloads: DownloadRecord[]
 }>()
 
+const desktop = isDesktop()
 const emit = defineEmits<{
   close: []
   open: [convId: number]
@@ -195,6 +197,7 @@ const done = computed<Item[]>(() => {
         </div>
         <ul class="tips">
           <li>文件分片上传，断网、休眠或重启后从断点继续，不用重传。</li>
+          <li v-if="desktop">没下完就退出程序的下载，重新点下载、选原来的位置，会接着下。</li>
           <li>服务器上已有相同文件时直接秒传。</li>
           <li>文件经服务器中转并存档；降级模式下改为局域网直传。</li>
         </ul>

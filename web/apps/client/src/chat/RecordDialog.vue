@@ -11,7 +11,7 @@ import ImMarkdown from '../components/ImMarkdown'
 import { revealFile } from '../desktop/download'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
-import { downloadFile, isDownloaded, savedPathOf } from '../im/transfers'
+import { downloadFile, isDownloaded, isInterrupted, savedPathOf } from '../im/transfers'
 import { openPreview, openSource, target as previewing } from '../preview/state'
 import AiSources from './AiSources.vue'
 import AppCard from './AppCard.vue'
@@ -137,6 +137,7 @@ onBeforeUnmount(() => {
               :mine="false"
               :instant="false"
               :downloaded="isDownloaded(e.file.id)"
+              :interrupted="isInterrupted(e.file.id)"
               :saved="!!savedPathOf(e.file.id)"
               :sending="false"
               @download="downloadFile(e.file)"

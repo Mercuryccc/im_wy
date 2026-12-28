@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ConvApi } from './conv-api'
 import { FileApi } from './file-api'
 import { OrgApi } from './org-api'
-import { ApiError, RestClient, type FetchLike } from './rest'
+import { ApiError, IncompleteError, RestClient, type FetchLike } from './rest'
 
 /** 记录请求并按“方法 路径”返回的 fetch 桩；路由可以是函数（每次调用新建 Response）。 */
 function recorder(routes: Record<string, unknown | (() => Response)> = {}) {
@@ -87,6 +87,7 @@ describe('RestClient', () => {
       whole(),
       Response.json({ err: { code: 'range_not_satisfiable', msg: '' } }, { status: 416 }),
       new Response('cd', { status: 206 }),
+      new Response(new ReadableStream({ start: (c) => c.error(new TypeError('network error')) }), { status: 206 }),
       Response.json({ err: { code: 'file_gone', msg: '文件已撤回' } }, { status: 410 }),
     ]
     let token = 'at_old'
@@ -106,7 +107,7 @@ describe('RestClient', () => {
     expect(await part()).toBeUndefined()
     expect(canceled).toBe(1)
     expect(await part()).toBeUndefined()
-    await expect(part()).rejects.toBeInstanceOf(TypeError)
+    for (let n = 0; n < 2; n++) await expect(part()).rejects.toBeInstanceOf(IncompleteError) // 少给了；断在中间
     await expect(part()).rejects.toMatchObject({ code: 'file_gone', status: 410 })
   })
 

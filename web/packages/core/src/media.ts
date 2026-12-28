@@ -4,7 +4,7 @@
  * 以及收藏表情能收哪些图片、表情消息显示多大。
  */
 import { StickerMaxBytes } from '@im/protocol'
-import type { DownloadSnapshot } from './download'
+import { interruptReason, type DownloadSnapshot } from './download'
 import { formatClock, formatFileSize } from './present'
 import { fileExtension, type UploadSnapshot } from './upload'
 
@@ -227,7 +227,7 @@ export function downloadView(s: DownloadSnapshot, errorText: (e: unknown) => str
     case 'checking':
       return { ...base, percent: 100, text: '正在核对文件', canCancel: false }
     case 'interrupted':
-      return { ...base, tone: 's-warn', text: `网络中断，已暂停在 ${percent}%`, warn: true, resumeLabel: '继续' }
+      return { ...base, tone: 's-warn', text: `${interruptReason(s)}，已暂停在 ${percent}%`, warn: true, resumeLabel: '继续' }
     case 'failed':
       return { ...base, tone: 's-bad', text: errorText(s.error), warn: true, resumeLabel: '重试' }
     case 'done':
