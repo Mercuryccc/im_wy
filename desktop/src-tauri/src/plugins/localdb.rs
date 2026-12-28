@@ -7,6 +7,7 @@
 //!
 //! 默认编译用普通 SQLite，`PRAGMA key` 被忽略；打开 sqlcipher 特性才是加密库。
 
+use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -250,11 +251,20 @@ const MUST_KEEP: &str = "(m.pending = 1
   OR c.id IS NULL
   OR coalesce(json_extract(m.data, '$.seq') <= json_extract(c.data, '$.joined_seq'), 0))";
 
+/// 一页多少字节。加了密钥的库由 SQLCipher 回答，给的是文字；普通 SQLite 给数字。
+fn page_size(conn: &Connection) -> Result<i64, String> {
+    match conn.query_row("PRAGMA page_size", [], |r| r.get(0)).map_err(db_err)? {
+        SqlValue::Integer(n) => Ok(n),
+        SqlValue::Text(s) => s.parse().map_err(|_| format!("本地库的页大小不对：{s}")),
+        other => Err(format!("本地库的页大小不对：{other:?}")),
+    }
+}
+
 /// 设置页「本地数据」：本地库的大小（字节，含还没并进主文件的），和清理时会留下的几类各有几条。
 pub fn usage(conn: &Connection) -> Result<Value, String> {
     let int = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(db_err);
     Ok(json!({
-        "bytes": int("PRAGMA page_count")? * int("PRAGMA page_size")?,
+        "bytes": int("PRAGMA page_count")? * page_size(conn)?,
         "waiting": int("SELECT count(*) FROM messages WHERE json_extract(data, '$.p2p.state') = 'pending'")?,
         "unsent": int("SELECT count(*) FROM messages WHERE pending = 1")?,
         "refused": int("SELECT count(*) FROM messages WHERE json_extract(data, '$.p2p.state') = 'rejected'")?,
