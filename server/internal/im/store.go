@@ -565,7 +565,7 @@ func (s *Store) UserConvs(ctx context.Context, userID int64) ([]ConvItem, error)
 	}
 	last := make(map[int64]*Message, len(lasts))
 	for _, r := range lasts {
-		m := messageFromDB(r)
+		m := messageFromDB(db.Message(r))
 		last[m.ConvID] = &m
 	}
 	out := make([]ConvItem, 0, len(rows))

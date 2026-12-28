@@ -740,8 +740,9 @@ func (q *Queries) JoinMember(ctx context.Context, arg JoinMemberParams) error {
 }
 
 const lastMessages = `-- name: LastMessages :many
-SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind, msg.content,
-       msg.content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind,
+SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind,
+       CAST(IF(msg.kind = 'chat_record', JSON_OBJECT('title', JSON_EXTRACT(msg.content, '$.title')), msg.content) AS JSON) AS content,
+       LEFT(msg.content_text, 200) AS content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind,
        msg.ai
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
@@ -749,16 +750,36 @@ JOIN messages msg ON msg.conv_id = m.conv_id AND msg.seq = COALESCE(m.left_seq, 
 WHERE m.user_id = ?
 `
 
+type LastMessagesRow struct {
+	ConvID         int64
+	Seq            int64
+	ID             []byte
+	SenderKind     string
+	SenderID       int64
+	SenderDeviceID sql.NullString
+	Kind           string
+	Content        json.RawMessage
+	ContentText    string
+	Hlc            int64
+	CreatedAt      time.Time
+	Origin         string
+	RecalledAt     sql.NullTime
+	RecalledBy     sql.NullInt64
+	RecalledByKind sql.NullString
+	Ai             sql.NullString
+}
+
 // 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
-func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]Message, error) {
+// 会话列表只用来显示摘要，聊天记录只取标题：里面的各条可以有几百 KB。
+func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]LastMessagesRow, error) {
 	rows, err := q.db.QueryContext(ctx, lastMessages, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Message
+	var items []LastMessagesRow
 	for rows.Next() {
-		var i Message
+		var i LastMessagesRow
 		if err := rows.Scan(
 			&i.ConvID,
 			&i.Seq,

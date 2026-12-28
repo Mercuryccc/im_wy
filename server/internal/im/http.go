@@ -113,6 +113,10 @@ func (h *Handler) history(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if err := h.svc.rateLimit(c.Request.Context(), "conv.history", strconv.FormatInt(h.userID(c), 10), limitHistory, "请求得太快了，请稍后再试"); err != nil {
+		h.fail(c, err)
+		return
+	}
 	q := c.Request.URL.Query()
 	if raw, has := q["msg_ids"]; has {
 		if q.Has("before_seq") || q.Has("limit") {
