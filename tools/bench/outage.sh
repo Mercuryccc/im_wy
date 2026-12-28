@@ -43,12 +43,17 @@ outage() {
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$stopped" "$started" "$up" "$(now)" >> "$dir/cuts"
 }
 
-# excerpt：每一段里 im-server、im-worker 记的警告和错误，级别、说明、地址都一样的只打印前 3 条。日志里没有令牌、密码和消息正文
+# excerpt：每一段里、第一次停之前、最后一段之后，im-server、im-worker 记的警告和错误，级别、说明、地址都一样的只打印前 3 条。
+# 日志里没有令牌、密码和消息正文
 excerpt() {
   local name from to log
-  while IFS=$'\t' read -r name _ from _ _ to; do
+  {
+    printf '第一次停之前\t%s\t%s\n' "$began" "$(head -n 1 "$dir/cuts" | cut -f 3)"
+    awk -F '\t' '{ printf "停 %s 时\t%s\t%s\n", $1, $3, $6 }' "$dir/cuts"
+    printf '最后一段之后\t%s\t%s\n' "$(tail -n 1 "$dir/cuts" | cut -f 6)" "$(now)"
+  } | while IFS=$'\t' read -r name from to; do
     for log in serve worker; do
-      echo "== 停 $name 时 $log.log 里的警告和错误"
+      echo "== $name，$log.log 里的警告和错误"
       awk -v from="$(clock "$from")" -v to="$(clock "$to")" '
         function field(name) { return match($0, "\"" name "\":\"[^\"]*") ? substr($0, RSTART, RLENGTH) : "" }
         /"level":"(WARN|ERROR)"/ {
@@ -63,7 +68,7 @@ excerpt() {
         }
         END { printf "共 %d 条，%d 种，每种最多打印 3 条\n", n, kinds }' "$dir/$log.log"
     done
-  done < "$dir/cuts"
+  done
 }
 clock() { date -d "@$(($1 / 1000))" +%FT%T; } # 和服务写日志用的一样，是本机的时区
 
@@ -90,6 +95,7 @@ echo
 echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)" # CI 每次分到的快慢能差一倍
 : > "$dir/cuts"
 down= # 没起来的那个服务
+began=$(now)
 docker run --rm --network host --ulimit nofile=65536:65536 -v "$bench/outage.js:/outage.js:ro" -v "$dir:/data:ro" \
   -e ADDR="$ADDR" -e SECONDS="$((40 + 4 * SLOT + 30))" -e TOP="$messages" -e LOGIN=bench-login "$K6_IMAGE" run --quiet --log-format raw /outage.js > "$dir/outage.out" 2> "$dir/outage.log" &
 k6_pid=$!
@@ -97,8 +103,8 @@ sleep 40
 outage mysql MySQL "全部/发消息=internal/就绪检查=HTTP 503"
 outage redis Redis "申请下载票据=HTTP 500/AI查结果=HTTP 500|HTTP 404/就绪检查=HTTP 503"
 outage rabbitmq RabbitMQ "就绪检查=HTTP 503"
-# 启动那几秒，查不完返回 422；存用户的索引还没恢复时 Elasticsearch 返回 401，服务端现在报 500
-outage elasticsearch Elasticsearch "全局搜索=HTTP 503|HTTP 422|HTTP 500/会话内搜索=降级，退回 MySQL|HTTP 422|HTTP 500"
+# 启动那几秒，查不完返回 422
+outage elasticsearch Elasticsearch "全局搜索=HTTP 503|HTTP 422/会话内搜索=降级，退回 MySQL|HTTP 422"
 wait "$k6_pid" || {
   failed=1
   echo "- **k6 中途退出**"
