@@ -107,7 +107,7 @@
 | --- | --- | --- | --- | --- |
 | `unauthorized` | 令牌无效、过期、已被吊销，或与 `device_id` 不符 | — | 4001 | 刷新令牌后重连；刷新失败回登录页 |
 | `password_change_required` | 账号必须先修改密码 | — | 4001 | 进入改密页（[http/auth.md](http/auth.md)），改完再连 |
-| `device_wiped` | 本终端已被管理员远程擦除（离线时下达、上线才生效） | `device_id` | 4003 | 清除本机全部本地数据，回登录页，不重连；见 [http/admin.md](http/admin.md) |
+| `device_wiped` | 本终端已被管理员远程擦除（离线时下达、上线才生效）。令牌要是这台终端的，已被吊销、过期的也算；访问令牌已经换过的先得到 `unauthorized`，刷新令牌时再得到 `device_wiped` | `device_id` | 4003 | 清除本机全部本地数据，回登录页，不重连；见 [http/admin.md](http/admin.md) |
 | `client_upgrade_required` | 客户端版本低于本终端类型的最低版本 | `min_version` 最低版本；`latest_version` 最新版本；`download_url` 最新安装包地址，浏览器端没有 | 4010 | 不再自动重连，按终端类型升级：桌面端立即用更新器升级，浏览器端刷新页面，手机端提示下载安装；详见 [http/client.md](http/client.md)「最低版本」 |
 
 - 错误码常量 `CodeClientUpgradeRequired` 和 details 结构在 `client.go`（账号起草）。
@@ -565,6 +565,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 3. **`client_version` 不合格**：「auth」的错误表没有这种情况；现在按请求参数不对回 `invalid_request` 并以 4001 断开。也可以改为按低于最低版本处理（`client_upgrade_required`、4010），让旧客户端走升级。
 4. **`mention_apps`**：已定，群里 @AI 助手已经接上，见 [http/ai.md](http/ai.md)。
 5. **撤回带 @ 的消息**：需求和本文都没说被 @ 的人的“[有人@我]”要不要随撤回消失。现在 `mention_seq` 不回退（只增不减，也不知道上一次 @ 的序号），客户端在这条消息之后读过才清掉；如果要消失，需要客户端按 `recall` 事件自己判断，或者服务端改为记录每次 @。
+6. **普通成员一条消息最多 @ 多少人**：需求只写了 @所有人 限群主和群管理员，没有写逐个 @ 的人数。现在不限，普通成员把全部成员逐个 @ 上，效果和 @所有人 一样（开了免打扰的人也会提醒）。建议普通成员一次最多 20 人，和群机器人一致，群主、群管理员不限；定了以后服务端、客户端和直连一起改，超出时返回 `fields` 里的 `content.mentions` 为 `too_many`。
 
 ## 可调的默认值
 

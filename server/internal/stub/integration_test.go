@@ -157,6 +157,19 @@ func TestIntegrationAdminWipeOffline(t *testing.T) {
 		t.Fatalf("wipe = %+v", r)
 	}
 
+	// 只知道设备 ID、令牌不是它的，不算送达。
+	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/refresh", "", "", protocol.AuthRefreshRequest{RefreshToken: "rt_x", DeviceID: l.DeviceID}),
+		http.StatusUnauthorized, protocol.CodeUnauthorized)
+	other := dial(t, srv)
+	if f := other.request(protocol.FrameAuth, protocol.WSAuthRequest{Token: "at_x", DeviceID: l.DeviceID, ClientVersion: "1.0.0"}); errCode(f) != protocol.CodeUnauthorized {
+		t.Errorf("别的令牌 = %+v", f)
+	}
+	adminLocked(s, func() {
+		if w := s.adminDB().wiped[l.DeviceID]; w.status != protocol.AdminWipePending {
+			t.Errorf("别的令牌以后 = %+v", w)
+		}
+	})
+
 	refresh := call(t, srv, http.MethodPost, "/api/v1/auth/refresh", "", "", protocol.AuthRefreshRequest{RefreshToken: l.RefreshToken, DeviceID: l.DeviceID})
 	if e := apiErr(t, refresh, http.StatusForbidden, protocol.CodeAdminDeviceWiped); e.Details["device_id"] != l.DeviceID {
 		t.Fatalf("refresh details = %v", e.Details)

@@ -816,7 +816,7 @@
 
 1. 吊销该终端的令牌和设备证书（吊销原因 `device_wiped`），标记 `wipe_pending`；
 2. 终端在线：推送 `device_wipe`（见下一节），再以 4003 断开，进度改为 `delivered`；
-3. 终端离线：它下次建连（WebSocket `auth`）、刷新令牌或带这个设备 ID 登录时，服务端返回 403 `device_wiped`（`details.device_id`，[../ws.md](../ws.md)），进度改为 `delivered`；终端收到后执行同样的擦除。原型“离线终端在下次连接时执行”。
+3. 终端离线：它下次用自己的令牌建连（WebSocket `auth`）、刷新令牌，或带这个设备 ID 登录并验对密码时，服务端返回 403 `device_wiped`（`details.device_id`，[../ws.md](../ws.md)），进度改为 `delivered`；终端收到后执行同样的擦除。原型“离线终端在下次连接时执行”。
 
 响应 202：`{"wipe": "pending"}` 或 `{"wipe": "delivered"}`（原型提示“清除指令已发送”）。
 

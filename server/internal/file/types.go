@@ -23,7 +23,7 @@ var imageExts = map[string]bool{"jpg": true, "jpeg": true, "png": true, "gif": t
 // IsImage 报告文件名是不是支持的图片（JPG、PNG、GIF、WebP、BMP）。
 func IsImage(name string) bool { return imageExts[Ext(name)] }
 
-// NameProblem 按文件名规则检查：1–255 个字符，不含 / \ : * ? " < > | 和控制字符；合规时返回空，否则返回 fields 里的原因。
+// NameProblem 按文件名规则检查：1–255 个字符，不含 / \ : * ? " < > |、控制字符和改变文字方向的字符；合规时返回空，否则返回 fields 里的原因。
 func NameProblem(name string) string {
 	switch {
 	case name == "":
@@ -34,7 +34,7 @@ func NameProblem(name string) string {
 		return "too_long"
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return "invalid_char"
 		}
 	}

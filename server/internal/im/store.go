@@ -58,6 +58,7 @@ type Member struct {
 	HiddenSeq  int64
 	LeftSeq    int64
 	LeftAt     *time.Time
+	LeftName   string // 离开时的群名；加这一列以前离开的为空
 }
 
 // Message 是一条消息。Seq 由 Append 分配。
@@ -241,7 +242,7 @@ func (s *Store) Member(ctx context.Context, convID, userID int64) (Member, error
 	}
 	return Member{ConvID: r.ConvID, UserID: r.UserID, Role: r.Role, Status: r.Status, JoinedSeq: r.JoinedSeq,
 		JoinedAt: r.JoinedAt.UTC(), ReadSeq: r.ReadSeq, MentionSeq: r.MentionSeq, Pinned: r.Pinned, Muted: r.Muted,
-		HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt)}, nil
+		HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt), LeftName: r.LeftName.String}, nil
 }
 
 // SetSettings 改本人对会话的设置：只改不为 nil 的字段。
@@ -575,7 +576,7 @@ func (s *Store) UserConvs(ctx context.Context, userID int64) ([]ConvItem, error)
 				CreatedAt: r.CreatedAt, NoticeText: r.NoticeText, NoticeUpdatedBy: r.NoticeUpdatedBy, NoticeUpdatedAt: r.NoticeUpdatedAt}),
 			Member: Member{ConvID: r.ID, UserID: userID, Role: r.Role, Status: r.Status, JoinedSeq: r.JoinedSeq,
 				JoinedAt: r.JoinedAt.UTC(), ReadSeq: r.ReadSeq, MentionSeq: r.MentionSeq, Pinned: r.Pinned, Muted: r.Muted,
-				HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt)},
+				HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt), LeftName: r.LeftName.String},
 			Last: last[r.ID],
 		})
 	}
