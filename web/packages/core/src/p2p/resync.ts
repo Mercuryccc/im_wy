@@ -295,7 +295,10 @@ export class Resync {
       )
     } else if (r.reason === OfflineRejectRetentionExpired) await sync.dropMessage(msg.conv_id, msg.id)
     else {
-      await sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, state: 'rejected', reason: r.reason } } : undefined))
+      // 别人发来的不会再交，原文用不上了；自己发的留着
+      await sync.patchMessage(msg.conv_id, msg.id, (m) =>
+        m.p2p ? { ...m, p2p: { ...m.p2p, state: 'rejected', reason: r.reason, ...(m.p2p.received_at ? { raw: undefined, sig: undefined } : {}) } } : undefined,
+      )
       this.opts.onRejected?.(msg)
     }
   }

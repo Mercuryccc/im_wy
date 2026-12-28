@@ -49,6 +49,10 @@ describe('签名对象', () => {
     const enc = (t: string) => decodeRaw(toBase64(new TextEncoder().encode(t)))
     expect(enc(json)).toBeDefined()
     // 正文里像键、像数字的内容不算
+    // 垫空白超过一倍的不收；另一种写法多出一点的照收
+    const plain = JSON.stringify({ v: 1, ...base })
+    expect(enc(plain.replace('{', `{${' '.repeat(plain.length * 2)}`))).toBeUndefined()
+    expect(enc(plain.replace(/,/g, ', ').replace(/(?<="text":")./, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`))).toEqual({ v: 1, ...base })
     expect(decodeRaw(encodeRaw({ ...base, content: { text: '{"content": 1.5e3, "id": "\\"}', quote: { msg_id: base.id } } })!)).toBeDefined()
     for (const bad of [
       json.replace('"content":', '"Content":{"text":"不要付款"},"content":'),

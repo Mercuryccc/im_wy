@@ -94,6 +94,8 @@ export function decodeRaw(raw: unknown): OfflineSignedMessage | undefined {
     if (bytes.length > RAW_MAX_BYTES) return undefined
     json = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     v = JSON.parse(json)
+    // 垫了很多空白的不收：原文要存在本机。各端的写法可以稍有不同，留一倍的余量
+    if (bytes.length > 2 * new TextEncoder().encode(JSON.stringify(v)).length) return undefined
   } catch {
     return undefined
   }

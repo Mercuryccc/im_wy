@@ -173,6 +173,19 @@ describe('恢复后的补传', () => {
     expect((await wang.sync.getConversation(DIRECT))?.last_msg).not.toMatchObject({ id: old })
     expect(wang.direct.resync.pending).toBe(false)
     expect(server.batches).toEqual([3])
+    // 自己发的留着原文
+    expect((await wang.store.getMessage(DIRECT, bad))?.p2p?.raw).toBeTruthy()
+  })
+
+  it('别人发来的被拒绝：清掉原文和签名，内容还在', async () => {
+    const { server, all, wang, zhang } = await office()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('不让存'))
+    await run(300)
+    server.judge = () => ({ reason: 'cert_unknown' })
+    zhang.back()
+    await run(1_000)
+    expect(await zhang.sync.listMessages(DIRECT)).toMatchObject([{ content: text('不让存'), p2p: { state: 'rejected', reason: 'cert_unknown', raw: undefined, sig: undefined } }])
   })
 
   it('限流 1 秒后重发，出错 5 秒后重发；服务端说这台终端不能补传就结束，消息留着', async () => {

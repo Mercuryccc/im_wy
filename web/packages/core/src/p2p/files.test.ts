@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoredMessage } from '../store-adapter'
 import type { DirectInbox } from './files'
 import { DirectError } from './link'
+import { decodeRaw } from './message'
 import { FakeServer, Terminal } from './test-terminal'
 
 const DIRECT = 1
 const GROUP = 2
+const TRIO = 4
 const run = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const DATA = 'abcdefghij'
 const SRC = 'C:\\资料\\现场照片.zip'
@@ -16,6 +18,7 @@ async function office(imagePath?: (msg: StoredMessage) => Promise<string>, inbox
     { id: DIRECT, type: 'direct', members: [{ id: 9 }, { id: 17 }] },
     { id: GROUP, type: 'group', members: [{ id: 9 }, { id: 17 }] },
     { id: 3, type: 'direct', members: [{ id: 9 }, { id: 21 }] },
+    { id: TRIO, type: 'group', members: [{ id: 9 }, { id: 17 }, { id: 21 }] },
   ])
   const [wang, zhang, chen] = [new Terminal(server, 9), new Terminal(server, 17), new Terminal(server, 21)]
   if (imagePath) Object.assign((zhang.direct.files as unknown as { opts: object }).opts, { imagePath, inbox })
@@ -48,13 +51,13 @@ describe('直连传文件', () => {
     zhang.link.cutAfter = 4
     expect(await zhang.direct.files.fetch(msg, 'D:\\收.zip')).toBe(true)
     await run()
-    expect(zhang.direct.files.receiving(msg.id)).toMatchObject({ state: 'waiting', received: 4, size: 10 })
+    expect(zhang.direct.files.receiving(msg.conv_id, msg.id)).toMatchObject({ state: 'waiting', received: 4, size: 10 })
     zhang.link.cutAfter = Infinity
     wang.link.hello(zhang.link) // 之前就可达，不算刚发现：等 30 秒那一轮
     await run(30_000)
     expect(zhang.link.disk.get('D:\\收.zip')).toBe(DATA)
     expect(zhang.link.offsets).toEqual([0, 4])
-    expect(zhang.direct.files.receiving(msg.id)).toBeUndefined()
+    expect(zhang.direct.files.receiving(msg.conv_id, msg.id)).toBeUndefined()
     expect((await zhang.last(DIRECT)).p2p).toMatchObject({ path: 'D:\\收.zip' })
   })
 
@@ -84,7 +87,7 @@ describe('直连传文件', () => {
     zhang.link.corrupt = 2
     await wang.direct.sendFile(DIRECT, 'image', image)
     await run(300)
-    expect(zhang.direct.files.receiving((await zhang.last(DIRECT)).id)).toMatchObject({ state: 'failed', error: '文件内容校验不一致，请让对方重新发送' })
+    expect(zhang.direct.files.receiving(DIRECT, (await zhang.last(DIRECT)).id)).toMatchObject({ state: 'failed', error: '文件内容校验不一致，请让对方重新发送' })
     expect(zhang.link.disk.size).toBe(0)
   })
 
@@ -96,7 +99,7 @@ describe('直连传文件', () => {
     const msg = await zhang.last(DIRECT)
     await zhang.direct.files.fetch(msg, 'D:\\a.zip')
     await run(60_000)
-    expect(zhang.direct.files.receiving(msg.id)?.error).toBe('对方已移动或改动这个文件')
+    expect(zhang.direct.files.receiving(msg.conv_id, msg.id)?.error).toBe('对方已移动或改动这个文件')
     expect(zhang.link.offsets).toHaveLength(1)
   })
 
@@ -111,7 +114,7 @@ describe('直连传文件', () => {
     await zhang.direct.files.fetch(await zhang.last(DIRECT), 'E:\\满了.zip')
     await run(31_000)
     const msg = await zhang.last(DIRECT)
-    expect(zhang.direct.files.receiving(msg.id)).toMatchObject({ state: 'failed', error: '写入本机失败，请检查磁盘空间和保存位置' })
+    expect(zhang.direct.files.receiving(msg.conv_id, msg.id)).toMatchObject({ state: 'failed', error: '写入本机失败，请检查磁盘空间和保存位置' })
     expect(msg.p2p?.saving).toBeUndefined()
     zhang.link.fetchFile = fetchFile
     await zhang.direct.files.fetch(msg, 'D:\\收.zip')
@@ -173,7 +176,7 @@ describe('直连传文件', () => {
       const msg = await zhang.last(DIRECT)
       expect(msg.p2p?.state).toBe('archived')
       expect([...zhang.link.disk.keys()]).toEqual(cut === 4 ? [] : ['D:\\收.zip'])
-      expect(zhang.direct.files.receiving(msg.id)).toBeUndefined()
+      expect(zhang.direct.files.receiving(msg.conv_id, msg.id)).toBeUndefined()
     }
   })
 
@@ -188,7 +191,7 @@ describe('直连传文件', () => {
     const msg = await zhang.last(DIRECT)
     await zhang.direct.files.fetch(msg, 'D:\\收.zip')
     await run()
-    expect(zhang.direct.files.receiving(msg.id)).toMatchObject({ state: 'waiting' })
+    expect(zhang.direct.files.receiving(msg.conv_id, msg.id)).toMatchObject({ state: 'waiting' })
     zhang.link.fetchFile = fetchFile
     await run(30_000)
     expect(zhang.link.disk.get('D:\\收.zip')).toBe(DATA)
@@ -268,9 +271,40 @@ describe('直连传文件', () => {
   })
 })
 
+describe('取文件的先后', () => {
+  it('一台终端一直不给：别人的图片、点了接收的文件不用等它；它恢复以后也能收完', async () => {
+    const { wang, zhang, chen } = await office(async (msg) => `D:\\收件\\${msg.id}-${msg.conv_id}.png`)
+    const image = { file: { ...file, name: '图.png', mime: 'image/png' }, width: 4, height: 3 }
+    chen.link.disk.set(SRC, DATA)
+    const fetchFile = zhang.link.fetchFile
+    let silent = true
+    let [now, most] = [0, 0]
+    zhang.link.fetchFile = async (from, ...args) => {
+      if (!silent || from.device_id !== wang.link.self.device_id) return fetchFile.call(zhang.link, from, ...args)
+      most = Math.max(most, ++now)
+      await new Promise((r) => setTimeout(r, 15_000))
+      now -= 1
+      throw new Error('没有回应')
+    }
+    for (let i = 0; i < 12; i++) await wang.direct.sendFile(DIRECT, 'image', image)
+    await run(300)
+    const got = async (convId: number) => (await zhang.sync.listMessages(convId)).filter((m) => m.p2p?.path).length
+    await run(5 * 60_000)
+    await chen.direct.sendFile(TRIO, 'image', image)
+    await chen.direct.sendFile(TRIO, 'file', { file })
+    await run(300)
+    await zhang.direct.files.fetch(await zhang.last(TRIO), 'D:\\收.zip')
+    await run(20_000)
+    expect([await got(TRIO), await got(DIRECT), most]).toEqual([2, 0, 2])
+    silent = false
+    await run(11 * 60_000)
+    expect(await got(DIRECT)).toBe(12)
+  })
+})
+
 describe('自动收图片的上限', () => {
   const MB = 1024 * 1024
-  const inboxPath = async (msg: StoredMessage) => `D:\\收件\\${msg.id}.png`
+  const inboxPath = async (msg: StoredMessage) => `D:\\收件\\${msg.id}-${msg.conv_id}.png`
   const image = (size = 10) => ({ file: { ...file, name: '图.png', mime: 'image/png', size }, width: 4, height: 3 })
   const saved = (t: Terminal) => [...t.link.disk.keys()].filter((p) => p.startsWith('D:\\收件'))
   /** 假的取文件：不管多大都马上存好，只记下存了哪些。 */
@@ -322,7 +356,7 @@ describe('自动收图片的上限', () => {
       return zhang.last(DIRECT)
     }
     const full = await next()
-    expect([full.p2p?.path, zhang.direct.files.receiving(full.id)]).toEqual([undefined, undefined])
+    expect([full.p2p?.path, zhang.direct.files.receiving(full.conv_id, full.id)]).toEqual([undefined, undefined])
     Object.assign(room, { used: 0, free: 5120 * MB })
     expect((await next()).p2p?.path).toBeUndefined()
     query.mockRejectedValueOnce(new Error('查不到'))
@@ -336,12 +370,33 @@ describe('自动收图片的上限', () => {
     expect((await next()).p2p?.path).toBeDefined()
   })
 
+  it('两个会话里编号相同的图片各存各的；一条被拒，另一条的还在。以前存成同一个文件的也不删', async () => {
+    for (const old of [false, true]) {
+      const path = async (msg: StoredMessage) => (old ? `D:\\收件\\${msg.id}.png` : inboxPath(msg))
+      const { server, wang, zhang } = await office(path, { room: async () => ({ used: 0, free: 100 * 1024 * MB }), remove: async (p) => zhang.link.disk.delete(p) })
+      await wang.direct.sendFile(DIRECT, 'image', image())
+      await run(300)
+      const first = await zhang.last(DIRECT)
+      // 同一个编号又发到群里
+      await wang.direct.send({ msgId: first.id, convId: GROUP, kind: 'image', content: (await wang.last(DIRECT)).content, hlc: first.hlc })
+      await wang.sync.patchMessage(GROUP, first.id, (m) => ({ ...m, p2p: { ...m.p2p!, path: SRC, sha256: file.sha256 } }))
+      await run(60_000)
+      const second = await zhang.last(GROUP)
+      expect([first.p2p?.path, second.p2p?.path]).toEqual([await path(first), await path(second)])
+      server.judge = (item) => (decodeRaw(item.raw)!.conv_id === GROUP ? { reason: 'cert_unknown' } : undefined)
+      zhang.back()
+      await run(1_000)
+      expect((await zhang.last(GROUP)).p2p).toMatchObject({ state: 'rejected', path: undefined })
+      expect(saved(zhang)).toEqual([await path(first)])
+    }
+  })
+
   it('还在排队没收完的也算进收件目录', async () => {
     const { wang, zhang } = await office(inboxPath, { room: async () => ({ used: 2048 * MB - 25, free: 100 * 1024 * MB }), remove: async () => true })
     zhang.link.fetchFile = () => new Promise(() => undefined)
     for (let i = 0; i < 4; i++) await wang.direct.sendFile(DIRECT, 'image', image())
     await run(300)
-    expect((await zhang.sync.listMessages(DIRECT)).map((m) => !!zhang.direct.files.receiving(m.id))).toEqual([true, true, false, false])
+    expect((await zhang.sync.listMessages(DIRECT)).map((m) => !!zhang.direct.files.receiving(m.conv_id, m.id))).toEqual([true, true, false, false])
   })
 
   it('服务端不给存档：自动收下的图片删掉，另选位置保存的、自己发的不动', async () => {
@@ -381,7 +436,7 @@ describe('自动收图片的上限', () => {
       zhang.back()
       await run(2_000)
       const msg = await zhang.last(DIRECT)
-      expect([msg.p2p?.state, msg.p2p?.path, zhang.direct.files.receiving(msg.id)]).toEqual(['rejected', undefined, undefined])
+      expect([msg.p2p?.state, msg.p2p?.path, zhang.direct.files.receiving(msg.conv_id, msg.id)]).toEqual(['rejected', undefined, undefined])
       expect(zhang.link.disk.size).toBe(0)
     }
   })
@@ -405,8 +460,8 @@ describe('自动收图片的上限', () => {
     zhang.back()
     await run(3_000)
     const mine = (await zhang.sync.listMessages(DIRECT)).filter((m) => m.kind === 'image')
-    expect(mine.map((m) => [m.p2p?.state, m.p2p?.reason, m.p2p?.path])).toEqual([done!, running!].map((m) => ['rejected', 'id_conflict', `D:\\收件\\${m.id}.png`]))
-    expect(mine.every((m) => m.p2p?.raw && !zhang.direct.files.receiving(m.id))).toBe(true)
+    expect(mine.map((m) => [m.p2p?.state, m.p2p?.reason, m.p2p?.path])).toEqual([done!, running!].map((m) => ['rejected', 'id_conflict', `D:\\收件\\${m.id}-${DIRECT}.png`]))
+    expect(mine.every((m) => m.p2p?.raw && !zhang.direct.files.receiving(m.conv_id, m.id))).toBe(true)
     expect([removed, saved(zhang).length]).toEqual([[], 2])
   })
 
