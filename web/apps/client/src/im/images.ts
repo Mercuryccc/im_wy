@@ -84,19 +84,21 @@ function measure(url: string): Promise<ImageSize | undefined> {
 }
 
 /** 认得的格式开头几个字节：PNG、JPEG、GIF、WebP、BMP。别的（例如 AVIF）浏览器量出的不一定是画面的大小。 */
-const MAGIC = [/^\x89PNG\r\n\x1a\n/, /^\xff\xd8\xff/, /^GIF8[79]a/, /^RIFF[^]{4}WEBP/, /^BM/]
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const JPEG = [0xff, 0xd8, 0xff]
+const TEXT_MAGIC = /^(GIF8[79]a|RIFF[^]{4}WEBP|BM)/
 const EXIF = [0x45, 0x78, 0x69, 0x66, 0]
+const matchAt = (bytes: Uint8Array, want: number[], at = 0): boolean => want.every((b, k) => bytes[at + k] === b)
 
 /**
  * 量取回的图片；不认识的格式算读不出。JPEG 里写了 EXIF 分辨率时浏览器给的是换算过的宽高，
  * 所以去掉 EXIF 的标记再量，显示的仍是原文件。只比前 5 个字节：浏览器不看第 6 个。
  */
 async function sizeOf(blob: Blob, url: string): Promise<ImageSize | undefined> {
-  const head = String.fromCharCode(...new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
-  const kind = MAGIC.findIndex((m) => m.test(head))
-  if (kind !== 1) return kind < 0 ? undefined : imageFetchers.measure(url)
+  const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+  if (!matchAt(head, JPEG)) return matchAt(head, PNG) || TEXT_MAGIC.test(String.fromCharCode(...head)) ? imageFetchers.measure(url) : undefined
   const bytes = new Uint8Array(await blob.arrayBuffer())
-  for (let i = bytes.indexOf(EXIF[0]!); i >= 0; i = bytes.indexOf(EXIF[0]!, i + 1)) if (EXIF.every((b, k) => bytes[i + k] === b)) bytes[i] = 0
+  for (let i = bytes.indexOf(EXIF[0]!); i >= 0; i = bytes.indexOf(EXIF[0]!, i + 1)) if (matchAt(bytes, EXIF, i)) bytes[i] = 0
   const copy = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
   try {
     return await imageFetchers.measure(copy)
