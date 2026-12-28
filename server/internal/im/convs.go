@@ -125,6 +125,14 @@ func (s *Service) convViews(ctx context.Context, userID int64, items []ConvItem)
 	return out, nil
 }
 
+// nameSeen 是成员看到的群名：离开以后一直是离开时的。
+func nameSeen(c Conv, m Member) string {
+	if m.Status != protocol.ConvStatusActive {
+		return cmp.Or(m.LeftName, c.Name)
+	}
+	return c.Name
+}
+
 func (s *Service) convView(ctx context.Context, it ConvItem, counts map[int64]int, people map[int64]Person) (protocol.Conv, error) {
 	c, m := it.Conv, it.Member
 	v := protocol.Conv{ID: c.ID, Type: c.Type, CreatedAt: c.CreatedAt, MaxSeq: it.VisibleMax(), Role: m.Role,
@@ -132,11 +140,15 @@ func (s *Service) convView(ctx context.Context, it ConvItem, counts map[int64]in
 		Pinned: m.Pinned, Muted: m.Muted, HiddenSeq: m.HiddenSeq, MemberCount: 1}
 	switch c.Type {
 	case protocol.ConvTypeGroup:
-		v.Name, v.OwnerID, v.DeptID, v.MuteAll, v.MemberCount = c.Name, c.OwnerID, c.DeptID, c.MuteAll, counts[c.ID]
-		if m.Status == protocol.ConvStatusActive && c.MuteAll && m.Role == protocol.ConvRoleMember {
+		v.Name, v.DeptID, v.MemberCount = nameSeen(c, m), c.DeptID, 0
+		if m.Status != protocol.ConvStatusActive { // 离开以后换群主、禁言、人数和公告都看不到
+			break
+		}
+		v.OwnerID, v.MuteAll, v.MemberCount = c.OwnerID, c.MuteAll, counts[c.ID]
+		if c.MuteAll && m.Role == protocol.ConvRoleMember {
 			v.ReadonlyReason = protocol.ConvReadonlyMuted
 		}
-		if m.Status == protocol.ConvStatusActive && c.NoticeText != "" && c.NoticeAt != nil { // 离开后不再看到新公告
+		if c.NoticeText != "" && c.NoticeAt != nil {
 			v.Notice = &protocol.ConvNotice{Text: c.NoticeText, UpdatedAt: *c.NoticeAt,
 				UpdatedBy: protocol.UserRef{ID: c.NoticeBy, DisplayName: people[c.NoticeBy].Name}}
 		}

@@ -586,7 +586,10 @@ func (s *Server) convView(c *conv, userID int64) protocol.Conv {
 	}
 	switch c.typ {
 	case protocol.ConvTypeGroup:
-		v.Name, v.DeptID, v.OwnerID, v.Notice, v.MuteAll = c.name, c.deptID, c.ownerID, c.notice, c.muteAll
+		if v.Name, v.DeptID = convNameSeen(c, mem), c.deptID; !convActive(mem) { // 离开以后换群主、禁言、人数和公告都看不到
+			break
+		}
+		v.OwnerID, v.Notice, v.MuteAll = c.ownerID, c.notice, c.muteAll
 		v.MemberCount = len(convActiveIDs(c))
 		if c.muteAll && mem.role == protocol.ConvRoleMember {
 			v.ReadonlyReason = protocol.ConvReadonlyMuted
