@@ -160,7 +160,7 @@ func newLogEnv(t *testing.T, key string, reply func(w http.ResponseWriter, r *ht
 	e.addr = ln.Addr().String()
 	_ = ln.Close()
 	e.cfg = config.Config{HTTPAddr: e.addr, ShutdownTimeout: 5 * time.Second, MySQLDSN: dsn, RedisAddr: cmp.Or(os.Getenv("IM_TEST_REDIS_ADDR"), "127.0.0.1:1"), RedisPassword: os.Getenv("IM_TEST_REDIS_PASSWORD"),
-		ESURL: e.outside.URL, ESUser: "elastic", ESPassword: "Es-Key-35", DataDir: dir}
+		ESURL: e.outside.URL, ESUser: "elastic", ESPassword: e.secrets[1], DataDir: dir}
 	return e
 }
 
