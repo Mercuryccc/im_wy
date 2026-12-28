@@ -241,6 +241,28 @@ func TestSendDirect(t *testing.T) {
 	wantCode(t, err, protocol.CodeConvPeerDisabled)
 }
 
+// 互相看不到的人在同一个普通群里照常收发、补拉；从群成员发起单聊仍按规则，看不到就不行。
+func TestSendGroupHidden(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	g := newGroup(t, e.svc.store, 3, 1, 2)
+	e.dir.hidden[[2]int64{1, 2}], e.dir.hidden[[2]int64{2, 1}] = true, true
+	for i, uid := range []int64{1, 2} {
+		if _, err := e.send(uid, g, i+1, "text", fmt.Sprintf(`{"text":"我是 %d"}`, uid)); err != nil {
+			t.Fatal(err)
+		}
+		if ps := e.push.pushes; len(ps) != i+1 || !slices.Equal(slices.Sorted(slices.Values(ps[i].users)), []int64{1, 2, 3}) {
+			t.Errorf("%d 发的推给了 %+v", uid, ps)
+		}
+		r, err := e.svc.SyncMsgs(ctx, 3-uid, protocol.SyncMsgsRequest{ConvID: g})
+		if err != nil || len(r.Items) != i+1 || r.Items[i].SenderID != uid {
+			t.Errorf("对方补拉到 %+v %v", r, err)
+		}
+		_, _, err = e.svc.Direct(ctx, uid, 3-uid)
+		wantCode(t, err, protocol.CodeNotFound)
+	}
+}
+
 // 同一会话并发发送时，HLC 的顺序和序号一致；超过每秒 20 条时 rate_limited。
 func TestSendOrderAndRate(t *testing.T) {
 	e := newSendEnv(t)

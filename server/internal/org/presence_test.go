@@ -66,13 +66,15 @@ func TestPresenceHTTP(t *testing.T) {
 		t.Errorf("只应查看得到的人：%v", e.presence.asked)
 	}
 
-	w = do(r, "PUT", "/api/v1/org/presence/me", "10", `{"status":"busy","note":"会议中"}`)
-	if w.Code != http.StatusOK || w.Body.String() != `{"user_id":10,"status":"busy","note":"会议中","manual":true}` {
-		t.Errorf("set busy = %d %s", w.Code, w.Body.String())
-	}
-	w = do(r, "GET", "/api/v1/org/presence?user_ids=10", "21", "")
-	if !strings.Contains(w.Body.String(), `{"user_id":10,"status":"busy","note":"会议中"}`) {
-		t.Errorf("别人看到的 = %s", w.Body.String())
+	for _, status := range []string{"busy", "away"} {
+		w = do(r, "PUT", "/api/v1/org/presence/me", "10", `{"status":"`+status+`","note":"会议中"}`)
+		if w.Code != http.StatusOK || w.Body.String() != `{"user_id":10,"status":"`+status+`","note":"会议中","manual":true}` {
+			t.Errorf("设为 %s = %d %s", status, w.Code, w.Body.String())
+		}
+		w = do(r, "GET", "/api/v1/org/presence?user_ids=10", "21", "")
+		if !strings.Contains(w.Body.String(), `{"user_id":10,"status":"`+status+`","note":"会议中"}`) {
+			t.Errorf("别人看到的 = %s，应为 %s", w.Body.String(), status)
+		}
 	}
 	w = do(r, "PUT", "/api/v1/org/presence/me", "10", `{"status":"online","note":"忽略"}`)
 	if w.Code != http.StatusOK || w.Body.String() != `{"user_id":10,"status":"online","manual":false}` {

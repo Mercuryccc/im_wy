@@ -119,6 +119,16 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("补传的 = %q", got)
 	}
 
+	// 过了保留期、已经清理掉的不带，也不算在条数里，哪怕本人还没读；引用了它的只写“引用”。
+	e.exec(t, "DELETE FROM messages WHERE conv_id = ? AND seq <= 8", e.conv)
+	e.summarize(t, wang, "unread", 200)
+	if got := e.frames.until(t, "done"); !strings.Contains(got, fmt.Sprintf("unread %d 2 false", e.conv)) {
+		t.Errorf("清理以后 = %q", got)
+	}
+	if got, want := (<-model.got).Messages[1].Content, "<聊天记录>\n[周敏 01-10 18:05] 补传的\n[周敏 01-11 09:20] 定在周六发布\n| 李想负责\n</聊天记录>"; got != want {
+		t.Errorf("清理以后带的 = %q，应该是 %q", got, want)
+	}
+
 	// 不能总结的。
 	e.exec(t, "UPDATE conversation_members SET read_seq = 11 WHERE conv_id = ? AND user_id = ?", e.conv, wang)
 	e.summarize(t, wang, "unread", "ai_no_content null")
