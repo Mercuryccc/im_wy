@@ -77,7 +77,7 @@
 | `mute_all` | boolean | 群开启了全员禁言，只有群主和群管理员能发言；没开或不是群聊时不出现 |
 | `created_at` | string | 创建时间 |
 | `max_seq` | number | 本人能看到的最大序号：在会话中时是会话的最大序号；已退出、被移出、群已解散时是 `left_seq` |
-| `last_msg` | object | 本人能看到的最后一条消息（[消息对象](../messages.md#消息对象)，seq 等于 `max_seq`），供会话列表显示摘要；消息都已过保留期时不出现 |
+| `last_msg` | object | 本人能看到的最后一条消息（[消息对象](../messages.md#消息对象)，seq 等于 `max_seq`），供会话列表显示摘要；消息都已过保留期时不出现。**不是完整的消息**，见表后 |
 | `role` | string | 本人角色：`owner` 群主、`admin` 群管理员、`member` 普通成员；单聊、应用会话和文件传输助手里都是 `member` |
 | `status` | string | 本人状态：`active` 在会话中、`left` 已退出、`removed` 被移出、`dissolved` 群已解散 |
 | `joined_seq` | number | 本人加入时的序号，只能看到 seq 大于它的消息；建群时的初始成员、单聊、应用会话、文件传输助手为 0 |
@@ -89,6 +89,11 @@
 | `muted` | boolean | 本人开了免打扰：不弹通知、不响铃，@本人、@所有人、群公告和提醒未读仍提醒 |
 | `hidden_seq` | number | 本人“从列表移除”时记下的序号；`max_seq` 不大于它时会话不出现在列表里，见「从列表移除」；没有移除过时不出现 |
 | `readonly_reason` | string | 本人不能在这个会话发消息的原因；能发时不出现。见下表 |
+
+`last_msg` 只带显示摘要要用的，不能当作消息存下来，也不能显示在会话里；要完整的用 `sync.msgs` 或历史接口取。和完整的消息比：
+
+- `text`、`markdown` 的 `text` 只有前 200 字，没有 `mentions`、`mention_all`、`mention_apps`、`quote`；`chat_record`、`card`、`link` 的 `content` 只有 `title`；`image`、`file` 没有 `quote`。`sticker`、`system` 照原样。
+- `ai` 的 `sources` 只有第一个，其余字段照原样。
 
 | readonly\_reason | 含义 | 界面提示（草拟，原型有的照原型） |
 | --- | --- | --- |
@@ -546,14 +551,14 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | `before_seq` | number | 否 | 返回 seq 小于它的消息；不传表示从本人可见的最新一条开始 |
 | `limit` | number | 否 | 本页最多条数，默认 50，最大 200。一页编码后超过约 1 MB 时提前截断，至少有一条，还有没有以 `has_more` 为准 |
-| `msg_ids` | string | 否 | 按消息 ID 取，逗号分隔，最多 50 个；传了它就不能再传 `before_seq`、`limit` |
+| `msg_ids` | string | 否 | 按消息 ID 取，逗号分隔，最多 50 个，也按约 1 MB 截断；传了它就不能再传 `before_seq`、`limit` |
 
 响应 200：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `items` | Message[] | 翻页时是 `before_seq` 之前最近的若干条；按 ID 取时是找到的那些，不在本会话或不在本人可见范围的 ID 直接略过。都按 seq 升序 |
-| `has_more` | boolean | 为 true 表示更早还有消息，用 `items[0].seq` 作 `before_seq` 继续翻（从本机已有的消息往前翻时，用其中最小的 `seq`，不是显示在最前面那条的：补传的降级消息序号大、时间早）；按 ID 取时总是 false |
+| `has_more` | boolean | 为 true 表示更早还有消息，用 `items[0].seq` 作 `before_seq` 继续翻（从本机已有的消息往前翻时，用其中最小的 `seq`，不是显示在最前面那条的：补传的降级消息序号大、时间早）。按 ID 取时为 true 表示太大没有给全：去掉已经返回的，用剩下的 ID 接着取 |
 
 - 只返回本人可见范围内的消息（见「可见范围」）；翻到 `joined_seq` 或保留期截止处时 `has_more` 为 false。
 - 已撤回的消息照常返回，不带 `content`，带 `recalled`。
@@ -568,6 +573,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 | --- | --- | --- |
 | `invalid_request` | 400 | 参数不是正整数，`limit` 超过 200；`msg_ids` 超过 50 个、不是 UUID，或和 `before_seq`、`limit` 一起传 |
 | `not_found` | 404 | 会话不存在，或你从没加入过 |
+| `rate_limited` | 429 | 超过每人每分钟 600 次，`details.retry_after` 为秒 |
 
 ## POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind
 
@@ -662,6 +668,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 规则：
 
 - 所选消息里有不在本会话、不在本人可见范围的，返回 `not_found`；有不能转发的，返回 `invalid_request`，`details.msg_ids` 列出这些 ID，一条都不转发。
+- 内容太多时也返回 `invalid_request`，`details.fields.msg_ids` 为 `too_large`，一条都不转发：合并成的一条消息编码后不能超过 256 KB，逐条转发到一个会话的合计不能超过 1 MB。客户端提示“内容太多，请分几次转发”。
 - 每个目标单独校验和写入，互不影响：转发人必须能在目标会话发消息，规则和错误码同 `msg.send`（不在会话中 `not_member`、全员禁言 `conv_muted`、单聊对方停用 `peer_disabled`、应用会话 `forbidden`，[../ws.md](../ws.md#msgsend)）。目标不能是应用会话（含 AI 对话）。
 - 写入的消息 ID 由服务端生成，`sender_kind` 为 `user`、`sender_id` 是转发人，`origin` 为 `online`；逐条转发时按原来的显示顺序依次写入。新消息照常推送给目标会话的成员，含转发人自己的全部终端（发起请求的终端也收到 `msg.push`）。
 - 转发出去的消息不再提醒原来被 @ 的人，也不触发 @AI 助手。
@@ -672,7 +679,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | 字段缺失或格式不对；`msg_ids` 为空或超过 100 条；目标为空、超过 9 个或重复；`mode` 不对；有不能转发的消息 | `fields`；`msg_ids`：不能转发的消息 |
+| `invalid_request` | 400 | 字段缺失或格式不对；`msg_ids` 为空或超过 100 条；目标为空、超过 9 个或重复；`mode` 不对；有不能转发的消息；内容太多 | `fields`；`msg_ids`：不能转发的消息 |
 | `not_found` | 404 | 本会话不存在或你从没加入过；有消息不在本会话或不在你的可见范围内 | `msg_ids`（只在后一种情况） |
 | `conflict` | 409 | 这个 `id` 已被你用于另一次内容不同的转发 | — |
 | `rate_limited` | 429 | 超过每人每分钟 20 次 | `retry_after`：秒 |
@@ -795,6 +802,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 | 对象 | 限额 | 超出时 |
 | --- | --- | --- |
 | 转发 | 每人每分钟 20 次 | 429 `rate_limited` |
+| 历史消息（翻页和按 ID 取合计） | 每人每分钟 600 次 | 429 `rate_limited` |
 | 提醒未读 | 同一条消息 30 分钟 1 次 | 429 `rate_limited`，`retry_after` 为还要等的秒数 |
 
 其他接口没有单独的限额；发消息的限额见 [../ws.md](../ws.md#频率限制)。
@@ -839,6 +847,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `GET /api/v1/convs/{conv_id}`：`conv_id` 不是正整数时也回 `not_found`。会话对象各字段的取法同 [ws.md](../ws.md#实现说明) 的 `sync.convs`。
 - `GET /api/v1/convs/{conv_id}/messages`：
   - `before_seq` 大于本人可见的最大序号时，按从最新一条开始处理；
+  - 每批从库里取 50 条，内容合计够 1 MB 就不再取，`sync.msgs` 一样；
   - `msg_ids` 为空、超过 50 个或有不是 UUIDv7 的回 `invalid_request`（`fields.msg_ids` 为 `invalid`），和 `before_seq`、`limit` 一起传时 `fields.msg_ids` 为 `conflict`。
 - `GET /api/v1/convs/{conv_id}/reads`：`items` 按用户 ID 排序。发消息不会推进发送者本人的 `read_seq`，客户端算已读时本来就不把发送者算作应读的人。
 - `PATCH /api/v1/convs/{conv_id}/settings`：
@@ -882,8 +891,8 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `POST …/forward`：
   - 用户、应用（“公告助手”和第三方应用）、AI 助手和群机器人发的消息都已按上表接上。用户转发来的 AI 内容（`ai.forwarded` 为 true）可以再转发，规则和 AI 助手的回答相同；会话总结仍是 `text`。
   - 带文件的消息（含链接的配图；逐条转发的聊天记录看各条目）：转发人对其中每个文件都要有访问权限（[files.md](files.md#访问权限)），否则这条按“不能转发”处理，例如已退群的人转发群里的文件、文件还没补传的降级消息。写入每个目标时，在同一事务里为目标会话新建文件记录（上传人记为转发人），写回新的 `file.id`。
-  - 检查顺序：字段 → 来源会话的成员资格 → 请求 ID 是否已执行过 → 每分钟 20 次 → 消息是否在可见范围内（`not_found`）→ 能不能转发（`invalid_request`）→ 逐个目标。重试返回第一次的结果，不计入频率限制。
-  - `fields` 的原因：`id` 为 `required`、`invalid`；`msg_ids` 为 `required`、`too_many`、`invalid`、`duplicate`；`mode` 为 `required`、`invalid`；`target_conv_ids` 为 `required`、`too_many`、`invalid`（不是正整数）、`duplicate`。
+  - 检查顺序：字段 → 来源会话的成员资格 → 请求 ID 是否已执行过 → 每分钟 20 次 → 消息是否在可见范围内（`not_found`）→ 能不能转发（`invalid_request`）→ 大小（`invalid_request`）→ 逐个目标。重试返回第一次的结果，不计入频率限制。
+  - `fields` 的原因：`id` 为 `required`、`invalid`；`msg_ids` 为 `required`、`too_many`、`invalid`、`duplicate`；`mode` 为 `required`、`invalid`；`target_conv_ids` 为 `required`、`too_many`、`invalid`（不是正整数）、`duplicate`。内容太多时 `msg_ids` 为 `too_large`。
   - 判断“内容不同”时，`msg_ids` 不计顺序，`target_conv_ids` 计顺序。
   - 每个目标的消息在一个事务里写完；新消息的 ID 由转发人、请求 ID、目标会话和序号算出（时间部分取请求 ID 的）。写库出错时整个请求返回 500、不记结果，客户端用同一个 `id` 重试，已写好的目标不会再写、不再推送。
   - 记录在表 `forward_requests`（迁移 000020），这个人下一次转发时删掉超过 24 小时的。
@@ -898,3 +907,4 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 2. **账号停用和群主转让是否同一事务**：「账号停用时的群主转让」写的是在停用账号的同一事务里触发。现在的内部服务在停用提交之后逐个群转让，每个群一个事务，和加人、移人一样锁住会话行；某个群失败时已转让的不回退，再停用一次会接着转让仍由该账号担任群主的群（[admin.md](admin.md#post-apiv1adminusersuser_iddisable)）。手动转让时锁住对方的账号状态，对方正在被停用的，等停用结束后拒绝，不会把群主转给停用的人。如果必须同一事务，需要「管理后台与审计 · 管理后台接口」把事务交给本模块。
 3. **全单位的部门群没有人管**：根部门没有任命部门管理员时，全单位的部门群就没有群管理员，谁都能发言，也没有人能开全员禁言、撤回别人的消息、改群公告。现在按上面的规则照做；想有人管，给根部门任命部门管理员即可（要是直属根部门的人）。也可以改为新建时就开全员禁言。
    - 任何一级部门都可能碰到的另一种情况：部门群开着全员禁言，最后一名群管理员停用、调走或被撤销。现在禁言保持不变，除了应用和机器人谁都不能发言，也没有人能关；给该部门任命一名部门管理员（要是直属成员），几秒后由他关闭。也可以改为没有群管理员时自动关闭，但全单位群可能长期开着禁言当通知用，管理员一离职就放开未必合适。由用户定。
+4. **转发的大小和历史接口的次数**：需求没有规定。现在按一条消息 256 KB、逐条转发合计 1 MB、历史消息每人每分钟 600 次。选中的 100 条都是几千字的长文时要分几次转发；翻历史正常用不到这个次数。

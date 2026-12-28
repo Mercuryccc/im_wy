@@ -108,8 +108,10 @@ WHERE m.user_id = ?;
 
 -- name: LastMessages :many
 -- 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
-SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind, msg.content,
-       msg.content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind,
+-- 会话列表只用来显示摘要，聊天记录只取标题：里面的各条可以有几百 KB。
+SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind,
+       CAST(IF(msg.kind = 'chat_record', JSON_OBJECT('title', JSON_EXTRACT(msg.content, '$.title')), msg.content) AS JSON) AS content,
+       LEFT(msg.content_text, 200) AS content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind,
        msg.ai
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id

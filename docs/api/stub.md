@@ -107,7 +107,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `msg.send` | 校验 `id`（UUIDv7）、`kind` 和内容：<br>- 文字不能为空，最多 5000 字；<br>- @ 的人必须在会话里；<br>- @所有人只能在群聊里用，普通成员用返回 `forbidden`；<br>- 引用的消息必须在本会话、本人看得到。<br>文字消息的引用由服务端补全 `seq`、发送者、类型和摘要。<br>图片、文件、表情的检查和补全、退群后发消息、AI 对话见「会话与群管理、消息」。<br>同一发送者在同一会话重复发同一 `id`，返回第一次的结果，不再推送；别人或别的会话用过的 `id` 返回 `conflict`。<br>全员禁言的群里普通成员返回 `conv_muted` |
 | `msg.push` | 推给会话成员的全部在线终端，不推给发出这条消息的连接。<br>单聊对方不在线时，接口桩过 1 秒以对方身份回一条“（接口桩自动回复）收到：……”，只开一个客户端也能收到 `msg.push` |
 | `sync.convs` | 返回本人的会话，按置顶优先、最后一条消息时间倒序。<br>`unread`、`mention_seq`、`readonly_reason`、`status` 按当前数据计算；已退出、被移出、群已解散的会话见「会话与群管理、消息」 |
-| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled`。不按字节截断，也不限频 |
+| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled`。不按字节截断，也不限频（历史消息和按 ID 取也是） |
 | `read.mark` | 只增不减，超过最大序号按最大序号记；有变化时用 `read.push`（`self`）通知本人的其他终端 |
 | 其他帧类型 | 回 `invalid_request` |
 
@@ -435,7 +435,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `PATCH …/settings` | `pinned`、`muted`、`hidden` 都能改，`hidden` 为 true 时 `hidden_seq` 记为本人能看到的最大序号。改完后向本人全部在线终端推 `conv_settings` |
 | `GET …/messages` | 按 `before_seq` 和 `limit` 向上翻页（默认 50 条，最多 200 条），只返回本人可见范围内的消息；也可以用 `msg_ids` 按 ID 取（最多 50 个，不能和 `before_seq`、`limit` 一起用）。翻到 `joined_seq` 时 `has_more` 为 false |
 | `POST …/messages/{msg_id}/remind` | 只能提醒自己发的、3 天内的消息（按 HLC 算），超过返回 403 `remind_expired`，`details.limit_seconds` 为 259200。同一条消息 30 分钟内再提醒返回 429 `rate_limited`，带 `details.retry_after` 和 `Retry-After` 头；没有需要提醒的人时不计入这 30 分钟。只给在线的人推 `msg_remind`；`online_count` 是有在线终端的人数 |
-| `POST …/forward` | 有逐条转发（`each`）和合并转发（`merged`）两种模式，同一个请求 `id` 24 小时内只执行一次，内容不同返回 409。有不能转发的消息返回 400，`details.msg_ids` 列出它们；消息不在本会话或看不到返回 404。<br>每个目标单独检查，失败原因放在这个目标的 `err` 里（`not_member`、`conv_muted`、`peer_disabled`，应用会话返回 `forbidden`）。<br>图片、文件、表情为目标会话新建文件记录；类型照旧（AI 回答是 markdown，转发来的会话总结是 text），`ai.forwarded` 为 true；合并转发生成一条 `chat_record`，标题按 messages.md。每人每分钟 20 次，超过返回 429 |
+| `POST …/forward` | 有逐条转发（`each`）和合并转发（`merged`）两种模式，同一个请求 `id` 24 小时内只执行一次，内容不同返回 409。有不能转发的消息返回 400，`details.msg_ids` 列出它们；内容太多返回 400（`fields.msg_ids` 为 `too_large`）；消息不在本会话或看不到返回 404。<br>每个目标单独检查，失败原因放在这个目标的 `err` 里（`not_member`、`conv_muted`、`peer_disabled`，应用会话返回 `forbidden`）。<br>图片、文件、表情为目标会话新建文件记录；类型照旧（AI 回答是 markdown，转发来的会话总结是 text），`ai.forwarded` 为 true；合并转发生成一条 `chat_record`，标题按 messages.md。每人每分钟 20 次，超过返回 429 |
 | `GET …/reads`、`GET …/files`、`GET /api/v1/convs/common-groups` | reads 返回在会话中成员的已读位置；files 返回 file 消息，按时间倒序，用通用的 cursor 分页；common-groups 只算双方都在群里的群聊 |
 | `msg.send`（补充） | 先统一检查能不能发：已退出、被移出、群已解散的返回 `not_member`，普通应用的会话返回 `forbidden`。<br>文字消息的 @ 和引用只认在会话中的成员；`mention_apps` 只能在群里 @AI 助手（应用 ID 1），否则 `invalid_request`。<br>`image`、`file`、`sticker` 要求文件存在、本人有权引用，图片按扩展名判断是不是 JPG、PNG、GIF、WebP、BMP，表情不超过 1 MB；入库时补全文件名、大小和类型。本会话里还没被消息引用的聊天文件直接用，其他情况为本会话新建文件记录（表情总是新建）。<br>AI 对话只能发文字（`fields.kind` 为 `ai_text_only`），写入后开始回答，见「AI 助手」 |
 | `msg.recall` | 本人在撤回时限内（默认 2 分钟，后台可以改）可以撤回自己的消息，超时返回 `recall_expired`，`details.limit_seconds` 为当前时限；群主、群管理员随时能撤回本群任何人的消息。已撤回的再撤回，返回原来的撤回信息。撤回后生成 `recall` 事件，推给在会话中的成员，撤回人自己的终端在响应之后收到；`content` 和 `ai` 都不再返回，消息里的文件不能再引用 |

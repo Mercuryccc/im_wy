@@ -23,6 +23,8 @@ const (
 	forwardTTL     = 24 * time.Hour // 同一请求 ID 24 小时内只执行一次
 	recordTitleMax = 64             // 聊天记录标题最多 64 字
 	searchTextMax  = 60000          // 检索文字的字节数：content_text 列最多 65535
+	messageBytes   = 256 << 10      // 一条消息编码后最多 256 KB；别的类型按字数、个数限制，到不了
+	forwardBytes   = 1 << 20        // 逐条转发到一个会话的合计。9 个目标一共不到网关的写队列上限，正常在读的终端不会因为它断开
 )
 
 // limitForward 是每人每分钟 20 次。
@@ -84,6 +86,10 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 		return nil, err
 	}
 
+	if err := checkForwardSize(tmpl); err != nil {
+		return nil, err
+	}
+
 	resp := &protocol.ConvForwardResponse{Items: make([]protocol.ConvForwardResult, 0, len(req.TargetConvIDs))}
 	for _, target := range req.TargetConvIDs {
 		r := protocol.ConvForwardResult{ConvID: target}
@@ -110,6 +116,22 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 		return nil, err
 	}
 	return resp, nil
+}
+
+// checkForwardSize 检查要写进一个会话的内容编码后有没有超过大小上限。
+func checkForwardSize(msgs []Message) error {
+	total := 0
+	for _, m := range msgs {
+		b, err := json.Marshal(protocol.Message{Kind: m.Kind, Content: m.Content, AI: m.AI})
+		if err != nil {
+			return err
+		}
+		if total += len(b); len(b) > messageBytes || total > forwardBytes {
+			return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "内容太多，请分几次转发",
+				map[string]any{"fields": map[string]string{"msg_ids": "too_large"}})
+		}
+	}
+	return nil
 }
 
 // checkForward 校验请求字段，返回请求 ID 和按字节排好的消息 ID。

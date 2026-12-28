@@ -1266,6 +1266,11 @@ func (s *Server) convForward(c *gin.Context) {
 		}
 		return msgs[i].ID < msgs[j].ID
 	})
+	if convForwardTooLarge(msgs, req.Mode) {
+		reply(c, 0, nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "内容太多，请分几次转发",
+			map[string]any{"fields": map[string]any{"msg_ids": "too_large"}}))
+		return
+	}
 	resp := protocol.ConvForwardResponse{Items: []protocol.ConvForwardResult{}}
 	for _, tid := range req.TargetConvIDs {
 		item := protocol.ConvForwardResult{ConvID: tid}
@@ -1316,6 +1321,18 @@ func convForwardFields(req protocol.ConvForwardRequest) map[string]any {
 		fields["target_conv_ids"] = "duplicate"
 	}
 	return fields
+}
+
+// convForwardTooLarge 判断转发的内容是不是太大：合成一条的超过 256 KB，逐条的合计超过 1 MB。按原消息估算，和真实接口差一点。
+func convForwardTooLarge(msgs []protocol.Message, mode string) bool {
+	total := 0
+	for _, m := range msgs {
+		if mode == protocol.ConvForwardMerged && m.Kind == protocol.MsgKindChatRecord {
+			continue // 只留标题
+		}
+		total += len(mustJSON(protocol.Message{Kind: m.Kind, Content: m.Content, AI: m.AI}))
+	}
+	return mode == protocol.ConvForwardMerged && total > 256<<10 || total > 1<<20
 }
 
 // convForwardable 判断消息能否按 mode 转发：system、已撤回、文件还没补传的不能；逐条转发时应用和机器人发的

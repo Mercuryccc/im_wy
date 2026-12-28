@@ -775,3 +775,20 @@ func TestPushDevices(t *testing.T) {
 		t.Errorf("d1 got %s, want pong", data)
 	}
 }
+
+// 一次转发最多让一个终端收到 9 份 1 MB 的内容（messages.md「大小上限」）：正在读的终端不会因为它断开。
+func TestForwardFitsQueue(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	c, _ := login(t, url, "u1", "d1")
+	c.ws.SetReadLimit(1 << 20)
+	msg := protocol.Message{Content: json.RawMessage(`"` + strings.Repeat("x", 250<<10) + `"`)}
+	const n = 9 * 4
+	for range n {
+		s.Push([]int64{1}, protocol.FrameMsgPush, msg, nil)
+	}
+	for i := range n {
+		if f, _, code := c.read(20 * time.Second); f.T != protocol.FrameMsgPush {
+			t.Fatalf("第 %d 条 = %s，关闭码 %d", i+1, f.T, code)
+		}
+	}
+}
