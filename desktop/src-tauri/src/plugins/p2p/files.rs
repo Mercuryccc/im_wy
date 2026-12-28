@@ -14,6 +14,7 @@ use super::der::CertInfo;
 use super::node::{Node, Target};
 use super::vault::{Part, Vault};
 use crate::plugins::files::{hash_file, hash_from, numbered, read_at, read_range};
+use crate::plugins::partial::mark_downloaded;
 
 pub const CHUNK: u64 = 512 * 1024;
 
@@ -140,7 +141,7 @@ impl Node {
             let vault = vault.clone();
             let (part, path, want) = (part_of(file), PathBuf::from(&file.path), file.sha256.clone());
             let saved = blocking(move || {
-                let go = AtomicBool::new(false);
+                let (go, sealed) = (AtomicBool::new(false), vault.is_some());
                 let got = match vault {
                     // 解不开的（密钥换过）也当作内容不对，重新取
                     Some(v) => v.read(&part).and_then(|r| hash_from(r, &go, |_| ())).unwrap_or_default(),
@@ -149,6 +150,10 @@ impl Node {
                 if !got.eq_ignore_ascii_case(&want) {
                     std::fs::remove_file(&part).map_err(|e| format!("删除没收对的文件失败：{e}"))?;
                     return Ok(None);
+                }
+                // 用户自己选位置存的和从服务器下载的一样标上“来自网络”；收件目录里的是密文，别的程序打不开
+                if !sealed {
+                    mark_downloaded(&part);
                 }
                 let path = free_path(&path, &part);
                 std::fs::rename(&part, &path).map_err(|e| format!("保存文件失败：{e}"))?;

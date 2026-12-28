@@ -52,6 +52,8 @@ export interface ResyncOptions {
   saveViewed: () => Promise<void>
   /** 上传这条消息的文件，返回 file_id；本机没有完整内容、或服务端不收这个文件时返回 undefined。断网时抛错。 */
   upload?: (msg: StoredMessage) => Promise<number | undefined>
+  /** 服务端不给存档（过了保留期的直接删掉，不算）。 */
+  onRejected?: (msg: StoredMessage) => void
   onChange: () => void
 }
 
@@ -254,7 +256,10 @@ export class Resync {
         m.p2p?.state === 'pending' ? { ...m, content: attach(m.content), hlc: r.hlc ?? m.hlc, p2p: { ...m.p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined } } : undefined,
       )
     } else if (r.reason === OfflineRejectRetentionExpired) await sync.dropMessage(msg.conv_id, msg.id)
-    else await sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, state: 'rejected', reason: r.reason } } : undefined))
+    else {
+      await sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, state: 'rejected', reason: r.reason } } : undefined))
+      this.opts.onRejected?.(msg)
+    }
   }
 
   /**

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 历史版本：最近 20 个，每个都能下载；有写权限的人可以把旧版本恢复为最新版本。 */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { fileBadge, formatFileSize, spaceCaps, spaceErrorText } from '@im/core'
+import { fileBadge, formatFileSize, plainName, spaceCaps, spaceErrorText } from '@im/core'
 import type { SpaceEntry, SpaceVersion } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
@@ -87,7 +87,7 @@ watch(revision, () => void load())
             class="ft"
             :class="badge.cls || 'oth'"
             aria-hidden="true"
-          >{{ badge.label }}</span><b>{{ entry.name }}</b>
+          >{{ badge.label }}</span><b>{{ plainName(entry.name) }}</b>
         </div>
         <p
           v-if="loading"
@@ -123,8 +123,8 @@ watch(revision, () => void load())
               <small
                 v-if="v.file.name !== entry.name"
                 class="ell"
-                :title="v.file.name"
-              >当时的名称：{{ v.file.name }}</small>
+                :title="plainName(v.file.name ?? '')"
+              >当时的名称：{{ plainName(v.file.name ?? '') }}</small>
             </span>
             <button
               type="button"

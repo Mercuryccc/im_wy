@@ -265,6 +265,11 @@ describe('直连消息', () => {
     expect(f.file?.id).toBe(0)
     expect(i.localFile).toEqual({ path: 'D:/a.png', canReceive: false })
     expect(i.file?.id).toBe(-1)
+    // 服务端不给存档的不再收；已经收下的、自己发的照常
+    const refused = (p2p: object, extra = {}) => take(messages([{ ...file, ...extra, p2p: { state: 'rejected', raw: 'x', ...p2p } }]), 1)[0]!.localFile
+    expect([refused({}), refused({ path: 'D:/a.zip' }), refused({ path: 'D:/a.zip' }, { sender_id: 9 })]).toEqual([
+      { path: undefined, canReceive: false, refused: true }, { path: 'D:/a.zip', canReceive: false }, { path: 'D:/a.zip', canReceive: false },
+    ])
   })
 
   it('“已切换到局域网直连”放在切换之后的第一条消息前面', () => {

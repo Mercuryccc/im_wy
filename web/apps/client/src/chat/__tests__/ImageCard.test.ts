@@ -22,5 +22,7 @@ describe('直连图片的接收', () => {
     }
     await w.setProps({ direct: { canReceive: false } })
     expect(label()).toBe('')
+    await w.setProps({ direct: { canReceive: false, refused: true } })
+    expect([w.text(), label()]).toEqual([expect.stringContaining('服务器没有存档，不能接收'), ''])
   })
 })

@@ -7,6 +7,7 @@
  *   文件还在、大小和修改时间没变就从服务端已收到的位置接着传。粘贴之类没有路径的上传不写记录。
  * - 记录暂存在应用数据目录（「本地加密库、登录态与本地搜索」未合并）：只有路径、大小、校验值和会话 ID，没有消息内容。
  */
+import { plainName } from '@im/core'
 import type { FileHasher, UploadRecord, UploadSource } from '@im/core'
 import { im } from '../client'
 import { toast } from '../im/notify'
@@ -32,7 +33,7 @@ export function statPath(path: string): Promise<PathStat> {
 /** 按本机路径的上传源：读区段交给 Rust。 */
 export function pathSource(path: string, stat: PathStat): UploadSource {
   return {
-    name: stat.name,
+    name: plainName(stat.name),
     size: stat.size,
     lastModified: stat.modified,
     path,

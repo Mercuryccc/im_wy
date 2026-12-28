@@ -3,6 +3,7 @@
  * docs/design/降级状态机.md §5–§6）。都是纯函数。
  */
 import { MsgOriginP2P, OfflineSignedVersion, type OfflineFileDesc, type OfflineSignedMessage } from '@im/protocol'
+import { plainName } from '../file-name'
 import { compareHlc, encodeHlc, parseHlc } from '../hlc'
 import { messageSummary } from '../present'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
@@ -116,10 +117,11 @@ function contentShapeOk(kind: unknown, c: Record<string, unknown>): boolean {
   return isFileDesc(c.file)
 }
 
+/** 文件名的规则和服务端的一样（files.md）。 */
 function isFileDesc(f: unknown): f is OfflineFileDesc {
   return (
     isObject(f) &&
-    typeof f.name === 'string' && f.name !== '' && f.name.length <= 255 && !/[\\/:*?"<>|\0]/.test(f.name) &&
+    typeof f.name === 'string' && f.name !== '' && f.name.length <= 255 && !/[\\/:*?"<>|\p{Cc}]/u.test(f.name) && plainName(f.name) === f.name &&
     typeof f.size === 'number' && Number.isSafeInteger(f.size) && f.size >= 0 &&
     typeof f.mime === 'string' &&
     typeof f.sha256 === 'string' && /^[0-9a-f]{64}$/.test(f.sha256)

@@ -189,8 +189,8 @@ watch([revision, () => caps.value.trash], () => caps.value.trash && void load(),
                   <span class="nmt">
                     <b
                       class="ell"
-                      :title="t.entry.name"
-                    >{{ t.entry.name }}</b>
+                      :title="t.row.name"
+                    >{{ t.row.name }}</b>
                     <small class="ell">原位置：{{ [title, t.original_path].filter(Boolean).join(' / ') }}</small>
                   </span>
                 </span>

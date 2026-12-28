@@ -214,8 +214,9 @@ export {
   type OutgoingMessage,
 } from './sync'
 export { DirectEngine, type DirectOptions } from './p2p/direct'
+export { plainName } from './file-name'
 export { TEXT_MAX } from './p2p/message'
-export type { DirectReceiving } from './p2p/files'
+export type { DirectInbox, DirectReceiving } from './p2p/files'
 export type { ReachCount } from './p2p/reach'
 export type { MembersAsk } from './p2p/trust'
 export type { ResyncProgress } from './p2p/resync'

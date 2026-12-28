@@ -96,6 +96,11 @@ describe('文件消息卡片', () => {
     expect(buttons(wrapper)).toEqual([])
   })
 
+  it('服务端不给存档的直连文件：写明不能接收，没有按钮', () => {
+    const wrapper = track(mount(FileCard, { props: { ...base, file: { ...base.file, id: 0 }, direct: { canReceive: false, refused: true } } }))
+    expect([wrapper.get('.xff').text(), buttons(wrapper)]).toEqual(['服务器没有存档，不能接收', []])
+  })
+
   it('粘贴后直连发出的文件加密存在本机：不给“打开所在文件夹”', async () => {
     const wrapper = track(mount(FileCard, { props: { ...base, file: { ...base.file, id: 0 }, mine: true, direct: { path: 'D:/方案.docx', canReceive: false } } }))
     expect(buttons(wrapper)).toEqual(['打开所在文件夹'])

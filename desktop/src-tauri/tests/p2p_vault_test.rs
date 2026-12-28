@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use im_desktop::plugins::files::{hash_file, hash_from, read_at};
-use im_desktop::plugins::p2p::commands::{inbox_file, prune_inbox};
+use im_desktop::plugins::p2p::commands::{inbox_file, inbox_room, prune_inbox, remove_received};
 use im_desktop::plugins::p2p::files::{discard_part, part_of, CHUNK};
 use im_desktop::plugins::p2p::vault::Vault;
 use im_desktop::plugins::p2p::PeerRef;
@@ -22,6 +22,11 @@ fn leaks(path: &Path, plain: &[u8]) -> bool {
     let disk = std::fs::read(path).unwrap();
     let probe = &plain[..64.min(plain.len())];
     disk.windows(probe.len()).any(|w| w == probe)
+}
+
+/// “来自网络”的标记。
+fn zone(path: &Path) -> Option<String> {
+    std::fs::read_to_string(format!("{}:Zone.Identifier", path.display())).ok()
 }
 
 #[test]
@@ -101,6 +106,7 @@ fn received_images_and_sent_screenshots_stay_encrypted() {
         };
         assert_eq!(fetch(&file).await, Ok(file.path.clone()));
         assert!(!leaks(&dst, &data) && !leaks(&src, &data) && !part.exists());
+        assert!(zone(&dst).is_none(), "收件目录里的是密文，不用标");
         let vault = Vault::open(&dir_a).unwrap();
         let read = || read_at(vault.clone().read(&dst).unwrap(), 0, data.len() as u64).unwrap();
         assert!(read() == data);
@@ -122,7 +128,9 @@ fn received_images_and_sent_screenshots_stay_encrypted() {
         // 选好位置保存的照常是普通文件
         let mut open = file.clone();
         open.path = temp_dir("vault-dst").join("存到这.png").to_str().unwrap().into();
-        assert!(std::fs::read(fetch(&open).await.unwrap()).unwrap() == data);
+        let saved = fetch(&open).await.unwrap();
+        assert!(std::fs::read(&saved).unwrap() == data);
+        assert!(zone(Path::new(&saved)).unwrap().contains("ZoneId=3"), "和下载的一样标上“来自网络”");
     });
 }
 
@@ -173,6 +181,26 @@ fn retention_goes_by_message_time() {
         assert!(!gone.exists(), "{gone:?}");
     }
     assert!(new.exists() && outside.exists());
+}
+
+#[test]
+fn inbox_room_and_removal_stay_inside_the_inbox() {
+    let account = temp_dir("vault-room");
+    let room = inbox_room(&account).unwrap();
+    assert!(room.used == 0 && room.free > 0, "还没有收件目录：{room:?}");
+    let (a, b) = (inbox_file(&account, "a.png").unwrap(), inbox_file(&account, "b.png").unwrap());
+    std::fs::write(&a, bytes(700)).unwrap();
+    std::fs::write(&b, bytes(300)).unwrap();
+    assert_eq!(inbox_room(&account).unwrap().used, 1000);
+
+    assert_eq!(remove_received(&account, &a), Ok(true));
+    assert_eq!(remove_received(&account, &a), Ok(true), "已经没有了也算删了");
+    let mine = account.join("我的图.png");
+    std::fs::write(&mine, b"x").unwrap();
+    for other in [mine.clone(), account.join("direct/../我的图.png"), account.join("direct/.."), account.join("direct")] {
+        assert_eq!(remove_received(&account, &other), Ok(false), "{other:?}");
+    }
+    assert!(mine.exists() && b.exists());
 }
 
 #[test]

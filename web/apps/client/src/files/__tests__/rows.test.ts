@@ -27,6 +27,13 @@ describe('表格的一行', () => {
     expect(entryRow({ ...file, name: '数据', file: { id: 1, size: 0 } })).toMatchObject({ size: '0 B', badge: { cls: 'oth' } })
   })
 
+  it('名称里改变显示方向的控制符去掉', () => {
+    const name = '工资表\u202excod.exe'
+    expect(entryRow({ ...file, name }).name).toBe('工资表xcod.exe')
+    const hit = hitRow({ file: { id: 1, name }, name_highlight: '\uE000工资\uE001表\u202excod.exe' } as never, () => undefined, () => undefined)
+    expect([hit.name, hit.parts]).toEqual(['工资表xcod.exe', [{ text: '工资', hit: true }, { text: '表xcod.exe', hit: false }]])
+  })
+
   it('最近使用写所在空间，共享给我写共享人和权限', () => {
     expect(recentRow({ space_name: '信息技术部空间', entry: file }).last).toEqual({ text: '信息技术部空间' })
     const item = { space_id: 40, entry: dir, owner: { id: 9, display_name: '王强' }, shared_at: file.updated_at }

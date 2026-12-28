@@ -7,6 +7,7 @@
  * - 分块（8 MB）的 SHA-256：优先 crypto.subtle（原生）；不在安全上下文（http 访问）时没有
  *   crypto.subtle，退回 sha256.ts。
  */
+import { plainName } from './file-name'
 import { Sha256, sha256Hex, toHex } from './sha256'
 
 /** 每次读入的长度：内存占用与进度粒度的折中。 */
@@ -34,7 +35,7 @@ export interface UploadSource {
 export function blobSource(blob: Blob, name?: string): UploadSource {
   const file = blob as Partial<File>
   return {
-    name: name ?? file.name ?? 'file',
+    name: plainName(name ?? file.name ?? 'file'),
     size: blob.size,
     lastModified: file.lastModified,
     type: blob.type || undefined,

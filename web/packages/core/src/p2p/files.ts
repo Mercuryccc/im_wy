@@ -1,10 +1,11 @@
 /**
- * 直连传文件（docs/design/降级状态机.md §7）：图片自动取，文件由用户点“接收”；对方不在线时停住，上线后接着取。
+ * 直连传文件（docs/design/降级状态机.md §7）：图片自动取（有上限，超过的等用户点），文件由用户点“接收”；对方不在线时停住，上线后接着取。
  * 读写文件、分块、校验都在通道里（DirectLink.fetchFile），这里只管谁能取、取哪个、什么时候重试。
  */
 import type { StoredMessage } from '../store-adapter'
 import type { SyncEngine } from '../sync'
 import { DirectError, type DirectIdentity, type DirectLink, type DirectTarget } from './link'
+import { AutoImages, DISK_KEEP, INBOX_MAX, type InboxRoom } from './limits'
 import { decodeRaw, type DirectMember } from './message'
 
 const MAX_ACTIVE = 3
@@ -22,9 +23,11 @@ interface Job extends DirectReceiving {
   device: string
   path: string
   sha256: string
+  /** 自动取的。 */
+  auto: boolean
   /** 等着重试：发现对方上线、或每 30 秒清掉一次。 */
   paused: boolean
-  /** 收的时候消息已经存档：没收成就不再接着收，改从服务器下载。 */
+  /** 收的时候消息已经存档、或服务端不给存档：没收成就不再接着收。 */
   archived?: boolean
 }
 
@@ -34,7 +37,16 @@ export interface DirectFilesOptions {
   target: (deviceId: string) => DirectTarget | undefined
   members: (convId: number) => Promise<DirectMember[] | undefined>
   imagePath?: (msg: StoredMessage) => Promise<string | undefined>
+  inbox?: DirectInbox
+  now: () => number
   onChange: () => void
+}
+
+/** 收件目录（自动收到的图片放在这里）；没有的话不查大小。 */
+export interface DirectInbox {
+  room: () => Promise<InboxRoom>
+  /** 删掉收件目录里的一个文件；不在收件目录里的不动，返回 false。 */
+  remove: (path: string) => Promise<boolean>
 }
 
 /** 和别的文件撞名时换一个：“周报.docx”→“周报 (2).docx”。 */
@@ -58,6 +70,9 @@ function errorText(code: string): string {
 
 export class DirectFiles {
   private readonly jobs = new Map<string, Job>()
+  private readonly autos = new AutoImages()
+  /** 自动取的一个个判断，前一个算进去了再看后一个。 */
+  private autoTurn: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly opts: DirectFilesOptions) {
     opts.link.onFile((from, convId, msgId) => this.serve(from, convId, msgId))
@@ -68,15 +83,38 @@ export class DirectFiles {
     return this.jobs.get(msgId)
   }
 
-  /** 收到一条直连消息：图片自动取。返回 false 表示不自动取，要选位置保存。 */
-  async received(msg: StoredMessage): Promise<boolean> {
-    if (msg.kind !== 'image') return false
+  /** 收到一条直连消息：图片自动取，超过上限的等用户点“接收”。 */
+  async received(msg: StoredMessage): Promise<void> {
+    if (msg.kind !== 'image') return
+    const turn = this.autoTurn.then(() => this.autoFetch(msg))
+    this.autoTurn = turn.catch((e: unknown) => console.error('自动收图片失败', e))
+    await this.autoTurn
+  }
+
+  private async autoFetch(msg: StoredMessage): Promise<void> {
+    const { sync, inbox, now } = this.opts
+    const size = (msg.content as FileContent).file?.size ?? 0
+    const from = msg.sender_id ?? 0
+    if (!this.autos.allows(msg.id, from, size, now())) return
+    if (inbox) {
+      const { used, free } = await inbox.room()
+      let coming = size
+      for (const j of this.jobs.values()) if (j.auto && j.state !== 'failed' && j.msg.id !== msg.id) coming += j.size - j.received
+      if (used + coming > INBOX_MAX || free - coming < DISK_KEEP) return
+    }
+    // 排队的时候服务端已经说了不给存档
+    if ((await sync.store.getMessage(msg.conv_id, msg.id))?.p2p?.state === 'rejected') return
+    if (await this.fetchImage(msg, true)) this.autos.add(msg.id, from, size, now())
+  }
+
+  /** 收图片，存进收件目录。返回 false 表示太大，要选位置保存。 */
+  async fetchImage(msg: StoredMessage, auto = false): Promise<boolean> {
     const path = await this.opts.imagePath?.(msg)
-    return !!path && this.fetch(msg, path)
+    return !!path && this.fetch(msg, path, auto)
   }
 
   /** 收一条消息的文件；上次收了一半的接着存到原来的位置。返回 false 表示这条消息不能直连取文件。 */
-  async fetch(msg: StoredMessage, path: string): Promise<boolean> {
+  async fetch(msg: StoredMessage, path: string, auto = false): Promise<boolean> {
     const device = msg.p2p?.raw && decodeRaw(msg.p2p.raw)?.device_id
     const file = (msg.content as FileContent).file
     if (!device || !file?.sha256) return false
@@ -90,7 +128,7 @@ export class DirectFiles {
     const to = msg.p2p?.saving ?? freePath(path, taken)
     const stale = msg.p2p?.stale
     if (stale && stale.toLowerCase() !== to.toLowerCase()) this.discard(stale, msg.id)
-    this.jobs.set(msg.id, { msg, device, path: to, sha256: file.sha256, size: file.size, received: 0, state: 'waiting', paused: false })
+    this.jobs.set(msg.id, { msg, device, path: to, sha256: file.sha256, size: file.size, received: 0, state: 'waiting', paused: false, auto })
     await this.opts.sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: to, stale: undefined } } : undefined))
     this.pump()
     return true
@@ -116,6 +154,23 @@ export class DirectFiles {
     }
     this.jobs.delete(msg.id)
     for (const path of [msg.p2p?.saving, msg.p2p?.stale]) if (path) this.discard(path, msg.id)
+  }
+
+  /** 服务端不给存档：自动收下的图片删掉，没收完的不再收。用户自己选位置保存的不动；正在收的收完再处理。 */
+  async rejected(convId: number, msgId: string): Promise<void> {
+    const { sync, inbox, onChange } = this.opts
+    const job = this.jobs.get(msgId)
+    if (job?.state === 'running') {
+      job.archived = true
+      return
+    }
+    this.jobs.delete(msgId)
+    const p2p = (await sync.store.getMessage(convId, msgId))?.p2p
+    if (!p2p?.received_at) return // 自己发的
+    for (const part of [p2p.saving, p2p.stale]) if (part) this.discard(part, msgId)
+    const gone = !!p2p.path && !!(await inbox?.remove(p2p.path).catch((e: unknown) => console.error('删除收下的图片失败', e)))
+    await sync.patchMessage(convId, msgId, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: undefined, stale: undefined, ...(gone ? { path: undefined } : {}) } } : undefined))
+    onChange()
   }
 
   private discard(path: string, msgId: string): void {
@@ -145,7 +200,12 @@ export class DirectFiles {
         onChange()
       })
       this.jobs.delete(id)
-      await sync.patchMessage(conv_id, id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, path, saving: undefined } } : undefined))
+      let refused = false
+      await sync.patchMessage(conv_id, id, (m) => {
+        refused = m.p2p?.state === 'rejected'
+        return m.p2p ? { ...m, p2p: { ...m.p2p, path, saving: undefined } } : undefined
+      })
+      if (refused) await this.rejected(conv_id, id)
     } catch (e) {
       if (job.archived) {
         this.jobs.delete(id)

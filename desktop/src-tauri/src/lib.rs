@@ -159,6 +159,8 @@ pub fn run() {
             plugins::p2p::commands::p2p_inbox_path,
             plugins::p2p::commands::p2p_inbox_put,
             plugins::p2p::commands::p2p_inbox_prune,
+            plugins::p2p::commands::p2p_inbox_room,
+            plugins::p2p::commands::p2p_inbox_remove,
         ])
         .run(context)
         .expect("桌面端启动失败");
