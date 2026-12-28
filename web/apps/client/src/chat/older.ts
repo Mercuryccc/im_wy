@@ -1,5 +1,5 @@
 /**
- * 滚到顶时向上翻历史。没连上、没取到都不等于没有更早的：停在最顶上时再往上滚没有滚动事件，
+ * 滚到顶时向上翻历史；内容不满一屏时没法滚，直接往前取，直到满一屏或没有更早的。没连上、没取到都不等于没有更早的：停在最顶上时再往上滚没有滚动事件，
  * 所以恢复连接后、或隔一会，还停在顶上就自己再取。
  */
 import { onScopeDispose, watch } from 'vue'
@@ -17,27 +17,31 @@ export interface OlderOptions {
   failed: () => void
 }
 
-/** 返回滚到顶时调用的函数。 */
-export function useOlder(o: OlderOptions): () => void {
+/** 返回滚到顶时调用的函数；不满一屏时也调它，short 传 true。 */
+export function useOlder(o: OlderOptions): (short?: boolean) => void {
   let loading = false
+  /** 取的时候新的一页已经排好，还是不满一屏：取完接着取。 */
+  let more = false
   /** 想翻、还没翻成。 */
   let wanted = false
   let told = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let convId = o.source().convId
 
-  async function reach(): Promise<void> {
+  async function reach(short = false): Promise<void> {
     if (!o.hasOlder()) return
     wanted = true
+    if (loading && short) more = true
     if (loading || timer || !o.source().online) return
     const mine = convId
     loading = true
+    more = false
     const ok = await o.load().catch(() => false)
     loading = false
     if (mine !== convId) return again() // 等的时候换了会话，在那边也滚到了顶
     if (ok) {
       wanted = told = false
-      return
+      return more ? reach(true) : undefined
     }
     if (!o.source().online) return
     if (!told) o.failed()
@@ -71,5 +75,5 @@ export function useOlder(o: OlderOptions): () => void {
     convId = -1
     stop()
   })
-  return () => void reach()
+  return (short) => void reach(short)
 }

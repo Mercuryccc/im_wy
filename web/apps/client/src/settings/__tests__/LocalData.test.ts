@@ -38,6 +38,7 @@ it('显示大小和待补传条数；清理后换成新的大小，写明释放�
   expect(w.text()).toContain('380 MB')
   expect(w.text()).toContain('0 条')
   expect(w.text()).not.toContain('清理时会留下')
+  expect(w.text()).toContain('更早的要联网往前翻才有，断网时看不到、也搜不到')
   await button('清理')!.trigger('click')
   expect([w.text().includes('正在清理…'), button('清理')]).toEqual([true, undefined])
   await flushPromises()
@@ -52,8 +53,20 @@ it('有没发出去、待补传、没收下的：写明会留下；补传完了�
   expect(w.text()).toContain('有 2 条没有发出去、3 条待补传、1 条服务器没有收下的消息只存在本机，清理时会留下。')
   expect(w.text()).toContain('3 条')
   now = { ...now, waiting: 0, unsent: 0, refused: 0 }
-  backlog.value = { messages: 0, files: 0 }
-  await flushPromises()
+  vi.useFakeTimers()
+  try {
+    h.usage.mockClear()
+    // 补传进度变得很快：几秒才重取一次，最后一次变化也不漏
+    for (let i = 40; i--; ) {
+      backlog.value = { messages: i, files: 0 }
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    expect(h.usage.mock.calls.length).toBe(2)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(h.usage.mock.calls.length).toBe(3)
+  } finally {
+    vi.useRealTimers()
+  }
   expect(w.text()).not.toContain('清理时会留下')
 })
 
@@ -72,6 +85,7 @@ it('没清成：提示，按钮回来；读不到时可以重试；库没有打�
   await first.button('清理')!.trigger('click')
   await flushPromises()
   expect([h.toastError.mock.calls.length, h.toast.mock.calls.length, !!first.button('清理')]).toEqual([1, 0, true])
+  expect(h.usage).toHaveBeenCalledTimes(3) // 打开、清理前、没清完：可能已经清掉了一部分
   h.usage.mockRejectedValueOnce(new Error('本地库读写失败'))
   const second = await open()
   expect(second.w.text()).toContain('本地数据没有读到。')

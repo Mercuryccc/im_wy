@@ -322,7 +322,14 @@ describe('降级直连的界面接线', () => {
       expect([await session.loadOlder(), mins()]).toEqual([true, 2451])
     })
 
+    /** 清理前后都要对账。 */
+    const syncable = () => {
+      const pull = h.own.wsRequest as (t: string, d: unknown) => Promise<unknown>
+      h.own.wsRequest = async (t: string, d: unknown) => (t === 'sync.convs' ? { items: [conv] } : pull(t, d))
+    }
+
     it('翻到头以后清理缓存：换成重新拉的最近一页，还能往前翻；翻历史途中清理的，取回的那一页不要', async () => {
+      syncable()
       const store = session.engine.store
       const max = vi.spyOn(store, 'getLocalMaxSeq')
       store.clearSynced = async () => {
@@ -347,6 +354,41 @@ describe('降级直连的界面接线', () => {
         await session.clearMessageCache()
         go()
         expect([await older, session.hasOlder.value, session.activeMessages.value]).toEqual([false, true, []])
+      } finally {
+        delete store.clearSynced
+        max.mockRestore()
+      }
+    })
+
+    it('还在清理时在旧列表上往前翻：等清完从本机现有的接着取，中间不缺', async () => {
+      syncable()
+      const store = session.engine.store
+      const max = vi.spyOn(store, 'getLocalMaxSeq')
+      const wipe = async () => {
+        const list = await store.listMessages(12)
+        for (const m of list) await store.removeMessage(12, m.id)
+        max.mockResolvedValueOnce(undefined)
+        return list.length
+      }
+      try {
+        await session.openConversation(12)
+        await session.loadOlder()
+        await session.loadOlder()
+        expect(mins()).toBe(2401)
+        let go = (): void => undefined
+        const wait = new Promise<void>((r) => (go = r))
+        store.clearSynced = async () => (await wait, wipe())
+        const cleared = session.clearMessageCache()
+        await settle() // 正在删，屏幕上还是旧的
+        const older = session.loadOlder()
+        await settle()
+        go()
+        await Promise.all([cleared, older])
+        await settle()
+        await session.loadOlder()
+        const seqs = (await session.engine.listMessages(12)).map((m) => m.seq!).sort((a, b) => a - b)
+        expect(seqs).toEqual(Array.from({ length: total - seqs[0]! + 1 }, (_, i) => seqs[0]! + i))
+        expect(seqs[0]).toBeGreaterThan(2401)
       } finally {
         delete store.clearSynced
         max.mockRestore()

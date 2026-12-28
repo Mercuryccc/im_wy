@@ -8,7 +8,7 @@ afterEach(() => void vi.useRealTimers())
 
 function setup() {
   const state = ref({ convId: 1, online: true })
-  const s = { state, top: true, more: true, load: vi.fn(async () => true), failed: vi.fn(), scope: effectScope(), reach: () => {} }
+  const s = { state, top: true, more: true, load: vi.fn(async () => true), failed: vi.fn(), scope: effectScope(), reach: (_short?: boolean) => {} }
   s.scope.run(() => (s.reach = useOlder({ source: () => state.value, hasOlder: () => s.more, load: s.load, atTop: () => s.top, failed: s.failed })))
   return s
 }
@@ -66,4 +66,19 @@ it('没取到时切到别的会话、关掉聊天区：不再重试', async () =
   s.scope.stop()
   await vi.advanceTimersByTimeAsync(5000)
   expect([s.load.mock.calls.length, s.failed.mock.calls.length]).toEqual([2, 2])
+})
+
+it('不满一屏：取的时候新的一页已经排好、还是不满，就接着取；滚到顶的不会多取', async () => {
+  const s = setup()
+  s.load.mockImplementation(async () => {
+    if (s.load.mock.calls.length < 3) s.reach(true) // 列表比请求先一步排好
+    return true
+  })
+  s.reach(true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(s.load).toHaveBeenCalledTimes(3)
+  s.load.mockImplementation(async () => (s.load.mock.calls.length < 9 && s.reach(), true))
+  s.reach()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(s.load).toHaveBeenCalledTimes(4)
 })

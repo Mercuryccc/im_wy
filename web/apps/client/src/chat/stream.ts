@@ -1,14 +1,14 @@
 /** 消息流的滚动、定位和已读（聊天区、AI 助手页共用）：可见区域里最大的序号上报已读，页面可见时才算看过。 */
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import type { StoredConversation } from '@im/core'
 import { connected } from '../im/direct'
 import { toast } from '../im/notify'
-import { engine, hasOlder, loadOlder, locateTarget } from '../im/session'
+import { engine, hasOlder, loadOlder, locateTarget, pageReady } from '../im/session'
 import { useOlder } from './older'
 import type { MessageVM, RowVM } from './rows'
 
 export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<RowVM[]>) {
-  const list = ref<{ scrollToBottom: () => void; atTop: () => boolean }>()
+  const list = ref<{ scrollToBottom: () => void; atTop: () => boolean; short: () => boolean }>()
   /** 刚跳到的那一行，亮一会。 */
   const highlightKey = ref<string | undefined>()
   let dimmer: ReturnType<typeof setTimeout> | undefined
@@ -41,12 +41,18 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
     seenAll()
   })
 
-  const onReachTop = useOlder({
+  const reachTop = useOlder({
     source: () => ({ convId: conv.value?.id ?? 0, online: connected.value }),
     hasOlder: () => hasOlder.value,
     load: loadOlder,
     atTop: () => list.value?.atTop() ?? false,
     failed: () => toast('更早的消息没有取到，过一会自动再试', 'bad'),
+  })
+  /** 清理缓存后可能只留下最后一两条，不满一屏时滚不动：自己往前取。 */
+  const onShort = () => pageReady.value && reachTop(true)
+  watch(pageReady, async () => {
+    await nextTick() // 最近一页刚拉到，等列表按它排好
+    if (list.value?.short()) onShort()
   })
 
   return {
@@ -55,7 +61,8 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
     unseen,
     visible,
     targetKey: computed(() => locateTarget.value?.key),
-    onReachTop,
+    onReachTop: () => reachTop(),
+    onShort,
     onReached(key: string): void {
       locateTarget.value = undefined
       highlightKey.value = key

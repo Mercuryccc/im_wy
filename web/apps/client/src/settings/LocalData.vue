@@ -4,7 +4,7 @@
  * 清理只删服务端还取得回来的；没发出去的、待补传的留在本机，有这些时写明。没连上服务器时不能清：删了取不回来。
  * 原型还有“图片和文件缓存”：本机没有这样一份可以整个删掉的缓存（直连收到的图片服务端可能还没有），不列。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { formatFileSize, type LocalUsage } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { desktopStore } from '../desktop/local-store'
@@ -25,8 +25,18 @@ async function load(): Promise<void> {
   }
 }
 onMounted(load)
+
+/** 补传时进度一直在变，每次重取都要把消息表看一遍、别的读写跟着等：攒这么久取一次。 */
+const RELOAD_MS = 3000
+let timer: ReturnType<typeof setTimeout> | undefined
 // 断开、恢复、补传时条数会变；清理途中由它自己重取
-watch([connected, resyncing, backlog], () => busy.value || void load())
+watch([connected, resyncing, backlog], () => {
+  timer ??= setTimeout(async () => {
+    if (!busy.value) await load()
+    timer = undefined
+  }, RELOAD_MS)
+})
+onScopeDispose(() => clearTimeout(timer))
 
 /** 只存在本机的，清理时留下。 */
 const keeping = computed(() => {
@@ -50,7 +60,8 @@ async function clear(): Promise<void> {
     const freed = before - (usage.value?.bytes ?? before)
     toast(freed > 0 ? `已清理聊天记录缓存，释放 ${formatFileSize(freed)}` : '已清理聊天记录缓存', 'ok')
   } catch (e) {
-    toastError(e, '没有清理，请再试一次')
+    await load() // 可能已经清掉了一部分
+    toastError(e, '没有清理完，请再试一次')
   } finally {
     busy.value = false
   }
@@ -82,7 +93,7 @@ async function clear(): Promise<void> {
       <div class="ldr">
         <span class="ldl">
           <b>聊天记录缓存</b>
-          <small>清理后可从服务器重新拉取</small>
+          <small>清理后可从服务器重新拉取：每个会话自动拉回最近约 200 条，更早的要联网往前翻才有，断网时看不到、也搜不到</small>
           <small v-if="keeping">{{ keeping }}</small>
         </span>
         <span class="ldv num">{{ formatFileSize(usage.bytes) }}</span>

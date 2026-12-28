@@ -31,6 +31,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   /** 滚到接近顶部（向上翻历史）。 */
   reachTop: []
+  /** 排好以后还不满一屏：没法滚，不会有 reachTop。 */
+  short: []
   /** 视口里可见的行下标（含）变化；all 为 false 时表示只是部分可见。 */
   range: [first: number, last: number]
   /** 是否还在跟随，或正好在最底部；不在时来了新消息要提示。 */
@@ -198,6 +200,13 @@ async function layout(): Promise<void> {
   }
   top.value = node.scrollTop
   publish()
+  if (short()) emit('short')
+}
+
+/** 有地方显示，内容却不满一屏。 */
+function short(): boolean {
+  const node = el.value
+  return !!node && node.clientHeight > 0 && node.scrollHeight <= node.clientHeight
 }
 
 function setScrollTop(node: HTMLElement, value: number): void {
@@ -337,7 +346,7 @@ onBeforeUnmount(() => {
   refFns.clear()
 })
 
-defineExpose({ scrollToBottom, atBottom: () => stick, atTop: () => !!el.value && el.value.scrollTop < TOP_TRIGGER })
+defineExpose({ scrollToBottom, short, atBottom: () => stick, atTop: () => !!el.value && el.value.scrollTop < TOP_TRIGGER })
 </script>
 
 <template>

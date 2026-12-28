@@ -82,7 +82,7 @@ const rows = computed<RowVM[]>(() => {
   }
   return withAiTasks(buildRows(activeMessages.value, ctx), activeMessages.value, aiTaskList.value.filter((t) => t.convId === activeConvId.value), ctx)
 })
-const { list, highlightKey, unseen, targetKey, onReachTop, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
+const { list, highlightKey, unseen, targetKey, onReachTop, onShort, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
 
 const subtitle = computed(() => {
   const n = aiStatus.value?.kb_space_count
@@ -259,6 +259,7 @@ async function confirmRemove(): Promise<void> {
         :floating="(row) => row.kind === 'date'"
         class="stream"
         @reach-top="onReachTop"
+        @short="onShort"
         @range="onRange"
         @bottom="onBottom"
         @reached="onReached"
