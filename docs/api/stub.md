@@ -478,7 +478,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 - 登录模块不通知本模块。在签发证书、取吊销列表、认证、补传之前，接口桩补查一遍：申请证书时的登录已经结束的证书按 `logged_out` 吊销，账号已停用的按 `account_disabled` 吊销。所以被挤下线、改密后被下线也记成 `logged_out`，不是 `kicked`。
 - `device_removed`、`device_wiped` 的吊销。
-- 保留期（`retention_expired`）不检查；帧级的 `rate_limited`（上一批没处理完就发下一批）不会出现。
+- 保留期（`retention_expired`）不检查；帧级的 `rate_limited`（上一批没处理完就发下一批、补传得太快）不会出现。
 - 原始字节串和签名不保存；安全日志、运行监控的计数不做。
 - 地址表不按可见性和同群关系限定范围，也不把 5 秒内的变化合并成一帧。
 - 设备 CA 不更换，所以不会推 `ca_renew` 的 `ca_rotated`；也没有服务 CA；端口 80 上的其他请求跳转到 HTTPS 不模拟。

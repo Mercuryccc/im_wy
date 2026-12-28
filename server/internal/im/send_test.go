@@ -85,6 +85,8 @@ func (p *fakePusher) Push(users []int64, t string, d any, except *gateway.Conn) 
 // denyLimiter 总是说超过了，记下按什么限的。
 type denyLimiter struct{ got string }
 
+func (*denyLimiter) Refund(context.Context, string, string, kv.Limit, time.Time) error { return nil }
+
 func (l *denyLimiter) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {
 	l.got = fmt.Sprintf("%s %s %d 次 / %v", name, subject, lim.Count, lim.Per)
 	return false, 1500 * time.Millisecond, nil
