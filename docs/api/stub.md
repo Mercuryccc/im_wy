@@ -248,7 +248,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/admin/alerts` | 按 `status`、`kind` 筛选，取值不对返回 `invalid_request`；正在告警的在前，然后按开始时间从新到旧，游标分页。正在告警的 `last_seen_at` 取最近一个 30 秒整点 |
 | `GET /api/v1/admin/alert-rules` | 固定的 14 条规则，`condition` 照抄文档；`disk_usage`、`cert_expiring`、`search_not_green` 的 `tone` 为 `warn`，带 `bad_condition`；`recipients` 是账号正常的系统管理员（实算） |
 | `GET /api/v1/admin/dead-tasks` | `status` 默认 `pending`，可按 `queue` 筛选，游标分页；`pending_by_queue` 按队列名排序 |
-| `POST /api/v1/admin/dead-tasks/requeue`、`discard` | `ids`（最多 500 个）和 `queue` 二选一，否则返回 `invalid_request`。把待处理的死信改为 `requeued` 或 `discarded`，记下处理人和时间；不是待处理的、不存在的 ID 计入 `skipped`。某个队列的死信全部处理完时，它的 `dead_letters` 告警立即恢复，并记一条最近事件 |
+| `POST /api/v1/admin/dead-tasks/requeue`、`discard` | `ids`（最多 500 个）和 `queue` 二选一，否则返回 `invalid_request`。把待处理的死信改为 `requeued` 或 `discarded`，记下处理人和时间；不是待处理的、不存在的 ID 计入 `skipped`。某个队列的死信只处理了一部分时，告警标题里的个数跟着变；全部处理完时，它的 `dead_letters` 告警立即恢复，并记一条最近事件 |
 | `GET /api/v1/admin/jobs` | 按 `kind`（不校验取值）和 `status` 筛选，新的在前，游标分页 |
 | `GET /api/v1/admin/jobs/schedules` | 本模块的 5 个任务。`retention` 总是未开启，`next_run_at`、`last_run` 为 null；`search_reindex` 为开启，`next_run_at` 为 null；其余三个的 `next_run_at` 是下一个本地计划时间 |
 | `GET /api/v1/admin/search/status` | `search` 由各索引汇总；`reconcile_items` 与最近一次对账的 `stats` 一致 |
