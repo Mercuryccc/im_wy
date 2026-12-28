@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -58,6 +59,47 @@ func (e *sendEnv) addRecords(t *testing.T, conv int64, n int) []string {
 
 func (e *sendEnv) forward(conv int64, n int, mode string, ids []string, targets ...int64) (*protocol.ConvForwardResponse, error) {
 	return e.svc.Forward(context.Background(), 1, conv, protocol.ConvForwardRequest{ID: testID(n).String(), MsgIDs: ids, Mode: mode, TargetConvIDs: targets})
+}
+
+// 逐条转发的文件和图片按条数乘目标数限频；文字、合并转发不算。
+func TestForwardFilesLimit(t *testing.T) {
+	e := newSendEnv(t)
+	e.withFiles(t)
+	g := newGroup(t, e.svc.store, 1, 2)
+	var ids []string
+	for i, kind := range []string{"file", "image", "file"} {
+		id := e.addFile(t, 1, "chat", g, []string{"方案.docx", "图.png", "说明.txt"}[i], 100)
+		content := fmt.Sprintf(`{"file":{"id":%d},"width":1,"height":1}`, id)
+		if kind == "file" {
+			content = fmt.Sprintf(`{"file":{"id":%d}}`, id)
+		}
+		if _, err := e.send(1, g, i+1, kind, content); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, testID(i+1).String())
+	}
+	if _, err := e.send(1, g, 4, "text", `{"text":"好"}`); err != nil {
+		t.Fatal(err)
+	}
+	a, b := newGroup(t, e.svc.store, 1, 3), newGroup(t, e.svc.store, 1, 3)
+	limits := &bucket{used: map[string]int{"conv.forward_files": limitForwardFiles.Count - 10}} // 还剩 10 个
+	e.svc.limiter = limits
+	if _, err := e.forward(g, 100, "each", append(ids, testID(4).String()), a, b); err != nil || limits.used["conv.forward_files"] != limitForwardFiles.Count-4 {
+		t.Fatalf("3 个文件发到 2 个会话 = %v，算了 %d 个", err, limits.used["conv.forward_files"]-limitForwardFiles.Count+10)
+	}
+	var fe *Error
+	if _, err := e.forward(g, 101, "each", ids, a, b); !errors.As(err, &fe) || fe.Body.Code != protocol.CodeRateLimited || !strings.Contains(jsonString(fe.Body.Details), "retry_after") {
+		t.Errorf("超过以后 = %v", err)
+	}
+	if _, err := e.forward(g, 102, "merged", ids, a, b); err != nil {
+		t.Errorf("合并转发 = %v", err)
+	}
+	if _, err := e.forward(g, 103, "each", []string{testID(4).String()}, a, b); err != nil {
+		t.Errorf("转发文字 = %v", err)
+	}
+	if n := protocol.ConvForwardMaxTargets * protocol.ConvForwardMaxMsgs; n > limitForwardFiles.Count {
+		t.Errorf("一次最多 %d 个，放不进桶里", n)
+	}
 }
 
 // 转发按每个目标的字节数合计限频：接近上限的内容同时发、接着发都只有第一次写进去；同一请求重试不再算，普通大小的不受影响。
