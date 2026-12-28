@@ -543,11 +543,10 @@ function closeMenu(): void {
   color: inherit;
   border-radius: inherit;
 }
-.ci-main:hover {
+/* 底色画在整行上，右端的“…”也在里面；它的菜单开着时留着，看得出是哪个会话 */
+.ci:not([aria-current]):hover,
+.ci:not([aria-current]):has(.mo[aria-expanded='true']) {
   background: var(--hv);
-}
-.ci[aria-current] .ci-main:hover {
-  background: none;
 }
 .cb {
   flex: 1;

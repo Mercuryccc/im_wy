@@ -130,6 +130,8 @@ describe('消息行', () => {
     document.body.innerHTML = ''
     await menu(open(row([msg({ sender_id: 9, created_at: ago(3_600_000) })])))
     expect([item('撤回'), panel()!.querySelector('.mnote')?.textContent?.includes('内可撤回')]).toEqual([undefined, true])
+    // 说明自己有上边线，没有撤回时不再画一条
+    expect(panel()!.querySelector('hr')).toBeNull()
   })
 
   it('一项操作都没有的消息不给“…”', () => {

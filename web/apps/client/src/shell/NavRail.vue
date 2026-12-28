@@ -54,11 +54,12 @@ const connTone = computed(() => {
 })
 
 usePresence(() => (me.value ? [me.value.id] : []))
-/** 头像上的状态点：连着时是本人的状态（没查到算在线），直连时照常是绿的，其余是灰的。 */
+/** 头像上的状态点：连着时是本人自己设的状态（自动判断的离开、没查到都算在线，和个人设置一致），直连时照常是绿的，其余是灰的。 */
 const dotTone = computed(() => {
   if (connTone.value === 'is-direct') return ''
   if (connTone.value !== 'is-online') return 'dot-neu'
-  const status = me.value && presenceOf(me.value.id)?.status
+  const mine = me.value && presenceOf(me.value.id)
+  const status = mine?.manual && mine.status
   return status === 'busy' ? 'dot-bad' : status === 'away' ? 'dot-warn' : ''
 })
 
