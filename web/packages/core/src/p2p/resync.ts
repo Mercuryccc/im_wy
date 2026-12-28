@@ -63,7 +63,7 @@ const quotedBy = (m: StoredMessage): string | undefined => (m.content as { quote
 function limitedLast(todo: StoredMessage[], limited: Map<number, number>): StoredMessage[] {
   if (!limited.size) return todo
   const late = new Set<string>()
-  for (const m of todo) if (limited.has(m.sender_id) || late.has(quotedBy(m) ?? '')) late.add(m.id)
+  for (const m of todo) if (limited.has(m.sender_id ?? 0) || late.has(quotedBy(m) ?? '')) late.add(m.id)
   return [...todo.filter((m) => !late.has(m.id)), ...todo.filter((m) => late.has(m.id))]
 }
 
@@ -172,7 +172,7 @@ export class Resync {
           finished.add(m.id)
           continue
         }
-        if ((limited.get(m.sender_id) ?? 0) > now || (m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
+        if ((limited.get(m.sender_id ?? 0) ?? 0) > now || (m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
           if (m.seq === undefined) held.add(m.id)
           continue
         }
