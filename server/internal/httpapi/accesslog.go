@@ -31,6 +31,10 @@ func accessLog(c *gin.Context) {
 	start := time.Now()
 	c.Next()
 	status := c.Writer.Status()
+	gone, isGone := c.Get(ctxGone)
+	if isGone {
+		status = StatusClientGone
+	}
 	if c.GetBool(ctxQuiet) && status < http.StatusBadRequest {
 		return
 	}
@@ -45,6 +49,9 @@ func accessLog(c *gin.Context) {
 	}
 	if id := c.GetInt64(ctxUser); id != 0 {
 		attrs = append(attrs, slog.Int64("user_id", id))
+	}
+	if isGone {
+		attrs = append(attrs, slog.Any("err", gone))
 	}
 	slog.LogAttrs(c.Request.Context(), level, "请求", attrs...)
 }

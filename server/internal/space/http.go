@@ -70,6 +70,7 @@ func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.Han
 		switch {
 		case errors.As(err, &e):
 			httpapi.WriteError(c, e.Status, e.Body)
+		case err != nil && httpapi.ClientGone(c, err): // 已经断开，不用再写响应
 		case err != nil:
 			h.log.ErrorContext(c.Request.Context(), "spaces request failed", "path", c.FullPath(), "err", err)
 			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})

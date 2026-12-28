@@ -35,7 +35,7 @@ func newEngine(limit time.Duration) *gin.Engine {
 	if err := r.SetTrustedProxies(nil); err != nil {
 		panic(err) // nil 不会出错
 	}
-	r.Use(accessLog, gin.CustomRecoveryWithWriter(nil, recovered), secureHeaders, BodyWithin(limit))
+	r.Use(accessLog, gin.CustomRecoveryWithWriter(nil, recovered), secureHeaders, BodyWithin(limit), watchBody)
 	return r
 }
 

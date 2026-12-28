@@ -73,6 +73,9 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		httpapi.WriteError(c, e.Status, e.Body)
 		return
 	}
+	if httpapi.ClientGone(c, err) {
+		return
+	}
 	h.log.ErrorContext(c.Request.Context(), "convs request failed", "path", c.FullPath(), "err", err)
 	httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
 }

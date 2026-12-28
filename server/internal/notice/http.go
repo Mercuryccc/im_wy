@@ -74,6 +74,7 @@ func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.Han
 				c.Header("Retry-After", strconv.Itoa(v))
 			}
 			httpapi.WriteError(c, e.Status, e.Body)
+		case err != nil && httpapi.ClientGone(c, err): // 已经断开，不用再写响应
 		case err != nil:
 			h.svc.log.ErrorContext(c.Request.Context(), "notices request failed", "path", c.FullPath(), "err", err)
 			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
