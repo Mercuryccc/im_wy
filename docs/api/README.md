@@ -118,6 +118,7 @@
 ### 请求与响应
 
 - 请求体要在 30 秒内发完，上传分块、头像、后台导入和开放接口上传文件是 5 分钟；到时间没有发完的，连接直接断开。
+- JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 没有这个限制。
 - 请求体和响应体都是 JSON，UTF-8 编码，请求头 `Content-Type: application/json`。例外：文件分块上传的请求体是二进制，下载、缩略图、预览内容的响应体是文件内容，见 [http/files.md](http/files.md)；OIDC、CAS 按各自标准，见 [sso.md](sso.md)。
 - 字段名和查询参数用小写加下划线（snake_case），例如 `conv_id`、`created_at`。
 - 成功：HTTP 2xx，响应体就是结果对象；没有内容时返回 204。
@@ -542,6 +543,7 @@
 | 实时通信 · 连接，管理后台 · 人员、终端 | ws.md、http/admin.md | 接口不变。建连和下线同时发生时，新连接登记以后再核对一次登录，已经下线的回错误并断开；对登录已失效、长连接还在的终端再次强制下线返回 204，对已禁用的账号再次禁用时断开他还连着的终端 |
 | 实时通信 · 连接、同步，即时通讯 · 历史 | ws.md、http/convs.md、stub.md | 字段不变。`sync.msgs` 和历史消息一页编码后最多约 1 MB，条数可能不到 `limit`，以 `has_more` 为准；`sync.msgs`、`sync.convs` 按人限频，超出返回 `rate_limited`；每条连接排着的帧超过 16 MB 也以 1011 断开；被下线、被替换的连接丢掉还没写出的帧，收到的请求不再处理，最多 5 秒断开 |
 | 即时通讯 · 转发、历史，实时通信 · 同步，AI 助手 | messages.md、ws.md、http/convs.md、http/ai.md、stub.md | 字段不变。会话的 `last_msg` 只带摘要（文字前 200 字，聊天记录、卡片、链接只有标题，没有引用），不能当作消息存下来。合并成的一条超过 256 KB、逐条转发合计超过 1 MB 时返回 `invalid_request`，`fields.msg_ids` 为 `too_large`。按 ID 取消息也按约 1 MB 截断，`has_more` 可能为 true，要用剩下的 ID 接着取。历史消息每人每分钟 600 次，超出返回 `rate_limited`。AI 一次最多生成 30000 字 |
+| 全部接口 | README.md | 接口不变。JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 不受影响 |
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |
 | 降级模式 · 补传 | offline.md、stub.md | `sync.offline` 的 `reason` 增加 `id_conflict`：消息 ID 已被别人的消息或别的会话的消息占用，不再当作 `exists`。客户端要保留原文，自己发的换一个消息 ID 重签再补传。接口桩一致 |
 | 降级模式 · 补传 | offline.md | 字段不变。发送者已经离开会话的，只收仍在会话里的成员代交的，本人提交返回 `not_member`；补传的文件一律用签名里的文件名（搜索、下载也是），文件名是文件策略不允许的类型时返回 `file_mismatch`。接口桩一致 |

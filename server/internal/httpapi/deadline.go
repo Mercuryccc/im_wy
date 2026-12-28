@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -11,6 +12,8 @@ const (
 	bodyTimeout = 30 * time.Second
 	// UploadTimeout 是传文件的接口（上传分块、头像、后台导入、开放接口上传文件，最大 100 MB）收请求体的时限。
 	UploadTimeout = 5 * time.Minute
+	// jsonTimeout 是发出一个 JSON 响应的时限，从开始写的时候算起。
+	jsonTimeout = time.Minute
 )
 
 // 只发一部分请求头、或者连上以后一直不发请求的连接，到时间就关掉；不影响 WebSocket 和传输中的文件。
@@ -36,4 +39,36 @@ func BodyWithin(limit time.Duration) gin.HandlerFunc {
 			c.Set(ctxBodyUntil, until)
 		}
 	}
+}
+
+// jsonWithin 让 JSON 响应要在 limit 之内发完，到时间写出错、断开：对方不读的话，整个响应和请求用到的内容都一直留在内存里。
+// 别的响应（下载、导出、网页、WebSocket）不设。net/http 在每个请求结束时清掉期限，不影响同一个连接后面的请求。
+func jsonWithin(limit time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) { c.Writer = &jsonWriter{ResponseWriter: c.Writer, limit: limit} }
+}
+
+type jsonWriter struct {
+	gin.ResponseWriter
+	limit time.Duration
+	begun bool
+}
+
+// Unwrap 给 http.ResponseController 用。
+func (w *jsonWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *jsonWriter) begin() {
+	if !w.begun && strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(w.limit)) // 只有测试用的 ResponseWriter 不支持
+	}
+	w.begun = true
+}
+
+func (w *jsonWriter) Write(b []byte) (int, error) {
+	w.begin()
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *jsonWriter) WriteString(s string) (int, error) {
+	w.begin()
+	return w.ResponseWriter.WriteString(s)
 }
