@@ -92,21 +92,47 @@ func TestScaleAndOrient(t *testing.T) {
 // tinyWebP 是 1×1 的无损 WebP。
 var tinyWebP, _ = base64.StdEncoding.DecodeString("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
 
-// progressive 生成 w×h 的灰度渐进式 JPEG，共 scans 次扫描，每次扫描的内容都是空的。
-func progressive(w, h, scans int) []byte {
+// scanJPEG 生成 w×h、comps 个分量、每块都没有系数的 JPEG。scans 是每次扫描哪几个分量；渐进式里几个分量一起的扫描是直流，单个的是交流。
+func scanJPEG(progressive bool, w, h, comps int, scans ...[]byte) []byte {
 	be := func(v int) []byte { return []byte{byte(v >> 8), byte(v)} } //nolint:gosec // 用例里的宽高不超过 65535
 	b := append([]byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}, bytes.Repeat([]byte{1}, 64)...)
-	b = append(append(append(b, 0xff, 0xc2, 0, 11, 8), be(h)...), be(w)...)
-	b = append(b, 1, 1, 0x11, 0)
-	// 只有一个编码的霍夫曼表：0 表示接下来 128–255 个块都没有系数，后面跟 7 位个数。
-	b = append(append(b, 0xff, 0xc4, 0, 20, 0x10, 1), make([]byte, 15)...)
-	b = append(b, 0x70)
+	if comps == 4 {
+		b = append(b, "\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00\x00"...)
+	}
+	sof, end := byte(0xc0), byte(0x00) // 交流表里的 0 表示这一块到此为止
+	if progressive {
+		sof, end = 0xc2, 0x70 // 表示接下来 128–255 个块都没有系数，后面跟 7 位个数
+	}
+	b = append(append(append(b, 0xff, sof), be(8+3*comps)...), 8)
+	b = append(append(append(b, be(h)...), be(w)...), byte(comps)) //nolint:gosec // 最多 4
+	for c := range comps {
+		b = append(b, byte(c+1), 0x11, 0) //nolint:gosec // 最多 4
+	}
+	for _, table := range [][2]byte{{0x00, 0}, {0x10, end}} { // 直流、交流各一个霍夫曼表，都只有一个编码的 0
+		b = append(append(b, 0xff, 0xc4, 0, 20, table[0], 1), make([]byte, 15)...)
+		b = append(b, table[1])
+	}
 	blocks := ((w + 7) / 8) * ((h + 7) / 8)
-	for range scans {
-		b = append(b, 0xff, 0xda, 0, 8, 1, 1, 0, 1, 63, 0)
-		b = append(b, bytes.Repeat([]byte{0x7f}, (blocks+254)/255)...)
+	for _, s := range scans {
+		b = append(append(append(b, 0xff, 0xda), be(6+2*len(s))...), byte(len(s))) //nolint:gosec // 最多 4
+		for _, c := range s {
+			b = append(b, c, 0)
+		}
+		switch {
+		case !progressive: // 每块直流、交流各 1 位
+			b = append(append(b, 0, 63, 0), make([]byte, (blocks*len(s)*2+7)/8)...)
+		case len(s) > 1: // 每块 1 位
+			b = append(append(b, 0, 0, 0), make([]byte, (blocks*len(s)+7)/8)...)
+		default:
+			b = append(append(b, 1, 63, 0), bytes.Repeat([]byte{0x7f}, (blocks+254)/255)...)
+		}
 	}
 	return append(b, 0xff, 0xd9)
+}
+
+// progressive 生成 w×h 的灰度渐进式 JPEG，共 scans 次扫描，每次扫描的内容都是空的。
+func progressive(w, h, scans int) []byte {
+	return scanJPEG(true, w, h, 1, slices.Repeat([][]byte{{1}}, scans)...)
 }
 
 // webpChunk 是 WebP 里的一块，长度要是偶数。
@@ -140,20 +166,22 @@ func TestImageHeaders(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		data []byte
-		want int
+		want JPEG
 	}{
-		{"主图", pic, 3},
-		{"EXIF 里的和附在后面的", append(append(app, pic[2:]...), sos...), 3},
-		{"转义、重启标记和填充", []byte{0xff, 0xd8, 0xff, 0xda, 0, 2, 0xff, 0, 0xda, 0xff, 0xd0, 0xda, 0xff, 0xff, 0xff, 0xda, 0, 2}, 2},
-		{"数到上限就停", append([]byte{0xff, 0xd8}, bytes.Repeat([]byte{0xff, 0xda, 0, 2}, 1000)...), MaxJPEGScans + 1},
-		{"不是 JPEG", sos, 0},
+		{"主图", pic, JPEG{true, 1, 3, 3}},
+		{"EXIF 里的和附在后面的", append(append(app, pic[2:]...), sos...), JPEG{true, 1, 3, 3}},
+		{"普通的，3 个分量一起", scanJPEG(false, 64, 64, 3, []byte{1, 2, 3}), JPEG{false, 3, 1, 3}},
+		{"渐进式，4 个分量", scanJPEG(true, 64, 64, 4, []byte{1, 2, 3, 4}, []byte{2}), JPEG{true, 4, 2, 5}},
+		{"转义、重启标记和填充", []byte{0xff, 0xd8, 0xff, 0xda, 0, 3, 1, 0xff, 0, 0xda, 0xff, 0xd0, 0xda, 0xff, 0xff, 0xff, 0xda, 0, 2}, JPEG{Scans: 2, ScanComps: 1}},
+		{"数到上限就停", append([]byte{0xff, 0xd8}, bytes.Repeat([]byte{0xff, 0xda, 0, 2}, 1000)...), JPEG{Scans: maxJPEGScans + 1}},
+		{"不是 JPEG", sos, JPEG{}},
 	} {
-		if n := JPEGScans(c.data); n != c.want {
-			t.Errorf("%s：%d 次，应为 %d 次", c.name, n, c.want)
+		if j := ReadJPEG(c.data); j != c.want {
+			t.Errorf("%s：%+v，应为 %+v", c.name, j, c.want)
 		}
 	}
 	for i := range pic { // 截断在哪里都不出错
-		JPEGScans(pic[:i])
+		ReadJPEG(pic[:i])
 	}
 	web := bigFrameWebP("VP8 ", 300, 200)
 	if f, clash := webpFrames(web); len(f) != 1 || f[0] != image.Pt(300, 200) || clash {
@@ -191,6 +219,42 @@ func TestDecodeLimit(t *testing.T) {
 	}
 }
 
+// 占内存多的图一次只解一张：名额占着时等到任务到期就重试，不算图片的问题；别的图照常解。
+func TestHeavyThumbs(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		jpg   JPEG
+		model color.Model
+		want  int64
+	}{
+		{"普通彩色照片", JPEG{Comps: 3}, color.YCbCrModel, 7},
+		{"渐进式彩色照片", JPEG{Comps: 3, Progressive: true}, color.YCbCrModel, 19},
+		{"渐进式，4 个分量", JPEG{Comps: 4, Progressive: true}, color.CMYKModel, 24},
+		{"灰度", JPEG{Comps: 1}, color.GrayModel, 1},
+		{"调色板", JPEG{}, color.Palette{color.Black}, 8},
+		{"16 位的 PNG", JPEG{}, color.NRGBA64Model, 16},
+	} {
+		if n := pixelBytes(c.jpg, c.model); n != c.want {
+			t.Errorf("%s每像素 %d 字节，应为 %d", c.name, n, c.want)
+		}
+	}
+	s := New(Config{Disk: testDisk(t)})
+	heavy, light := encodeImage(t, image.NewGray(image.Rect(0, 0, 8192, 8192)), "png"), encodeImage(t, image.NewGray(image.Rect(0, 0, 800, 600)), "png")
+	s.thumbSlot <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := s.renderThumb(ctx, heavy); errors.As(err, new(badImage)) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("名额占着 = %v，应为普通错误", err)
+	}
+	if _, err := s.renderThumb(context.Background(), light); err != nil {
+		t.Errorf("小图 = %v", err)
+	}
+	<-s.thumbSlot
+	if _, err := s.renderThumb(context.Background(), heavy); err != nil || len(s.thumbSlot) != 0 {
+		t.Errorf("放出名额以后 = %v，还占着 %d 个", err, len(s.thumbSlot))
+	}
+}
+
 // 不连数据库：从加密存储读出原图生成缩略图。
 func TestMakeThumb(t *testing.T) {
 	s := New(Config{Disk: testDisk(t)})
@@ -215,6 +279,12 @@ func TestMakeThumb(t *testing.T) {
 		{"大图扫描 20 次", progressive(8192, 8192, 20), 400, 400, false},
 		{"大图扫描 21 次", progressive(8192, 8192, 21), 0, 0, true},
 		{"扫描次数太多", progressive(8, 8, 400), 0, 0, true},
+		{"普通的，3 个分量一起", scanJPEG(false, 800, 600, 3, []byte{1, 2, 3}), 400, 300, false},
+		{"普通的，3 个分量分 3 次", scanJPEG(false, 800, 600, 3, []byte{1}, []byte{2}, []byte{3}), 400, 300, false},
+		{"普通的，4 个分量", scanJPEG(false, 800, 600, 4, []byte{1, 2, 3, 4}), 400, 300, false},
+		{"普通的，分量重复扫描", scanJPEG(false, 800, 600, 4, []byte{1, 2, 3, 4}, []byte{1, 2, 3, 4}), 0, 0, true},
+		{"彩色渐进式扫描 10 次", scanJPEG(true, 4000, 3000, 3, append([][]byte{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}}, slices.Repeat([][]byte{{1}, {2}, {3}}, 2)...)...), 400, 300, false},
+		{"彩色渐进式，合计的分量太多", scanJPEG(true, 8192, 8192, 3, slices.Repeat([][]byte{{1, 2, 3}}, 7)...), 0, 0, true},
 		{"像素太多", progressive(20000, 20000, 1), 0, 0, true},
 		{"像素太多，WebP 的画布小", bigFrameWebP("VP8L", 16384, 16384), 0, 0, true},
 		{"像素太多，有损 WebP 的画布小", bigFrameWebP("VP8 ", 16383, 16383), 0, 0, true},

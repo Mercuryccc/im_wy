@@ -77,7 +77,7 @@ func makeIcon(mime string, data []byte) ([]byte, error) {
 	if max(cfg.Width, cfg.Height) > iconMaxEdge {
 		return nil, invalidFields(map[string]string{"body": "size_out_of_range"})
 	}
-	if file.JPEGScans(data) > file.MaxJPEGScans { // 每次扫描都要走一遍整张图，几百次要算几秒
+	if file.ReadJPEG(data).TooManyScans() { // 每次扫描都要走一遍整张图，几百次要算几秒
 		return nil, bad
 	}
 	src, err := decode(bytes.NewReader(data))
