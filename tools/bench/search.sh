@@ -38,6 +38,8 @@ echo
 "$bench" load -messages "$messages" -files "$files" -min-gram "$gram" >&2
 "$bench" report
 echo
-"$bench" search
+status=0
+"$bench" search || status=$? # 不达标时也接着打印内存，再以失败退出
 echo
 echo "查询结束时内存：$(free -m | awk '/^Mem:/ { printf "已用 %d MB，文件缓存 %d MB", $3, $6 }')；索引共 $(docker exec "$name" du -sh /usr/share/elasticsearch/data | cut -f1)"
+exit "$status"
