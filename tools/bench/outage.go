@@ -30,8 +30,8 @@ var functions = []string{"发消息", "新建连接", "对账、上报已读", "
 type cut struct {
 	name string
 	all  bool // 什么都可以不能用，停 MySQL 时
-	// may 是停着时应当不能用的功能，和应有的错误：必须出现过，也不能是别的错误。其余的应当照常。
-	may                    map[string]string
+	// may 是停着时应当不能用的功能，和应有的错误：第一个必须出现过，其余的发出启动命令以后才可以有，不能是别的。没写的功能应当照常。
+	may                    map[string][]string
 	stopped, start, up, to int64
 }
 
@@ -99,17 +99,11 @@ func reportOutage(k6Log, cutsFile, idsFile string, terminals int, to io.Writer) 
 	if len(r.chats) != terminals {
 		r.fail("只有 %d 个终端留下记录，应当有 %d 个", len(r.chats), terminals)
 	}
-	for _, name := range functions {
-		if i := slices.IndexFunc(r.tries[name], func(t try) bool { return t.why != "" && t.to < r.cuts[0].stopped }); i >= 0 {
-			r.fail("还没停服务时“%s”就失败过（%s）", name, r.tries[name][i].why)
-		}
-	}
 	for _, c := range r.cuts {
 		r.cut(c)
 	}
-	if lines, times := r.down(func(at int64) bool {
-		return !slices.ContainsFunc(r.cuts, func(c cut) bool { return at >= c.stopped && at < c.to })
-	}); times > 0 {
+	r.quietFailures()
+	if lines, times := r.down(r.quiet); times > 0 {
 		r.fail("没停服务的时候有 %d 个终端断线，共 %d 次", lines, times)
 	}
 	r.messages(strings.Fields(string(ids)))
@@ -147,6 +141,28 @@ func (r *outageReport) read(k6Log string) error {
 		return errors.New("k6 没有留下记录")
 	}
 	return nil
+}
+
+// quiet 看一个时刻是不是在停服务的各段以外：第一次停之前，最后一段之后。
+func (r *outageReport) quiet(at int64) bool {
+	return !slices.ContainsFunc(r.cuts, func(c cut) bool { return at >= c.stopped && at < c.to })
+}
+
+// quietFailures 报没停服务的时候没成的，按做完的时刻算。最后停的那个一直没起来时，它后面的不算。
+func (r *outageReport) quietFailures() {
+	last := r.cuts[len(r.cuts)-1]
+	for _, name := range functions {
+		during := reasons{since: r.cuts[0].stopped}
+		for _, t := range r.tries[name] {
+			if t.why != "" && r.quiet(t.to) && (last.up > 0 || t.to < last.to) {
+				during.add(t)
+			}
+		}
+		if during.n > 0 {
+			first := during.list[0]
+			r.fail("没停服务的时候“%s”失败过 %d 次，如%s的“%s”", name, during.n, r.when(during.since+first.first), first.why)
+		}
+	}
 }
 
 // down 数断线：几个终端，共几次。
@@ -190,7 +206,10 @@ func (r *outageReport) cut(c cut) {
 // 停下一个服务时还没做完的算下一段：AI 写作要好几秒，做到一半 Redis 停了，不能算成 MySQL 没恢复。
 func (r *outageReport) function(c cut, name string) {
 	want, may := c.may[name]
-	var before, took []time.Duration
+	fallback := may && strings.HasPrefix(want[0], "降级") // 退回别的办法，结果照样给出：和能用的功能一样看用时
+	broken := (may || c.all) && !fallback               // 应当报错：列出没成的用时，不判断
+	wrong := ""
+	var before, took []time.Duration // took 是停着时的用时
 	during, after := reasons{since: c.stopped}, reasons{since: c.up}
 	var last try
 	n, back := 0, time.Duration(0)
@@ -207,8 +226,15 @@ func (r *outageReport) function(c cut, name string) {
 		}
 		if t.from < c.up {
 			n++
-			if t.why == "" {
+			counts := (t.why == "") != broken
+			if fallback { // 启动中的不算：按文档要等满 3 秒才退回
+				counts = t.to < c.start && (t.why == "" || t.why == want[0])
+			}
+			if counts {
 				took = append(took, used)
+			}
+			if may && t.why != "" && t.why != want[0] && (t.to < c.start || !slices.Contains(want, t.why)) {
+				wrong = t.why
 			}
 		}
 		if t.why == "" {
@@ -228,7 +254,11 @@ func (r *outageReport) function(c cut, name string) {
 	if n == 0 {
 		good = "**没有测到**"
 	}
-	r.print("| %s | %d | %d | %s（%s） | %s | %s | %s |\n", name, n, during.n, p95(took), p95(before), &during, &after, good)
+	what := ""
+	if broken && len(took) > 0 {
+		what = "没成的 "
+	}
+	r.print("| %s | %d | %d | %s%s（%s） | %s | %s | %s |\n", name, n, during.n, what, p95(took), p95(before), &during, &after, good)
 
 	switch {
 	case n == 0:
@@ -238,25 +268,29 @@ func (r *outageReport) function(c cut, name string) {
 	case last.why != "":
 		r.fail("停 %s 这一段的最后一次“%s”还是没成", c.name, name)
 	}
-	if may && n > 0 && !during.has(want) {
-		r.fail("停 %s 时“%s”应当返回“%s”，没有出现", c.name, name, want)
+	if may && n > 0 && !during.has(want[0]) {
+		r.fail("停 %s 时“%s”应当返回“%s”，没有出现", c.name, name, want[0])
 	}
-	if c.all {
+	if wrong != "" && !c.all {
+		r.fail("停 %s 时“%s”应当返回“%s”，还出现了“%s”", c.name, name, want[0], wrong)
+	}
+	if broken {
 		return
 	}
-	if may {
-		if other := during.other(want); other != "" {
-			r.fail("停 %s 时“%s”应当返回“%s”，还出现了“%s”", c.name, name, want, other)
-		}
-		return
-	}
-	if failed > 0 {
+	if failed > 0 && !may {
 		r.fail("停 %s 影响了“%s”，按文档应当照常", c.name, name)
 	}
 	if name == "发消息" && quantile(took, 0.95) >= sendMax {
 		r.fail("停 %s 时发消息的 P95 不小于 %.0f 秒", c.name, sendMax.Seconds())
 	}
-	if len(took) > 0 && quantile(took, 0.95) > quantile(before, 0.95)+slowMax {
+	// 二十次以内的 P95 就是最慢的一次，偶然慢一次不算
+	limit, slow := quantile(before, 0.95)+slowMax, 0
+	for _, d := range took {
+		if d > limit {
+			slow++
+		}
+	}
+	if slow >= 2 && quantile(took, 0.95) > limit {
 		r.fail("停 %s 时“%s”比停之前慢了 %.0f 秒以上", c.name, name, slowMax.Seconds())
 	}
 }
@@ -295,15 +329,6 @@ func (r *reasons) add(t try) {
 
 func (r *reasons) has(why string) bool {
 	return slices.ContainsFunc(r.list, func(x reason) bool { return x.why == why })
-}
-
-func (r *reasons) other(why string) string {
-	for _, x := range r.list {
-		if x.why != why {
-			return x.why
-		}
-	}
-	return ""
 }
 
 func (r *reasons) String() string {
@@ -394,7 +419,7 @@ func (r *outageReport) when(at int64) string {
 	return "停服务之前"
 }
 
-// readCuts 读 outage.sh 记下的时刻，每行用制表符分开：名称、应当不能用的“功能=错误”（用 / 分开，“全部”是什么都可以不能用）、
+// readCuts 读 outage.sh 记下的时刻，每行用制表符分开：名称、应当不能用的“功能=错误|启动中还可以有的错误”（用 / 分开，“全部”是什么都可以不能用）、
 // 停掉、启动、能用、结束。
 func readCuts(path string) ([]cut, error) {
 	data, err := os.ReadFile(path)
@@ -407,10 +432,10 @@ func readCuts(path string) ([]cut, error) {
 		if len(f) != 6 {
 			return nil, fmt.Errorf("停服务的记录 %q 不对", line)
 		}
-		c := cut{name: f[0], may: map[string]string{}}
+		c := cut{name: f[0], may: map[string][]string{}}
 		for _, s := range strings.Split(f[1], "/") {
 			if name, why, ok := strings.Cut(s, "="); ok {
-				c.may[name] = why
+				c.may[name] = strings.Split(why, "|")
 			} else {
 				c.all = c.all || s == "全部"
 			}
