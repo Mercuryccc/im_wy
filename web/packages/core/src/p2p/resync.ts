@@ -23,10 +23,10 @@ import { WsRequestError } from '../ws'
 /** 一批最多几条、最多多少字节（服务端一帧上限 1 MB，留出余量）。 */
 export const BATCH_ITEMS = 100
 export const BATCH_BYTES = 900 * 1024
-/** 被限流后、超时或服务端出错后隔多久重发这一批。 */
+/** 被限流又没说要等多久时、超时或服务端出错后，隔多久重发这一批。 */
 const LIMITED_MS = 1_000
 const RETRY_MS = 5_000
-/** 同一批连着失败这么多次就先结束，下次上线再补。 */
+/** 同一批连着失败这么多次就先结束，下次上线再补；被限流不算失败，按服务端说的时间等。 */
 const MAX_RETRIES = 5
 /** 连着上传文件这么久就先交一批，已经传好的不用等后面的。 */
 const UPLOAD_MS = 2_000
@@ -226,9 +226,11 @@ export class Resync {
         return (await this.opts.client.wsRequest('sync.offline', { items })) as OfflineSyncResponse
       } catch (e) {
         this.check(round)
-        const code = e instanceof WsRequestError ? e.code : ''
-        if (code === CodeInvalidRequest || code === CodeCAP2PNotAllowed || ++failed > MAX_RETRIES) throw e
-        await new Promise((resolve) => setTimeout(resolve, code === CodeRateLimited ? LIMITED_MS : RETRY_MS))
+        const { code = '', details } = e instanceof WsRequestError ? e : {}
+        const limited = code === CodeRateLimited
+        if (code === CodeInvalidRequest || code === CodeCAP2PNotAllowed || (!limited && ++failed > MAX_RETRIES)) throw e
+        const wait = limited ? Number(details?.retry_after) * 1000 || LIMITED_MS : RETRY_MS
+        await new Promise((resolve) => setTimeout(resolve, wait))
         this.check(round)
       }
     }
