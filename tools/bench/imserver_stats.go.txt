@@ -1,0 +1,26 @@
+// 只在混合压测里编译进 imserver（mixed.sh 用 go build -overlay 加进 server/cmd/imserver），产品里没有这个口子。
+// 设了 IM_BENCH_STATS 时在这个地址返回一行：协程数、上次 GC 后还活着的堆字节数。
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"runtime"
+	"runtime/metrics"
+)
+
+func init() {
+	addr := os.Getenv("IM_BENCH_STATS")
+	if addr == "" {
+		return
+	}
+	go func() {
+		err := http.ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+			metrics.Read(live)
+			_, _ = fmt.Fprintln(w, runtime.NumGoroutine(), live[0].Value.Uint64())
+		}))
+		fmt.Fprintln(os.Stderr, "压测用的统计停了：", err)
+	}()
+}

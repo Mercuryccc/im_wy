@@ -26,7 +26,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing|ai|ai-model，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing|ai|ai-model|resources，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -106,6 +106,11 @@ func run(ctx context.Context, args []string) error {
 		restarts := fs.String("restarts", "", "server.sh 记下的重启时刻")
 		_ = fs.Parse(args[1:])
 		return chatReport(fs.Arg(0), *restarts)
+	case "resources":
+		if len(args) != 2 {
+			return errors.New("用法：bench resources <mixed.sh 记下的用量>")
+		}
+		return resources(args[1], os.Stdout)
 	case "report":
 		return report(ctx, e)
 	case "reset":
