@@ -56,13 +56,13 @@ type officeJob struct {
 	Ext  string `json:"ext"`  // 文件名的扩展名，小写、不带点
 }
 
-// queueOffice 在事务 tx 里给 blob 安排转换：名称是 Office 文档、不超过 100 MB、还没排过时改为 queued 并写任务，slow 决定进哪条队列。
-func (s *Service) queueOffice(ctx context.Context, tx *sql.Tx, blob BlobID, name string, slow func() bool) error {
+// queueOffice 在事务 q 里给 blob 安排转换：名称是 Office 文档、不超过 100 MB、还没排过时改为 queued 并写任务，slow 决定进哪条队列。
+func (s *Service) queueOffice(ctx context.Context, q *db.Queries, blob BlobID, name string, slow func() bool) error {
 	ext := Ext(name)
 	if s.office == nil || !officeExts[ext] {
 		return nil
 	}
-	n, err := s.q.WithTx(tx).MarkPreviewQueued(ctx, db.MarkPreviewQueuedParams{ID: blob[:], Size: officeMaxBytes})
+	n, err := q.MarkPreviewQueued(ctx, db.MarkPreviewQueuedParams{ID: blob[:], Size: officeMaxBytes})
 	if err != nil || n == 0 {
 		return err
 	}
@@ -70,7 +70,7 @@ func (s *Service) queueOffice(ctx context.Context, tx *sql.Tx, blob BlobID, name
 	if slow() {
 		kind = KindPreviewSlow
 	}
-	_, err = task.Enqueue(ctx, tx, kind, officeJob{Blob: hex.EncodeToString(blob[:]), Ext: ext}, s.now())
+	_, err = task.EnqueueTo(ctx, q, kind, officeJob{Blob: hex.EncodeToString(blob[:]), Ext: ext}, s.now())
 	return err
 }
 
@@ -167,7 +167,7 @@ func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, ca
 	if err := q.SetPreview(ctx, set); err != nil {
 		return false, err
 	}
-	return true, s.enqueueText(ctx, tx, id, textJob{PDF: true, Preview: true}, always(slow))
+	return true, s.enqueueText(ctx, q, id, textJob{PDF: true, Preview: true}, always(slow))
 }
 
 // officePDF 解密原文件、转换，把得到的 PDF 加密存成新的 blob；明文不落盘。
@@ -285,7 +285,7 @@ func (s *Service) ensureOffice(ctx context.Context, userID int64, f db.GetFileRo
 	if f.PreviewStatus.Valid || p.Kind != protocol.FilePreviewKindOffice || p.Status != protocol.FilePreviewStatusQueued {
 		return nil
 	}
-	return s.inTxWith(ctx, func(tx *sql.Tx, _ *db.Queries) error {
-		return s.queueOffice(ctx, tx, BlobID(f.BlobID), f.Name, s.laneOf(ctx, byUser(userID)))
+	return s.inTxWith(ctx, func(_ *sql.Tx, q *db.Queries) error {
+		return s.queueOffice(ctx, q, BlobID(f.BlobID), f.Name, s.laneOf(ctx, byUser(userID)))
 	})
 }

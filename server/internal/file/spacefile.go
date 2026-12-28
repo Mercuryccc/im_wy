@@ -61,7 +61,7 @@ func (s *Service) CopySpaceFile(ctx context.Context, tx *sql.Tx, from, spaceID, 
 	if err != nil {
 		return 0, err
 	}
-	return id, s.queueDerived(ctx, tx, id, name, byUser(userID))
+	return id, s.queueDerived(ctx, s.q.WithTx(tx), id, name, s.laneOf(ctx, byUser(userID)))
 }
 
 // RenameSpaceFile 由 userID 改文件记录的名称，类型跟着扩展名变；改成图片、PDF、文本的名称时补排缩略图和正文抽取。
@@ -69,5 +69,5 @@ func (s *Service) RenameSpaceFile(ctx context.Context, tx *sql.Tx, id, userID in
 	if err := s.q.WithTx(tx).RenameFile(ctx, db.RenameFileParams{Name: name, Mime: MimeOf(name), ID: id}); err != nil {
 		return err
 	}
-	return s.queueDerived(ctx, tx, id, name, byUser(userID))
+	return s.queueDerived(ctx, s.q.WithTx(tx), id, name, s.laneOf(ctx, byUser(userID)))
 }
