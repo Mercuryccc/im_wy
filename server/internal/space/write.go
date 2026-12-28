@@ -179,13 +179,17 @@ func freeName(name string, isDir bool, taken []sql.NullString) string {
 		ext = path.Ext(name)
 		base = strings.TrimSuffix(name, ext)
 	}
+	used := make(map[sql.NullString]bool, len(taken))
+	for _, k := range taken {
+		used[k] = true
+	}
 	for i := 1; ; i++ {
 		tail := fmt.Sprintf(" (%d)%s", i, ext)
 		b := []rune(base)
 		if over := len(b) + utf8.RuneCountInString(tail) - nameMax; over > 0 {
 			b = b[:max(len(b)-over, 0)]
 		}
-		if n := string(b) + tail; !slices.Contains(taken, nameKey(n)) {
+		if n := string(b) + tail; !used[nameKey(n)] {
 			return n
 		}
 	}
