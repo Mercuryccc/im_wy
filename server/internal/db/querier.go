@@ -393,7 +393,7 @@ type Querier interface {
 	ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error)
 	// 写入完成（或失败）、还没有通知在线终端和写日志的导入。
 	ListFinishedImports(ctx context.Context) ([]ListFinishedImportsRow, error)
-	// 全部群的在会话中的成员。
+	// 全部普通群的在会话中的成员。部门群不算：根部门的群里是全单位的人，按同群下发会把隐藏、隔离的人的地址发给所有人。
 	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
 	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)

@@ -62,18 +62,18 @@ JOIN device_certs c ON c.serial = d.cert_serial
 WHERE d.platform IN (sqlc.slice('platforms')) AND d.cert_expires_at > sqlc.arg('expires_after') AND c.revoked_at IS NULL;
 
 -- name: ListGroupMembers :many
--- 全部群的在会话中的成员。
+-- 全部普通群的在会话中的成员。部门群不算：根部门的群里是全单位的人，按同群下发会把隐藏、隔离的人的地址发给所有人。
 SELECT m.conv_id, m.user_id
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
-WHERE c.type = 'group' AND m.status = 'active'
+WHERE c.type = 'group' AND c.dept_id IS NULL AND m.status = 'active'
 ORDER BY m.conv_id, m.user_id;
 
 -- name: ListMembersOfGroups :many
 SELECT m.conv_id, m.user_id
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
-WHERE c.type = 'group' AND m.status = 'active' AND m.conv_id IN (sqlc.slice('conv_ids'))
+WHERE c.type = 'group' AND c.dept_id IS NULL AND m.status = 'active' AND m.conv_id IN (sqlc.slice('conv_ids'))
 ORDER BY m.conv_id, m.user_id;
 
 -- name: RevokeUserCerts :execrows

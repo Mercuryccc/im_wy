@@ -117,6 +117,7 @@ type Service struct {
 	groupMembers func(convID int64)
 	org          func(ctx context.Context) (*org.Snapshot, error)
 	onDeptGroups func(ctx context.Context)
+	depts        deptGate
 	certs        Certs
 	syncing      sync.Map // 正在处理 sync.offline 的连接
 
@@ -130,7 +131,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, apps: cfg.Apps, spaces: cfg.Spaces, ai: cfg.AI,
-		org: cfg.Org, onDeptGroups: cfg.OnDeptGroups,
+		org: cfg.Org, onDeptGroups: cfg.OnDeptGroups, depts: deptGate{kick: make(chan struct{}, 1)},
 		settings: cfg.Settings, certs: cfg.Certs, now: cfg.Now, log: cfg.Log}
 	if s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())

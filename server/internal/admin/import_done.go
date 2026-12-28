@@ -71,6 +71,7 @@ func (s *Service) finishImports(ctx context.Context) (busy bool, err error) {
 			e.summary = fmt.Sprintf("导入完成：新建 %d 个部门、%d 人，跳过 %d 行", res.CreatedDepts, res.CreatedUsers, res.SkippedRows)
 			e.detail = map[string]any{"created_depts": res.CreatedDepts, "created_users": res.CreatedUsers, "skipped_rows": res.SkippedRows}
 			s.notifier.OrgChanged(ctx)
+			s.groups.DeptsChanged()
 		}
 		s.record(ctx, &Actor{UserID: r.ConfirmedBy.Int64, IP: r.ConfirmedIp, sysadmin: true}, e)
 		if err := s.q.SetImportLogged(ctx, db.SetImportLoggedParams{LoggedAt: nullTime(now), ID: r.ID}); err != nil {

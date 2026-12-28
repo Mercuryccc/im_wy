@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
 
@@ -186,19 +187,26 @@ func (s *Service) Dissolve(ctx context.Context, userID, convID int64) error {
 		if roleOf(members, userID) != protocol.ConvRoleOwner {
 			return errForbidden("只有群主能解散群聊")
 		}
-		for _, m := range members {
-			all = append(all, m.UserID)
-		}
-		seq, err := appendEvent(t, now, protocol.SystemContent{Event: protocol.SysEventGroupDissolved, ActorID: userID})
-		if err != nil {
-			return err
-		}
-		return t.Leave(all, protocol.ConvStatusDissolved, seq, now.UTC().Truncate(time.Millisecond))
+		all, err = dissolve(t, now, userID, members)
+		return err
 	})
 	if err == nil {
 		s.pushEvents(ctx, conv.ID, msgs, all...) // 解散后已没有在会话中的成员
 	}
 	return err
+}
+
+// dissolve 生成 group_dissolved（actor 为 0 表示系统自动解散），把全部成员改为 dissolved，返回他们的 ID。
+func dissolve(t *GroupTx, now time.Time, actor int64, members []db.MemberListRow) ([]int64, error) {
+	all := make([]int64, len(members))
+	for i, m := range members {
+		all[i] = m.UserID
+	}
+	seq, err := appendEvent(t, now, protocol.SystemContent{Event: protocol.SysEventGroupDissolved, ActorID: actor})
+	if err != nil {
+		return nil, err
+	}
+	return all, t.Leave(all, protocol.ConvStatusDissolved, seq, now.UTC().Truncate(time.Millisecond))
 }
 
 // OwnerTransfer 是账号停用时自动转让了群主的一个群。

@@ -90,6 +90,9 @@ func (h *Handler) batchUsers(c *gin.Context, a *Actor) (int, any, error) {
 // batch 逐人执行，每人一个事务，互不影响。
 func (s *Service) batch(ctx context.Context, a *Actor, req protocol.AdminUserBatchRequest) (*protocol.AdminUserBatchResponse, error) {
 	resp := &protocol.AdminUserBatchResponse{Items: make([]protocol.AdminUserBatchResult, 0, len(req.UserIDs))}
+	if req.Action != protocol.AdminBatchResetPassword {
+		defer s.groups.HoldDepts()()
+	}
 	for _, id := range req.UserIDs {
 		res := protocol.AdminUserBatchResult{UserID: id}
 		var err error
