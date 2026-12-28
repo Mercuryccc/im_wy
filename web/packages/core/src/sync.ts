@@ -1611,8 +1611,16 @@ export class SyncEngine {
           await this.exclusive(async () => {
             const now = await this.store.getConversation(item.convId)
             const sent = await this.store.getMessage(item.convId, item.msgId)
-            if (!now || !sent || res.seq <= now.max_seq) return
+            if (!now || !sent) return
             const last = lastMessageOf(now) // 后面还排着自己发的：仍显示最晚的那条
+            if (res.seq <= now.max_seq) {
+              // 重发得到的是以前的序号，后面可能已经有别人的：列表上还是没发出去的那一份，先换掉，再取真正的最后一条
+              if (last?.id !== sent.id || (now.last_msg as StoredMessage).seq !== undefined) return
+              await this.store.putConversation({ id: item.convId, last_msg: sent })
+              this.events.emit('conversations', undefined)
+              void this.refetchConversation(item.convId) // 自己会排队，这里不能等
+              return
+            }
             const newer = !last || last.id === sent.id || compareMessageOrder(last, sent) < 0
             await this.store.putConversation({ id: item.convId, max_seq: res.seq, ...(newer ? { last_msg: sent } : {}) })
             this.events.emit('conversations', undefined)
