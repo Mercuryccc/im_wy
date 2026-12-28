@@ -33,6 +33,7 @@ const (
 	saltMessage
 	saltFile
 	saltQuery
+	saltDocx
 )
 
 func rng(salt, i uint64) *rand.Rand { return rand.New(rand.NewPCG(salt, i)) }

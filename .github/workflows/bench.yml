@@ -11,6 +11,9 @@ on:
       tiers:
         description: '搜索的规模，JSON 数组；gram 是 n 元子字段的最小长度'
         default: '[{"messages": 10000000, "files": 25000, "heap": "4g", "gram": 1}]'
+      server:
+        description: '经真实 im-server 搜索的规模，JSON；不带搜索的几段不受它影响'
+        default: '{"messages": 10000000, "files": 25000, "heap": "4g"}'
   pull_request:
     paths:
       - tools/bench/**
@@ -56,12 +59,18 @@ jobs:
           FILES: ${{ matrix.tier.files }}
           HEAP: ${{ matrix.tier.heap }}
           GRAM: ${{ matrix.tier.gram }}
-        run: bash tools/bench/search.sh "$MESSAGES" "$FILES" "$HEAP" "$GRAM" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash tools/bench/search.sh "$MESSAGES" "$FILES" "$HEAP" "$GRAM" | tee "$RUNNER_TEMP/result.md" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连，1 万个任务排队，任务不丢不重，重建索引和搜索
+      - name: 结果另写成注释
+        if: always()
+        run: bash tools/bench/annotate.sh "$RUNNER_TEMP/result.md"
+
+  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连，1 万个任务和 2000 份 Office 文档排队，任务不丢不重，重建索引和搜索
   server:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || 60 }}
+    env:
+      TIER: ${{ inputs.server || '{"messages":1000000,"files":2500,"heap":"1g"}' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -73,7 +82,14 @@ jobs:
       - name: 压测
         env:
           IM_BENCH_WIPE: "1"
-        run: bash tools/bench/server.sh "$RUNNER_TEMP/bench" | tee -a "$GITHUB_STEP_SUMMARY"
+          ES_HEAP: ${{ fromJSON(env.TIER).heap }}
+          MESSAGES: ${{ fromJSON(env.TIER).messages }}
+          FILES: ${{ fromJSON(env.TIER).files }}
+        run: bash tools/bench/server.sh "$RUNNER_TEMP/bench" "$MESSAGES" "$FILES" | tee "$RUNNER_TEMP/result.md" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 结果另写成注释
+        if: always()
+        run: bash tools/bench/annotate.sh "$RUNNER_TEMP/result.md"
 
       # 服务端日志不含令牌、口令和消息内容
       - name: 失败时显示服务端日志

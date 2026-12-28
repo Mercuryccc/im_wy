@@ -62,7 +62,7 @@ services:
         ES_VERSION: ${ES_VERSION:?deploy/dev.env 里没有填 ES_VERSION，请照 deploy/dev.env.example 填上}
     environment:
       discovery.type: single-node
-      ES_JAVA_OPTS: -Xms1g -Xmx1g
+      ES_JAVA_OPTS: -Xms${ES_HEAP:-1g} -Xmx${ES_HEAP:-1g} # 压测时可以加大，见 tools/bench/server.sh
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
       xpack.security.enabled: "true"
       xpack.security.http.ssl.enabled: "false"
