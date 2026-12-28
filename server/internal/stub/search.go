@@ -411,6 +411,9 @@ func (s *Server) searchHandleMessages(c *gin.Context) {
 			}
 			spans, n := t.spans(sc.terms)
 			from, to := t.window(spans[0][0])
+			if m.Kind != protocol.MsgKindText {
+				m = *protocol.LastMsgOf(m)
+			}
 			hits = append(hits, searchHit[protocol.SearchMessageHit]{score: sc.score(n), at: m.CreatedAt.UnixMilli(), key: m.ID,
 				item: protocol.SearchMessageHit{Message: m, Highlight: t.mark(spans, from, to)}})
 		}

@@ -11649,7 +11649,7 @@ export interface SearchMessagesResponse {
  */
 export interface SearchMessageHit {
   /**
-   * Message 是消息，结构见 docs/api/messages.md。
+   * Message 是消息，结构见 docs/api/messages.md。文字（text）的 content 是完整的，别的类型和 Conv.LastMsg 一样只带摘要，不能当作消息存下来。
    */
   message: Message;
   /**

@@ -120,7 +120,7 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `message` | object | 消息，结构见 [messages.md](../messages.md)；点击后按 `conv_id` 和 `seq` 定位到聊天 |
+| `message` | object | 消息，结构见 [messages.md](../messages.md)；点击后按 `conv_id` 和 `seq` 定位到聊天。`text` 的 `content` 是完整的，别的类型只带摘要：和会话的 `last_msg` 一样，聊天记录、卡片、链接只有标题，Markdown 只有前 200 字（[convs.md](convs.md#会话对象)）。不能当作消息存下来，也不能显示在会话里 |
 | `highlight` | string | 命中片段，带高亮标记 |
 
 - 会话名、发送人姓名由客户端按会话列表和通讯录显示（原型 Search：“信息技术部 李娜 今天 10:42”）。

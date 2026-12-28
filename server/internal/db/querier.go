@@ -661,6 +661,7 @@ type Querier interface {
 	// 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
 	// STRAIGHT_JOIN 固定先按 ID 取消息：MySQL 抽样估出的“每个会话有几条消息”常常少几十倍，会改成从本人的会话出发，
 	// 把这些会话的消息整段扫一遍，消息越多越慢。
+	// 聊天记录只取标题：搜索结果用不到里面的各条，它们可以有几百 KB。
 	SearchableMessages(ctx context.Context, arg SearchableMessagesParams) ([]SearchableMessagesRow, error)
 	// 复核公告搜索的结果：这些 ID 里本人收到的或本人发布的、没撤回的公告。
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
