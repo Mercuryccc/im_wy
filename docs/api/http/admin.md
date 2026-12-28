@@ -291,9 +291,9 @@
 | `not_found` | 404 | 人员不存在，或不在部门管理员的管理范围内 |
 
 - 不提供删除人员的接口：账号只禁用不删除，历史消息和日志里的姓名保持可查。
-- 账号已经禁用时再调用：他还担任群主的群能转让的接着转让，没删掉的共享删掉，返回 200；禁用原因和时间不变。没有可补做的返回 `conflict`。
+- 账号已经禁用时再调用：他还连着的终端断开，还担任群主的群能转让的接着转让，没删掉的共享删掉，返回 200；禁用原因和时间不变。没有可补做的返回 `conflict`。
 - 转让群主和删除共享最长用 1 分钟，到时没做完的也返回 200 和 `incomplete`。
-- 操作日志分两条写。账号禁用后立即写 `admin.user.disable`：`reason`、`revoked_devices`（数量）、`revoked_roles`。转让群主、删除共享结束后，有内容或没做完时写 `admin.user.disable_cleanup`：`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`removed_shares`（数量），没有做完时另有 `incomplete`；补做时只有这一条。
+- 操作日志分两条写。账号禁用后立即写 `admin.user.disable`：`reason`、`revoked_devices`（数量）、`revoked_roles`。转让群主、删除共享结束后，有内容或没做完时写 `admin.user.disable_cleanup`：`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`removed_shares`（数量），补做时断开了终端的另有 `kicked_devices`（数量），没有做完时另有 `incomplete`；补做时只有这一条。
 
 ### POST /api/v1/admin/users/{user_id}/enable
 
@@ -804,11 +804,11 @@
 强制下线，即移除这个终端的登录。请求体为空。
 
 - 吊销该终端的访问令牌、刷新令牌和设备证书（吊销原因 `device_removed`，[../offline.md](../offline.md)）；
-- 在线时先推送 `kicked`（`reason` 为 `device_removed`），再以 4003 断开；
+- 在线时先推送 `kicked`（`reason` 为 `device_removed`），再以 4003 断开；登录已经失效、长连接却还在的，同样断开，返回 204；
 - 结束此人的单点登录会话（[../sso.md](../sso.md#单点退出)）；
 - 不删除终端本地数据（要删除用远程擦除）。终端要重新输密码登录。
 
-响应 204（原型提示“已下线”）。错误：`self_operation`（409，不能下线自己正在用的这个终端）、`not_found`（404，设备不存在或登录已失效）。
+响应 204（原型提示“已下线”）。错误：`self_operation`（409，不能下线自己正在用的这个终端）、`not_found`（404，设备不存在，或登录已失效、也没有连接）。
 
 ### POST /api/v1/admin/devices/{device_id}/wipe
 

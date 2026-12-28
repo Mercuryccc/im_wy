@@ -112,12 +112,13 @@ type kicker struct{ e *env }
 
 func (k kicker) Kick(deviceID, reason, _ string) {
 	k.e.kicks = append(k.e.kicks, deviceID+" "+reason)
+	k.e.online = slices.DeleteFunc(k.e.online, func(d gateway.Identity) bool { return d.DeviceID == deviceID })
 	if k.e.onKick != nil {
 		k.e.onKick()
 	}
 }
 func (kicker) Close(string, int, string) {}
-func (kicker) Online(string) bool        { return false }
+func (k kicker) Online(id string) bool   { return k.e.Online(id) }
 
 func (e *env) Set(_ context.Context, key, _ string, _ time.Duration) error {
 	e.kv[key] = true

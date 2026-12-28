@@ -220,4 +220,17 @@ func TestDisableUserAgain(t *testing.T) {
 	}
 	e.shares = 0
 	want(t, "都做完了", e.call(t, root, "POST", path, nil, nil), "409 conflict")
+
+	e.connect(wang, "dv_w1") // 长连接没有断开成
+	e.connect(li, "dv_l1")
+	e.logs()
+	e.kicks = nil
+	want(t, "还有连着的终端", e.call(t, root, "POST", path, nil, nil), "200")
+	if !slices.Equal(e.kicks, []string{"dv_w1 account_disabled"}) || !e.Online("dv_l1") {
+		t.Errorf("踢下线 = %q", e.kicks)
+	}
+	if a := e.audits; len(a) != 1 || a[0].Summary != "禁用账号 王强（T0009）后转让群主 0 个群，删除文件夹共享 0 个，断开还连着的终端 1 个" || a[0].Detail["kicked_devices"] != 1 {
+		t.Errorf("日志 = %+v", a)
+	}
+	want(t, "断开以后", e.call(t, root, "POST", path, nil, nil), "409 conflict")
 }

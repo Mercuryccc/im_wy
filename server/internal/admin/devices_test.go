@@ -97,6 +97,13 @@ func TestKickDevice(t *testing.T) {
 		t.Errorf("日志 = %+v", a)
 	}
 	want(t, "已经下线", e.call(t, root, "POST", "/devices/dv_w1/kick", nil, nil), "404 not_found")
+
+	// 登录已经失效、长连接还在的，再点一次能断开。
+	e.connect(wang, "dv_w1")
+	want(t, "连接还在", e.call(t, root, "POST", "/devices/dv_w1/kick", nil, nil), "204")
+	if !slices.Equal(e.kicks, []string{"dv_w1 device_removed", "dv_w1 device_removed"}) || e.Online("dv_w1") {
+		t.Errorf("踢下线 = %q", e.kicks)
+	}
 }
 
 func TestWipeDevice(t *testing.T) {

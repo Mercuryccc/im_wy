@@ -135,7 +135,7 @@ func (s *Service) KickDevice(ctx context.Context, a *Actor, id string) error {
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if !ok && !s.accounts.KickOnline(id, protocol.WSKickDeviceRemoved) {
 		return notFound("终端不存在或登录已失效")
 	}
 	s.record(ctx, a, entry{action: "admin.device.kick", target: "device:" + id, label: p.label(), summary: "强制下线 " + deviceSummary(p.DisplayName, d.Platform),
