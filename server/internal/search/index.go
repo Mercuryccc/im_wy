@@ -78,7 +78,7 @@ type layout struct {
 	building map[string]string // 重建中，还不能查
 	buildRev int               // 重建中的索引的 rev，没有在重建时为 0
 	maxRev   int
-	orphans  []string // 哪个别名都不在的：换下来的、中断的重建留下的，或刚建、分片还没就绪的
+	orphans  []string // 用不到的。哪个别名都不在：换下来的、中断的重建留下的，或刚建、分片还没就绪的；也有以前的重建留在“重建中”的
 }
 
 func (x *Index) layout(ctx context.Context, f *family) (layout, error) {
@@ -98,8 +98,14 @@ func (x *Index) layout(ctx context.Context, f *family) (layout, error) {
 		if _, ok := v.Aliases[x.alias(f)]; ok {
 			l.live[period] = name
 		} else if _, ok := v.Aliases[x.building(f)]; ok {
-			l.building[period] = name
 			l.buildRev = max(l.buildRev, rev)
+			if prev := l.building[period]; prev != "" { // 一个月有两个时，次数小的是以前留下的
+				if _, old, _ := x.parseName(f, prev); old > rev {
+					prev, name = name, prev
+				}
+				l.orphans = append(l.orphans, prev)
+			}
+			l.building[period] = name
 		} else {
 			l.orphans = append(l.orphans, name)
 		}
@@ -135,7 +141,8 @@ func (x *Index) create(ctx context.Context, name, alias string, body obj) error 
 		err = nil
 	}
 	if err == nil {
-		err = x.es.Do(ctx, http.MethodGet, "/_cluster/health/"+name+"?wait_for_status=yellow&timeout=30s", nil, nil)
+		// 不等 yellow：主分片还在初始化的新索引就算 yellow 了，这时还不能查。等不到时返回 408
+		err = x.es.Do(ctx, http.MethodGet, "/_cluster/health/"+name+"?wait_for_active_shards=1&timeout=30s", nil, nil)
 		if es.IsStatus(err, http.StatusRequestTimeout) {
 			err = fmt.Errorf("%w：分片一直没有就绪", es.ErrUnavailable)
 		}
@@ -247,9 +254,9 @@ func (x *Index) targets(ctx context.Context, f *family, l layout, period string)
 		l.live[period] = name
 	}
 	names := []string{l.live[period]}
-	if l.buildRev > 0 {
+	// 名字和在用的一样，说明这个月已经换好、“重建中”是上次留下来的：再放进去的话，下次重建会把它当成新的换回来，再连同真正的新索引一起删掉
+	if name := x.indexName(f, period, l.buildRev); l.buildRev > 0 && name != l.live[period] {
 		if l.building[period] == "" { // 重建期间跨了月
-			name := x.indexName(f, period, l.buildRev)
 			if err := x.create(ctx, name, x.building(f), nil); err != nil {
 				return nil, err
 			}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -59,7 +60,33 @@ func TestCreateWaits(t *testing.T) {
 	}
 }
 
+// 一个月同时有两个“重建中”的索引时，用次数大的，另一个当作没用的。
+func TestLayoutTwoBuilding(t *testing.T) {
+	_, x := newFakeES(t)
+	for _, rev := range []int{2, 10, 1} {
+		if err := x.create(t.Context(), x.indexName(messages, "2027.01", rev), x.building(messages), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 20 { // 每次读到的先后不定
+		l, err := x.layout(t.Context(), messages)
+		slices.Sort(l.orphans)
+		if err != nil || l.building["2027.01"] != "im-msg-2027.01-r10" || l.buildRev != 10 || !slices.Equal(l.orphans, []string{"im-msg-2027.01-r1", "im-msg-2027.01-r2"}) {
+			t.Fatalf("索引 = %+v %v", l, err)
+		}
+	}
+}
+
 // 下面对着真实的 Elasticsearch。
+
+// 分片等不到就绪时 Elasticsearch 返回 408，create 靠它判断；升级以后改成别的，这里会发现。
+func TestHealthTimeoutStatus(t *testing.T) {
+	x := newIndex(t)
+	err := x.es.Do(t.Context(), http.MethodGet, "/_cluster/health/"+x.prefix+"missing?wait_for_active_shards=1&timeout=1s", nil, nil)
+	if !es.IsStatus(err, http.StatusRequestTimeout) {
+		t.Errorf("等不存在的索引 = %v，应为 408", err)
+	}
+}
 
 func newIndex(t *testing.T) *Index {
 	t.Helper()
