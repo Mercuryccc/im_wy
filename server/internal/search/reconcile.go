@@ -301,7 +301,7 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 			}
 			continue
 		}
-		b.add(0, document{family: f, at: g.at, id: id, version: deleteVersion})
+		b.add(document{family: f, at: g.at, id: id, version: deleteVersion}, 0)
 	}
 	for id, w := range want {
 		g, in := got[id]
@@ -335,7 +335,7 @@ func (s *Indexer) reconcileKB(ctx context.Context, cutoff time.Time) (repaired, 
 		}
 		after = ids[len(ids)-1]
 		b := &batch{}
-		if err := s.addKB(ctx, b, 0, ids, &textCache{texts: s.texts}); err != nil {
+		if err := s.repairEntries(ctx, b, ids, s.kbEntries(ctx, b)); err != nil {
 			return repaired, failed, err
 		}
 		errs, err := within(ctx, s.stepMax, func(ctx context.Context) ([]error, error) { return s.x.write(ctx, b.docs) })
@@ -366,13 +366,13 @@ func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map
 	switch f {
 	case kb:
 		_, entries := splitKeys(keys)
-		return s.addKB(ctx, b, 0, entries, &textCache{texts: s.texts})
+		return s.repairEntries(ctx, b, entries, s.kbEntries(ctx, b))
 	case files:
 		msgs, entries := splitKeys(keys)
 		if err := s.loadFiles(ctx, b, byKey, msgs); err != nil || len(entries) == 0 {
 			return err
 		}
-		return s.addEntries(ctx, b, 0, entries, &textCache{texts: s.texts})
+		return s.repairEntries(ctx, b, entries, fileEntries(b, &textCache{texts: s.texts}))
 	case notices:
 		ids := make([]int64, len(keys))
 		for i, k := range keys {
