@@ -30,6 +30,14 @@ describe('Markdown 显示', () => {
     expect(walk(renderMarkdown('见 [1]')).text).toBe('见 [1]')
   })
 
+  it('只让一部分地址能点时：别的写成文字，并写出完整地址；文字就是地址的不重复', () => {
+    const own = (href: string): boolean => href.startsWith('https://im.example/')
+    const { nodes, text } = walk(renderMarkdown('[查看**原文**](https://a.cn/x) https://b.cn [https://c.cn](https://d.cn/) [制度](https://im.example/spaces/1/entries/2)[1]', [1], own))
+    expect(nodes.filter((n) => n.type === 'a').map((n) => n.props!.href)).toEqual(['https://im.example/spaces/1/entries/2'])
+    expect(nodes.filter((n) => n.type === 'strong' || n.type === 'button')).toHaveLength(2)
+    expect(text).toBe('查看原文（https://a.cn/x） https://b.cn https://c.cn（https://d.cn/） 制度1')
+  })
+
   it('脚本、事件属性、危险地址都只是文字：没有别的元素和属性，原文字还在', () => {
     const evil = [
       '<script>alert(1)</script>',

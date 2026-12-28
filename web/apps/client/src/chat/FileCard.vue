@@ -27,7 +27,7 @@ const props = defineProps<{
   /** 消息还在发送中（还没有服务端确认）。 */
   sending: boolean
   /** 直连收发的文件。 */
-  direct?: { path?: string; sealed?: true; canReceive: boolean; receiving?: DirectReceiving }
+  direct?: { path?: string; sealed?: true; canReceive: boolean; refused?: true; receiving?: DirectReceiving }
 }>()
 
 const emit = defineEmits<{
@@ -49,6 +49,7 @@ const status = computed(() => {
     if (r?.state === 'failed') return r.error ?? '接收失败'
     if (props.direct.path) return props.mine ? '从本机直连发送' : '已接收到本机'
     if (props.direct.canReceive) return '未接收'
+    if (props.direct.refused) return '服务器没有存档，不能接收'
   }
   if (missing.value) return '文件还没有上传'
   if (props.mine && props.instant) return '秒传完成（服务器已有相同文件）'

@@ -33,6 +33,13 @@ it('回登录页时关掉确认框：等着的确认按取消返回（ElMessageB
   expect(box.close).toHaveBeenCalledTimes(1)
 })
 
+it('确认按钮默认是红的；不会破坏什么的用主色', async () => {
+  box.confirm.mockResolvedValue('confirm')
+  await confirmDanger('禁用？')
+  await confirmDanger('恢复张伟的账号？', { danger: false })
+  expect(box.confirm.mock.calls.map((c) => (c[2] as { confirmButtonClass: string }).confirmButtonClass)).toEqual(['el-button--danger', 'el-button--primary'])
+})
+
 it('确认返回 true，取消返回 false', async () => {
   box.confirm.mockResolvedValueOnce('confirm').mockRejectedValueOnce('cancel')
   await expect(confirmDanger('停用？')).resolves.toBe(true)

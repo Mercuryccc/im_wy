@@ -231,6 +231,31 @@ describe('降级时的接收', () => {
     expect((await wang.badge(DIRECT))[0]).toBe(1)
   })
 
+  it('一次补发 150 条积压的消息全部收下；一个人连着发太多就先不收，过一会再收，不影响别人', async () => {
+    const { wang, zhang, chen, all } = await office()
+    for (const t of all) t.down()
+    zhang.link.up = false
+    for (let i = 0; i < 150; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`第 ${i} 条`))
+    zhang.link.up = true
+    wang.direct.reach.failed(wang.server.net.peer(17, 'dv_17'))
+    zhang.link.hello(wang.link)
+    await run(300)
+    expect(await zhang.sync.listMessages(DIRECT)).toHaveLength(150)
+
+    for (let i = 0; i < 300; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`又 ${i} 条`))
+    await run(300)
+    const got = (await zhang.sync.listMessages(DIRECT)).length
+    expect(got).toBeGreaterThanOrEqual(200)
+    expect(got).toBeLessThan(210)
+    await chen.sync.sendMessage(GROUP, 'text', text('别人发的'))
+    await run(300)
+    expect(await zhang.texts(GROUP)).toEqual(['别人发的'])
+    // 没收下的留在对方的发件箱里，一条不少、顺序不变
+    await run(60_000)
+    const texts = await zhang.texts(DIRECT)
+    expect([texts.length, texts.at(-1)]).toEqual([450, '又 299 条'])
+  })
+
   it('签名不对、冒充别人：拒收，不入库', async () => {
     for (const f of [await forge({}, true), await forge({ sender_id: 21 }), await forge({ device_id: 'dv_x' })]) {
       expect(await f.send()).toBe('bad_signature')

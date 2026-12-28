@@ -19,6 +19,7 @@ import {
   defaultFileHasher,
   interruptReason,
   isImageFile,
+  plainName,
   uploadView,
   type DownloadManager,
   type DownloadSnapshot,
@@ -390,7 +391,7 @@ export function cancelDownload(key: string): void {
 export function saveUrl(url: string, name: string): void {
   const a = document.createElement('a')
   a.href = url
-  a.download = name
+  a.download = plainName(name)
   a.rel = 'noopener'
   a.style.display = 'none'
   document.body.appendChild(a)

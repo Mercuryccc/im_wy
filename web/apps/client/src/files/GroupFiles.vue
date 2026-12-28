@@ -77,7 +77,7 @@ watch(
         :key="entry.id"
         type="button"
         class="fr"
-        :title="entry.name"
+        :title="row.name"
         @click="go({ at: 'entry', spaceId: entry.space_id, entryId: entry.id })"
       >
         <span
@@ -86,7 +86,7 @@ watch(
           aria-hidden="true"
         >{{ row.badge.label }}</span>
         <span>
-          <b class="ell">{{ entry.name }}</b>
+          <b class="ell">{{ row.name }}</b>
           <small class="ell num">{{ row.size }} · {{ row.by }} · {{ row.at }}</small>
         </span>
       </button>

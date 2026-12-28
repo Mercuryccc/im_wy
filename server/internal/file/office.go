@@ -24,11 +24,16 @@ import (
 // 得到的 PDF 加密存成派生 blob，记在 blobs.preview_blob_id，再安排从 PDF 里抽取正文。没排过的，第一次请求预览时补排。
 
 // KindPreview 是把 Office 文档转成 PDF 的任务。
-var KindPreview = task.Kind{Name: "file.preview", Queue: "file.preview", Summary: func(p []byte) string {
+var KindPreview = task.Kind{Name: "file.preview", Queue: "file.preview", Summary: officeSummary}
+
+// KindPreviewSlow 同 KindPreview，排在慢队列里（derive.go）。
+var KindPreviewSlow = task.Kind{Name: "file.preview_slow", Queue: "file.preview_slow", Summary: officeSummary}
+
+func officeSummary(p []byte) string {
 	var job officeJob
 	_ = json.Unmarshal(p, &job)
 	return "blob " + job.Blob
-}}
+}
 
 // Office 转换的状态（blobs.preview_status），NULL 是没排过。queued、converting、ready、failed 同 protocol 的
 // 预览状态；超时单独记，接口上是 failed + convert_timeout。
@@ -51,21 +56,25 @@ type officeJob struct {
 	Ext  string `json:"ext"`  // 文件名的扩展名，小写、不带点
 }
 
-// queueOffice 在事务 tx 里给 blob 安排转换：名称是 Office 文档、不超过 100 MB、还没排过时改为 queued 并写任务。
-func (s *Service) queueOffice(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
+// queueOffice 在事务 q 里给 blob 安排转换：名称是 Office 文档、不超过 100 MB、还没排过时改为 queued 并写任务，slow 决定进哪条队列。
+func (s *Service) queueOffice(ctx context.Context, q *db.Queries, blob BlobID, name string, slow func() bool) error {
 	ext := Ext(name)
 	if s.office == nil || !officeExts[ext] {
 		return nil
 	}
-	n, err := s.q.WithTx(tx).MarkPreviewQueued(ctx, db.MarkPreviewQueuedParams{ID: blob[:], Size: officeMaxBytes})
+	n, err := q.MarkPreviewQueued(ctx, db.MarkPreviewQueuedParams{ID: blob[:], Size: officeMaxBytes})
 	if err != nil || n == 0 {
 		return err
 	}
-	_, err = task.Enqueue(ctx, tx, KindPreview, officeJob{Blob: hex.EncodeToString(blob[:]), Ext: ext}, s.now())
+	kind := KindPreview
+	if slow() {
+		kind = KindPreviewSlow
+	}
+	_, err = task.EnqueueTo(ctx, q, kind, officeJob{Blob: hex.EncodeToString(blob[:]), Ext: ext}, s.now())
 	return err
 }
 
-func (s *Service) handleOffice(ctx context.Context, t *task.Task) error {
+func (s *Service) handleOffice(ctx context.Context, t *task.Task, slow bool) error {
 	var job officeJob
 	if err := t.Decode(&job); err != nil {
 		return err
@@ -74,14 +83,20 @@ func (s *Service) handleOffice(ctx context.Context, t *task.Task) error {
 	if err != nil || len(id) != len(BlobID{}) || !officeExts[job.Ext] {
 		return task.Permanent(fmt.Errorf("file: Office 转换任务的内容不对：%q %q", job.Blob, job.Ext))
 	}
-	return s.convertOffice(ctx, BlobID(id), job.Ext, t.Attempts, func() (*sql.Tx, error) { return t.Tx(ctx) })
+	return s.convertOffice(ctx, BlobID(id), job.Ext, t.Attempts, slow, func() (*sql.Tx, error) { return t.Tx(ctx) })
 }
 
-// convertOffice 把 blob 转成 PDF。attempts 是之前失败过几次；begin 取任务的事务（由任务框架提交）。
-// blob 已删除或已处理过时什么都不做。
-func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, attempts int, begin func() (*sql.Tx, error)) error {
+// convertOffice 把 blob 转成 PDF。attempts 是之前失败过几次；slow 是任务来自慢队列，转好以后的正文抽取也进慢队列；
+// begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
+func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, attempts int, slow bool, begin func() (*sql.Tx, error)) error {
 	if s.office == nil {
 		return errors.New("file: 没有设置 IM_GOTENBERG_URL（Gotenberg 地址），不能转换 Office 文件")
+	}
+	select { // 等另一条队列正在转的那一个；轮到以后才显示转换中
+	case s.officeSlot <- struct{}{}:
+		defer func() { <-s.officeSlot }()
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	b, err := s.q.GetBlob(ctx, id[:])
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !waiting(b.PreviewStatus.String)) {
@@ -109,7 +124,7 @@ func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, atte
 	if err != nil {
 		s.log.WarnContext(ctx, "office convert failed", "blob", hex.EncodeToString(id[:]), "err", err)
 	}
-	if done, err := s.finishOffice(ctx, id, status, err, out, wrapped, size, begin); err != nil || !done {
+	if done, err := s.finishOffice(ctx, id, status, err, out, wrapped, size, slow, begin); err != nil || !done {
 		if status == protocol.FilePreviewStatusReady {
 			err = errors.Join(err, s.disk.RemoveBlob(out))
 		}
@@ -123,7 +138,7 @@ func waiting(status string) bool {
 }
 
 // finishOffice 在任务的事务里记下结果；转好的再安排抽取正文，没转成的（原因是 cause）也就没有正文，以前按别的扩展名没抽出来的再通知一次。期间已被别的任务处理了时返回 false。
-func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, cause error, out BlobID, wrapped []byte, size int64, begin func() (*sql.Tx, error)) (bool, error) {
+func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, cause error, out BlobID, wrapped []byte, size int64, slow bool, begin func() (*sql.Tx, error)) (bool, error) {
 	tx, err := begin()
 	if err != nil {
 		return false, err
@@ -152,7 +167,7 @@ func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, ca
 	if err := q.SetPreview(ctx, set); err != nil {
 		return false, err
 	}
-	return true, s.enqueueText(ctx, tx, id, textJob{PDF: true, Preview: true})
+	return true, s.enqueueText(ctx, q, id, textJob{PDF: true, Preview: true}, always(slow))
 }
 
 // officePDF 解密原文件、转换，把得到的 PDF 加密存成新的 blob；明文不落盘。
@@ -265,10 +280,12 @@ func (s *Service) officePreview(f db.GetFileRow) protocol.FilePreview {
 	return p
 }
 
-// ensureOffice 给还没排过转换的 Office 文件补排（例如接上转换之前上传的）；已经排过的什么都不做。
-func (s *Service) ensureOffice(ctx context.Context, f db.GetFileRow, p protocol.FilePreview) error {
+// ensureOffice 给还没排过转换的 Office 文件补排（例如接上转换之前上传的），算在请求预览的 userID 头上；已经排过的什么都不做。
+func (s *Service) ensureOffice(ctx context.Context, userID int64, f db.GetFileRow, p protocol.FilePreview) error {
 	if f.PreviewStatus.Valid || p.Kind != protocol.FilePreviewKindOffice || p.Status != protocol.FilePreviewStatusQueued {
 		return nil
 	}
-	return s.inTxWith(ctx, func(tx *sql.Tx, _ *db.Queries) error { return s.queueOffice(ctx, tx, BlobID(f.BlobID), f.Name) })
+	return s.inTxWith(ctx, func(_ *sql.Tx, q *db.Queries) error {
+		return s.queueOffice(ctx, q, BlobID(f.BlobID), f.Name, s.laneOf(ctx, byUser(userID)))
+	})
 }

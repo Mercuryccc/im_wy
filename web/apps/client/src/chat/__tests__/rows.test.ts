@@ -177,6 +177,15 @@ describe('消息行的显示数据', () => {
     expect([text.copy, file.copy]).toEqual([text.text, ''])
   })
 
+  it('重算时内容和姓名没变就用原来切好的；改了名、内容变了再切', () => {
+    const m = msg('m1', 1, 0, { content: { text: 'Hi @李娜', mentions: [21] } })
+    const first = messages([m])[0]!.segments
+    expect(messages([{ ...m, seq: 2 }], { wallNow: NOW + MINUTE })[0]!.segments).toBe(first)
+    expect(messages([m], { nameOf: () => '李' })[0]!.segments).toMatchObject([{ text: 'Hi ' }, { type: 'mention', text: '@李' }, { text: '娜' }])
+    ;(m.content as { text: string }).text = '改过的'
+    expect(messages([m])[0]!.segments).toMatchObject([{ type: 'text', text: '改过的' }])
+  })
+
   it('卡片、链接、Markdown 有各自的显示数据，能复制出文字；不认识的类型只有摘要', () => {
     const [card, md, odd] = take(
       messages([
@@ -265,6 +274,11 @@ describe('直连消息', () => {
     expect(f.file?.id).toBe(0)
     expect(i.localFile).toEqual({ path: 'D:/a.png', canReceive: false })
     expect(i.file?.id).toBe(-1)
+    // 服务端不给存档的不再收；已经收下的、自己发的照常
+    const refused = (p2p: object, extra = {}) => take(messages([{ ...file, ...extra, p2p: { state: 'rejected', raw: 'x', ...p2p } }]), 1)[0]!.localFile
+    expect([refused({}), refused({ path: 'D:/a.zip' }), refused({ path: 'D:/a.zip' }, { sender_id: 9 })]).toEqual([
+      { path: undefined, canReceive: false, refused: true }, { path: 'D:/a.zip', canReceive: false }, { path: 'D:/a.zip', canReceive: false },
+    ])
   })
 
   it('“已切换到局域网直连”放在切换之后的第一条消息前面', () => {

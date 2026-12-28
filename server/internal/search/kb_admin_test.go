@@ -153,8 +153,8 @@ func TestKBAdminRetry(t *testing.T) {
 	if fail := call("POST", "/jobs/retry", "", &got); fail != "" || got.Queued != 3 || e.job(t, a) != "pending  0" {
 		t.Errorf("全部重试 = %s %+v", fail, got)
 	}
-	e.exec(t, "DELETE FROM outbox WHERE queue = 'file.text'")
-	if err := e.run(t); err != nil || e.job(t, a) != "pending  0" || len(e.take(t, "file.text")) != 1 {
+	e.exec(t, "DELETE FROM outbox WHERE queue = 'file.text_slow'")
+	if err := e.run(t); err != nil || e.job(t, a) != "pending  0" || len(e.take(t, "file.text_slow")) != 1 {
 		t.Errorf("没抽出文字的要重新抽取：%v，%s", err, e.job(t, a))
 	}
 	var text, preview string
@@ -163,7 +163,7 @@ func TestKBAdminRetry(t *testing.T) {
 	}
 	e.withOffice(t)
 	e.entriesChanged(t, b, b2)
-	if err := e.run(t); err != nil || e.job(t, b) != "pending  0" || e.job(t, b2) != "pending  0" || len(e.take(t, "file.preview")) != 1 {
+	if err := e.run(t); err != nil || e.job(t, b) != "pending  0" || e.job(t, b2) != "pending  0" || len(e.take(t, "file.preview_slow")) != 1 {
 		t.Errorf("转换超时的要重新转换，同一内容只转一次：%v，%s，%s", err, e.job(t, b), e.job(t, b2))
 	}
 	e.exec(t, "UPDATE blobs SET text_status = 'failed', preview_status = 'ready', preview_blob_id = id WHERE id = ?", office[:]) // 转好了，没抽出来
@@ -174,7 +174,7 @@ func TestKBAdminRetry(t *testing.T) {
 	if fail := call("POST", "/jobs/retry", "", &got); fail != "" || got.Queued != 2 {
 		t.Errorf("再重试 = %s %+v", fail, got)
 	}
-	if err := e.run(t); err != nil || e.job(t, b) != "pending  0" || e.job(t, b2) != "pending  0" || len(e.take(t, "file.text")) != 1 || len(e.take(t, "file.preview")) != 0 {
+	if err := e.run(t); err != nil || e.job(t, b) != "pending  0" || e.job(t, b2) != "pending  0" || len(e.take(t, "file.text_slow")) != 1 || len(e.take(t, "file.preview_slow")) != 0 {
 		t.Errorf("转好了的只重新抽取：%v，%s，%s", err, e.job(t, b), e.job(t, b2))
 	}
 	e.exec(t, "UPDATE ai_index_jobs SET status = 'done'")

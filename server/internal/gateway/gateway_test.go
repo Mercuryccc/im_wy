@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -71,7 +72,9 @@ func (f failure) ProtocolError() protocol.Error { return f.e }
 
 func newTestServer(t *testing.T, cfg Config) (*Server, string) {
 	t.Helper()
-	cfg.Auth = fakeAuth{}
+	if cfg.Auth == nil {
+		cfg.Auth = fakeAuth{}
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -400,6 +403,216 @@ func TestKickAndClose(t *testing.T) {
 	s.Close("d2", protocol.WSCloseUnauthenticated, "password_changed")
 	c.closed(protocol.WSCloseUnauthenticated)
 	s.Kick("nobody", protocol.WSKickAdmin, "") // 不在线：什么也不做
+}
+
+// revocable 是能吊销的 fakeAuth。
+type revocable struct {
+	fakeAuth
+	revoked atomic.Bool
+	db      atomic.Bool // 数据库断开
+}
+
+func (a *revocable) Authenticate(ctx context.Context, req protocol.WSAuthRequest, peer Peer) (Identity, error) {
+	if a.db.Load() {
+		req.Token = "boom"
+	} else if a.revoked.Load() {
+		req.Token = ""
+	}
+	return a.fakeAuth.Authenticate(ctx, req, peer)
+}
+
+// 校验完令牌、还没有登记进连接表时被下线：Kick 找不到这条连接，登记以后要查出会话已经吊销，不能留下来。
+func TestKickBeforeRegister(t *testing.T) {
+	for name, tc := range map[string]struct {
+		old   bool // 同一个终端原来就有一条连接
+		db    bool // 再查时数据库断开
+		code  string
+		close int
+	}{
+		"新连接":   {code: protocol.CodeUnauthorized, close: protocol.WSCloseUnauthenticated},
+		"替换旧连接": {old: true, code: protocol.CodeUnauthorized, close: protocol.WSCloseUnauthenticated},
+		"查不了":   {db: true, code: protocol.CodeInternal, close: protocol.WSCloseInternalError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, p := &revocable{}, &fakePresence{}
+			var slow atomic.Bool
+			entered, hold := make(chan struct{}), make(chan struct{})
+			s, url := newTestServer(t, Config{Auth: a, Presence: p, RecallWindow: func(context.Context) (int, error) {
+				if slow.CompareAndSwap(true, false) {
+					close(entered)
+					<-hold
+				}
+				return 120, nil
+			}})
+			if tc.old {
+				login(t, url, "u1", "d1")
+			}
+			slow.Store(true)
+			c := dial(t, url)
+			c.write(`{"t":"auth","id":1,"d":{"token":"u1","device_id":"d1","client_version":"1.0.0"}}`)
+			<-entered // 令牌已经通过，还没有登记
+			a.revoked.Store(true)
+			a.db.Store(tc.db)
+			if !tc.old { // 原来有连接时不调 Kick：看登记时替换掉它以后，在线状态有没有清掉
+				s.Kick("d1", protocol.WSKickAdmin, "已被管理员强制下线")
+			}
+			close(hold)
+			if r := c.res(); r.OK || r.Err == nil || r.Err.Code != tc.code {
+				t.Errorf("auth 响应 = %+v %s", r, r.D)
+			}
+			c.closed(websocket.StatusCode(tc.close))
+			waitFor(t, func() bool { return !s.Online("d1") })
+			if n := s.Push([]int64{1}, "test.pushed", 1, nil); n != 0 {
+				t.Errorf("还能推给 %d 人", n)
+			}
+			waitFor(t, func() bool { ev := p.list(); return len(ev) > 0 && ev[len(ev)-1] == "off d1" })
+		})
+	}
+}
+
+// big 登记返回 n 字节的 test.big 和计数的 test.count（按顺序处理）；返回处理了几个 test.count。
+func big(s *Server, n int) *atomic.Int64 {
+	var count atomic.Int64
+	page := strings.Repeat("x", n)
+	s.Handle("test.big", func(context.Context, *Conn, json.RawMessage) (any, error) { return page, nil }, false)
+	s.Handle("test.count", func(context.Context, *Conn, json.RawMessage) (any, error) { return count.Add(1), nil }, true)
+	return &count
+}
+
+// conn 返回终端现在的连接。
+func (s *Server) conn(id string) *Conn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.devices[id]
+}
+
+func (c *Conn) backlog() (frames int, bytes int64) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return len(c.out), c.queued
+}
+
+// drain 一直读到连接断开，返回读到的帧数、最后一帧和关闭码（没收到关闭帧时是 -1）。
+func (c *wsClient) drain() (n int, last string, code websocket.StatusCode) {
+	c.t.Helper()
+	c.ws.SetReadLimit(64 << 20)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for {
+		_, data, err := c.ws.Read(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				c.t.Error("连接一直没有断开")
+			}
+			return n, last, websocket.CloseStatus(err)
+		}
+		n, last = n+1, string(data[:min(len(data), 200)])
+	}
+}
+
+// 客户端只发请求、不读响应：排着的字节超过上限就断开，占着的内存马上放掉。
+func TestSlowReaderBytes(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	big(s, 1<<20)
+	c, _ := login(t, url, "u1", "d1")
+	conn := s.conn("d1")
+	for i := range 60 {
+		c.write(fmt.Sprintf(`{"t":"test.big","id":%d}`, i+2))
+	}
+	waitFor(t, conn.leaving)
+	if frames, _ := conn.backlog(); frames != 0 {
+		t.Errorf("断开以后还排着 %d 帧", frames)
+	}
+	if n, last, code := c.drain(); code != websocket.StatusInternalError || n > 40 {
+		t.Errorf("读到 %d 帧，最后是 %.60s，关闭码 %d", n, last, code)
+	}
+
+	// 队列空着时，一帧再大也发得出去。
+	big(s, maxQueued+1)
+	c, _ = login(t, url, "u1", "d2")
+	c.ws.SetReadLimit(64 << 20)
+	for i := range 3 {
+		c.write(fmt.Sprintf(`{"t":"test.big","id":%d}`, i+2))
+		if _, data, _ := c.read(20 * time.Second); len(data) < maxQueued {
+			t.Fatalf("第 %d 帧：%d 字节", i, len(data))
+		}
+	}
+	conn = s.conn("d2")
+	waitFor(t, func() bool { _, bytes := conn.backlog(); return bytes == 0 })
+}
+
+// 写队列里排着大响应、对方又不读的时候下线：排着的马上丢掉，之后的请求不再处理，到时间就断开。
+func TestKickSlowReader(t *testing.T) {
+	kicked := `{"t":"event.push","d":{"kind":"kicked","reason":"admin","msg":"下线"}}`
+	for name, tc := range map[string]struct {
+		end   func(s *Server, t *testing.T, url string)
+		last  string
+		code  websocket.StatusCode
+		grace time.Duration
+	}{
+		"踢下线":  {end: func(s *Server, _ *testing.T, _ string) { s.Kick("d1", protocol.WSKickAdmin, "下线") }, last: kicked, code: protocol.WSCloseKicked},
+		"退出":   {end: func(s *Server, _ *testing.T, _ string) { s.Close("d1", 1000, "logout") }, code: 1000},
+		"被替换":  {end: func(_ *Server, t *testing.T, url string) { login(t, url, "u1", "d1") }, code: protocol.WSCloseReplaced},
+		"一直不读": {end: func(s *Server, _ *testing.T, _ string) { s.Kick("d1", protocol.WSKickAdmin, "下线") }, code: -1, grace: 200 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, url := newTestServer(t, Config{})
+			if tc.grace > 0 {
+				s.grace = tc.grace
+			}
+			count := big(s, 4<<20)
+			c, _ := login(t, url, "u1", "d1")
+			conn := s.conn("d1")
+			for i := range 4 { // 本机的 TCP 缓冲装不下一帧，写循环停在前面的帧上
+				c.write(fmt.Sprintf(`{"t":"test.big","id":%d}`, i+2))
+			}
+			waitFor(t, func() bool { n, _ := conn.backlog(); return n >= 2 })
+			tc.end(s, t, url)
+			for i := range 20 {
+				c.write(fmt.Sprintf(`{"t":"test.count","id":%d}`, i+20))
+			}
+			if frames, _ := conn.backlog(); frames != 0 {
+				t.Errorf("下线以后还排着 %d 帧", frames)
+			}
+			if tc.grace > 0 {
+				time.Sleep(3 * tc.grace)
+			}
+			n, last, code := c.drain()
+			if code != tc.code || n > 3 || tc.last != "" && last != tc.last {
+				t.Errorf("读到 %d 帧，最后是 %.100s，关闭码 %d", n, last, code)
+			}
+			if count.Load() != 0 {
+				t.Errorf("下线以后又处理了 %d 个请求", count.Load())
+			}
+		})
+	}
+}
+
+// 排在有序队列里、还没开始处理的请求，下线以后不再处理；已经开始的做完。
+func TestKickDropsQueuedRequests(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	var started, finished atomic.Int64
+	hold := make(chan struct{})
+	s.Handle("test.hold", func(context.Context, *Conn, json.RawMessage) (any, error) {
+		started.Add(1)
+		<-hold
+		return finished.Add(1), nil
+	}, true)
+	c, _ := login(t, url, "u1", "d1")
+	conn := s.conn("d1")
+	for i := range 5 {
+		c.write(fmt.Sprintf(`{"t":"test.hold","id":%d}`, i+2))
+	}
+	waitFor(t, func() bool { return started.Load() == 1 && len(conn.ordered) == 4 })
+	s.Kick("d1", protocol.WSKickAdmin, "下线")
+	close(hold)
+	if _, last, code := c.drain(); code != protocol.WSCloseKicked || !strings.Contains(last, "kicked") {
+		t.Errorf("最后是 %s，关闭码 %d", last, code)
+	}
+	waitFor(t, func() bool { return !s.Online("d1") })
+	if started.Load() != 1 || finished.Load() != 1 {
+		t.Errorf("开始 %d 个，做完 %d 个", started.Load(), finished.Load())
+	}
 }
 
 func TestOrgChangedIsCoalesced(t *testing.T) {

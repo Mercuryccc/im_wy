@@ -11,7 +11,7 @@ import { imageEntry, loadImage, localTooLarge } from '../im/images'
 const props = defineProps<{
   file: MessageFile
   /** 直连收到、服务器上还没有的图片。 */
-  direct?: { canReceive: boolean; receiving?: DirectReceiving }
+  direct?: { canReceive: boolean; refused?: true; receiving?: DirectReceiving }
 }>()
 const emit = defineEmits<{ open: []; receive: [] }>()
 
@@ -31,7 +31,9 @@ const note = computed(() => {
     const r = props.direct?.receiving
     if (r?.state === 'running') return `直连接收中 ${r.size ? Math.floor((r.received / r.size) * 100) : 0}%`
     if (r?.state === 'waiting') return '等待对方上线后接着接收'
-    return r?.error ?? (props.direct?.canReceive ? '图片还没有接收' : '图片还没有上传')
+    if (r?.error) return r.error
+    if (props.direct?.refused) return '服务器没有存档，不能接收'
+    return props.direct?.canReceive ? '图片还没有接收' : '图片还没有上传'
   }
   switch (entry.value?.status) {
     case 'pending':

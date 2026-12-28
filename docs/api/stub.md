@@ -97,17 +97,17 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 接口 | 接口桩的行为 |
 | --- | --- |
 | `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；带着已被远程擦除的 `device.id` 登录返回 `device_wiped`。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
-| `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>终端已被远程擦除时返回 `device_wiped` |
+| `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>令牌是这台终端的，而它已被远程擦除时返回 `device_wiped` |
 | `POST /api/v1/auth/logout` | 吊销本终端的令牌，以关闭码 1000 断开本终端的 WebSocket，清除 `im_rt`；总是返回 204 |
 | `GET /api/v1/auth/me` | 返回当前用户和角色；必须先改密的账号也能调 |
 | `POST /api/v1/auth/password` | 按默认规则校验新密码：8 位以上、含大小写字母、含数字、不能与工号相同（不区分大小写）。<br>当前密码输错计入登录的失败次数。<br>成功后清除 `must_change_password`；本账号的其他终端收到 `kicked`（`password_changed`）后以 4003 断开 |
 | `GET /api/v1/auth/password-policy` | 固定返回默认规则：`{"min_length": 8, "rules": ["upper_lower", "digit", "not_username"]}` |
-| `/ws` 连接 | `auth` 必须是第一帧，10 秒内不到、或先发了别的帧，以 4001 断开。<br>令牌无效或与 `device_id` 不符时回 `unauthorized` 后以 4001 断开；`client_version` 必填。<br>60 秒没收到任何帧以 4008 断开；帧超过 1 MB 以 1009 断开；不是 JSON 或缺少 `t` 以 4000 断开。<br>终端在离线时被远程擦除的，回 `device_wiped` 后以 4003 断开。<br>同一设备建立新连接时，旧连接以 4009 断开 |
+| `/ws` 连接 | `auth` 必须是第一帧，10 秒内不到、或先发了别的帧，以 4001 断开。<br>令牌无效或与 `device_id` 不符时回 `unauthorized` 后以 4001 断开；`client_version` 必填。<br>60 秒没收到任何帧以 4008 断开；帧超过 1 MB 以 1009 断开；不是 JSON 或缺少 `t` 以 4000 断开。<br>令牌是这台终端的，而它在离线时被远程擦除的，回 `device_wiped` 后以 4003 断开。<br>同一设备建立新连接时，旧连接以 4009 断开 |
 | `ping` | 回 `pong` |
 | `msg.send` | 校验 `id`（UUIDv7）、`kind` 和内容：<br>- 文字不能为空，最多 5000 字；<br>- @ 的人必须在会话里；<br>- @所有人只能在群聊里用，普通成员用返回 `forbidden`；<br>- 引用的消息必须在本会话、本人看得到。<br>文字消息的引用由服务端补全 `seq`、发送者、类型和摘要。<br>图片、文件、表情的检查和补全、退群后发消息、AI 对话见「会话与群管理、消息」。<br>同一发送者在同一会话重复发同一 `id`，返回第一次的结果，不再推送；别人或别的会话用过的 `id` 返回 `conflict`。<br>全员禁言的群里普通成员返回 `conv_muted` |
 | `msg.push` | 推给会话成员的全部在线终端，不推给发出这条消息的连接。<br>单聊对方不在线时，接口桩过 1 秒以对方身份回一条“（接口桩自动回复）收到：……”，只开一个客户端也能收到 `msg.push` |
 | `sync.convs` | 返回本人的会话，按置顶优先、最后一条消息时间倒序。<br>`unread`、`mention_seq`、`readonly_reason`、`status` 按当前数据计算；已退出、被移出、群已解散的会话见「会话与群管理、消息」 |
-| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled` |
+| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled`。不按字节截断，也不限频 |
 | `read.mark` | 只增不减，超过最大序号按最大序号记；有变化时用 `read.push`（`self`）通知本人的其他终端 |
 | 其他帧类型 | 回 `invalid_request` |
 
@@ -472,13 +472,13 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST /api/v1/ca/device-cert` | 只给 Windows 终端用，其他平台返回 403 `p2p_not_allowed`，`details.platform` 为终端类型。证书请求解析失败、公钥不是 P-256、或自签名无效，返回 400 `invalid_csr`。<br>用设备 CA 签发真实证书：CN=<user_id>/<device_id>，SAN 是 `urn:im:user:…`、`urn:im:device:…`，有效期 7 天，`not_before` 提前 5 分钟，`renew_after` 为 24 小时后，序列号是 32 位十六进制。每个终端每小时 10 次，超过返回 429。签发后用 `p2p.peers` 增量推给其他参与的终端 |
 | `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
 | `p2p.peers`、`ca_renew` | Windows 终端都算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；这次没有上报能用的 `lan_addrs` 时不出现在别人的地址表里（地址的取舍和真实服务相同）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
-| `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送 |
+| `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`、`id_conflict`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送 |
 
 ### 不模拟的部分
 
 - 登录模块不通知本模块。在签发证书、取吊销列表、认证、补传之前，接口桩补查一遍：申请证书时的登录已经结束的证书按 `logged_out` 吊销，账号已停用的按 `account_disabled` 吊销。所以被挤下线、改密后被下线也记成 `logged_out`，不是 `kicked`。
 - `device_removed`、`device_wiped` 的吊销。
-- 保留期（`retention_expired`）不检查；帧级的 `rate_limited`（上一批没处理完就发下一批）不会出现。
+- 保留期（`retention_expired`）不检查；帧级的 `rate_limited`（上一批没处理完就发下一批、补传得太快）不会出现。
 - 原始字节串和签名不保存；安全日志、运行监控的计数不做。
 - 地址表不按可见性和同群关系限定范围，也不把 5 秒内的变化合并成一帧。
 - 设备 CA 不更换，所以不会推 `ca_renew` 的 `ca_rotated`；也没有服务 CA；端口 80 上的其他请求跳转到 HTTPS 不模拟。
@@ -653,7 +653,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 接口 | 接口桩的行为 |
 | --- | --- |
 | `GET /api/v1/files/policy` | 返回上面的默认值 |
-| `POST /api/v1/files/uploads` | 依次校验 name（1～255 字，不含 `/ \ : * ? " < > \|` 和控制字符）、size ≥ 1、sha256（64 位小写十六进制）、purpose（只收 chat、space、notice、sticker，其他返回 invalid_request）及各用途的必填项。再查大小（413 file_too_large）、类型（400 file_type_not_allowed，details 有 ext、type_rule）和目标：chat 时会话不存在 404、不是成员 403 not_member；space 时目录不存在 404、只读 403 space_readonly、容量不足 409 space_quota_exceeded；notice 只允许系统管理员和部门管理员，否则 403 forbidden。同一人、同一内容、同一用途和目标的未完成会话直接取回（200，文件名改为本次的）。已有相同 sha256 和大小的文件时进入 `challenge`，否则 `uploading`，201 |
+| `POST /api/v1/files/uploads` | 依次校验 name（1～255 字，不含 `/ \ : * ? " < > \|`、控制字符和改变文字方向的字符）、size ≥ 1、sha256（64 位小写十六进制）、purpose（只收 chat、space、notice、sticker，其他返回 invalid_request）及各用途的必填项。再查大小（413 file_too_large）、类型（400 file_type_not_allowed，details 有 ext、type_rule）和目标：chat 时会话不存在 404、不是成员 403 not_member；space 时目录不存在 404、只读 403 space_readonly、容量不足 409 space_quota_exceeded；notice 只允许系统管理员和部门管理员，否则 403 forbidden。同一人、同一内容、同一用途和目标的未完成会话直接取回（200，文件名改为本次的）。已有相同 sha256 和大小的文件时进入 `challenge`，否则 `uploading`，201 |
 | `GET /api/v1/files/uploads/{upload_id}` | 返回会话，`received` 是 Base64 位图（高位在前）。别人的或不存在 404，过期 410 file_upload_expired |
 | `POST /api/v1/files/uploads/{upload_id}/proof` | 真实校验 SHA-256(nonce ‖ 内容[offset, offset+length))。答对后按当前策略和目标再查一次，建文件记录并 completed。答错 400 file_upload_proof_failed，转为 uploading。不在 challenge 状态 409 conflict（details.status） |
 | `PUT /api/v1/files/uploads/{upload_id}/chunks/{index}` | 请求体是二进制。校验 index 范围、`X-Chunk-SHA256`、长度（超过分块大小 413 payload_too_large；长度不对 400，fields.body 为 wrong_length）、哈希（400 chunk_hash_mismatch）。已收到的块不覆盖。在 challenge 状态上传分块会取消挑战。会话已完成 409 conflict |

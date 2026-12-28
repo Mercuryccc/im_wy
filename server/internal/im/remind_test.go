@@ -24,6 +24,8 @@ type onceLimiter struct {
 	used map[string]bool
 }
 
+func (*onceLimiter) Refund(context.Context, string, string, kv.Limit, time.Time) error { return nil }
+
 func (l *onceLimiter) Allow(_ context.Context, name, subject string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

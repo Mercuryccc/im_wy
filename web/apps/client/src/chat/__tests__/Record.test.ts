@@ -36,6 +36,14 @@ const conv = { id: 2048, type: 'direct' } as never
 beforeEach(() => vi.clearAllMocks())
 
 describe('聊天记录', () => {
+  it('AI 生成的内容里外部地址不能点，别人发的照常能点', () => {
+    const [md, text] = [{ text: '[原文](https://a.example/x)' }, { text: '见 https://a.example/x' }]
+    const items = [item('AI 助手', 'markdown', md, { ai: {} }), item('李娜', 'text', text, { ai: {} }), item('巡检脚本', 'markdown', md, { sender_kind: 'app' }), item('李娜', 'text', text)]
+    const w = track(mount(RecordDialog, { props: { title: '', content: { items }, conv }, attachTo: document.body }))
+    expect(w.findAll('li').map((e) => e.findAll('.rb a').length)).toEqual([0, 0, 1, 1])
+    expect(w.findAll('.tx').map((e) => e.text())).toEqual(['原文（https://a.example/x）', '见 https://a.example/x', '原文', '见 https://a.example/x'])
+  })
+
   it('卡片：标题、前几条和总条数；点一下打开', async () => {
     const w = track(mount(RecordCard, { props: { record: { title: content.title, lines: ['李娜：明天十点评审', '张伟：[图片]'], total: 5 } } }))
     expect(w.get('b').text()).toBe('信息技术部的聊天记录')

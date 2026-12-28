@@ -3,6 +3,7 @@
  * docs/design/降级状态机.md §5–§6）。都是纯函数。
  */
 import { MsgOriginP2P, OfflineSignedVersion, type OfflineFileDesc, type OfflineSignedMessage } from '@im/protocol'
+import { plainName } from '../file-name'
 import { compareHlc, encodeHlc, parseHlc } from '../hlc'
 import { messageSummary } from '../present'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
@@ -108,7 +109,7 @@ function contentShapeOk(kind: unknown, c: Record<string, unknown>): boolean {
   if (c.quote !== undefined && !(isObject(c.quote) && typeof c.quote.msg_id === 'string')) return false
   if (kind === 'text') {
     if (typeof c.text !== 'string' || c.text === '') return false
-    if (c.mentions !== undefined && !(Array.isArray(c.mentions) && c.mentions.every(isId))) return false
+    if (c.mentions !== undefined && !(Array.isArray(c.mentions) && c.mentions.every(isId) && new Set(c.mentions).size === c.mentions.length)) return false
     return c.mention_all === undefined || typeof c.mention_all === 'boolean'
   }
   if (kind !== 'image' && kind !== 'file') return false
@@ -116,10 +117,11 @@ function contentShapeOk(kind: unknown, c: Record<string, unknown>): boolean {
   return isFileDesc(c.file)
 }
 
+/** 文件名的规则和服务端的一样（files.md）。 */
 function isFileDesc(f: unknown): f is OfflineFileDesc {
   return (
     isObject(f) &&
-    typeof f.name === 'string' && f.name !== '' && f.name.length <= 255 && !/[\\/:*?"<>|\0]/.test(f.name) &&
+    typeof f.name === 'string' && f.name !== '' && f.name.length <= 255 && !/[\\/:*?"<>|\p{Cc}]/u.test(f.name) && plainName(f.name) === f.name &&
     typeof f.size === 'number' && Number.isSafeInteger(f.size) && f.size >= 0 &&
     typeof f.mime === 'string' &&
     typeof f.sha256 === 'string' && /^[0-9a-f]{64}$/.test(f.sha256)
@@ -149,8 +151,10 @@ export function sendProblem(senderId: number, kind: string, content: unknown, ct
   if (kind !== 'text') return undefined
   const c = content as { text: string; mentions?: number[]; mention_all?: boolean }
   if ([...c.text].length > TEXT_MAX || (c.mention_all && !manager)) return 'not_allowed'
-  const inConv = (id: number) => (conv.type === 'group' ? !!members?.some((m) => m.id === id) : id === meId || id === conv.peer_user?.id)
-  return c.mentions?.every(inConv) === false ? 'not_allowed' : undefined
+  if (!c.mentions?.length) return undefined
+  // 只有群聊能 @ 人，同服务端
+  const ids = new Set(conv.type === 'group' ? members?.map((m) => m.id) : [])
+  return c.mentions.every((id) => ids.has(id)) ? undefined : 'not_allowed'
 }
 
 /**
@@ -207,7 +211,7 @@ export function signedContent(kind: string, content: unknown): Record<string, un
   if (isObject(content.quote)) c.quote = { msg_id: content.quote.msg_id }
   if (kind === 'text') {
     c.text = content.text
-    if (Array.isArray(content.mentions) && content.mentions.length) c.mentions = content.mentions
+    if (Array.isArray(content.mentions) && content.mentions.length) c.mentions = [...new Set(content.mentions)]
     if (content.mention_all) c.mention_all = true
   } else {
     const f = content.file as (OfflineFileDesc & { id?: number }) | undefined

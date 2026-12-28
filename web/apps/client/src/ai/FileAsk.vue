@@ -5,6 +5,7 @@ import { aiModelSource } from '@im/core'
 import type { AISource } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImMarkdown from '../components/ImMarkdown'
+import { isAppLink } from '../files/app-link'
 import { openLink } from '../files/links'
 import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE, useAiStatus } from '../im/ai'
 import { prefs } from '../im/prefs'
@@ -156,6 +157,7 @@ watch(answers, (now, was) => {
             v-if="a.text"
             :text="a.text"
             :cites="a.sources.filter((s) => s.page).map((s) => s.no)"
+            :linkable="isAppLink"
             @open="openLink"
             @cite="(no) => go(a.key, a.sources.find((s) => s.no === no))"
           />

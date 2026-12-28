@@ -90,7 +90,7 @@ async function stop(old: AdminVisibilityRule, remove: boolean): Promise<void> {
   if (!r) return
   const verb = remove ? '删除' : '停用'
   const name = `${kindOf(r).label} · ${ruleObject(r)}`
-  const effect = r.enabled ? `${verb}后立即失效：${name} 不再生效，相关人员恢复可见；仍被其他启用中的规则限制的除外。` : `${name} 已停用，${verb}后可见范围不变。`
+  const effect = r.enabled ? `${verb}“${name}”后立即失效，相关人员恢复可见；仍被其他启用中的规则限制的除外。` : `“${name}”已停用，${verb}后可见范围不变。`
   const ok = await confirmDanger(effect, {
     title: `${verb}规则`,
     detail: remove ? '删除后不能恢复，要用时重新新增。该操作会写入操作日志。' : '以后可以再启用。该操作会写入操作日志。',

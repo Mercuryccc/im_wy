@@ -4,6 +4,7 @@
  * 规则出自 docs/api/messages.md、http/convs.md、ws.md；不依赖 Vue。
  */
 import type { ConvMemberRead, SystemContent, TextContent } from '@im/protocol'
+import { plainName } from './file-name'
 import { trimUrl } from './markdown'
 import type { StoredConversation, StoredMessage } from './store-adapter'
 
@@ -53,7 +54,7 @@ export function messageSummary(msg: Pick<StoredMessage, 'kind' | 'content' | 're
     case 'image':
       return '[图片]'
     case 'file':
-      return `[文件] ${String(c.file && typeof c.file === 'object' ? ((c.file as { name?: string }).name ?? '') : '')}`.trim()
+      return `[文件] ${String(c.file && typeof c.file === 'object' ? plainName((c.file as { name?: string }).name ?? '') : '')}`.trim()
     case 'sticker':
       return '[表情]'
     case 'markdown':
@@ -399,51 +400,54 @@ export const AI_NAME = 'AI 助手'
 
 const URL_TAIL = '。，、；：！？）】》”’,.;:!?]'
 
+/** 可能是 @ 或网址开头的地方。 */
+const MARK = /@|https?:\/\//g
+const URL_AT = /https?:\/\/[^\s<>"'`，。；！？、（）【】《》“”]+/y
+
 /**
  * 把文字消息的正文切成片段：被 @ 的人姓名（以 mentions 为准，正文里的“@姓名”只是显示文字）
- * 高亮，http/https 网址可点击，其余按纯文本。
+ * 高亮，http/https 网址可点击，其余按纯文本。从头到尾只扫一遍：@ 的人再多、正文再长也不慢。
  */
 export function splitText(text: string, mentions: MentionName[] = []): TextSegment[] {
-  const tokens: Array<{ kind: 'mention' | 'link'; pattern: RegExp; mention?: MentionName }> = []
+  if (!text) return [] // 没有正文的消息，内容里没有 text
+  const named = new Map<string, MentionName>()
+  for (const m of mentions) if (!m.all && m.name && !named.has(m.name)) named.set(m.name, m)
   // 姓名长的在前，避免“@王强”吃掉“@王强强”的前半段
-  const named = [...mentions].filter((m) => !m.all && m.name).sort((a, b) => b.name.length - a.name.length)
-  for (const m of named) tokens.push({ kind: 'mention', pattern: new RegExp(`@${escapeRegExp(m.name)}`), mention: m })
-  if (mentions.some((m) => m.all)) tokens.push({ kind: 'mention', pattern: /@所有人/, mention: { name: '所有人', all: true } })
-  tokens.push({ kind: 'link', pattern: /https?:\/\/[^\s<>"'`，。；！？、（）【】《》“”]+/ })
+  const lengths = [...new Set([...named.keys()].map((n) => n.length))].sort((a, b) => b - a)
+  const all = mentions.some((m) => m.all)
 
   const out: TextSegment[] = []
-  let rest = text
-  while (rest) {
-    let best: { index: number; length: number; token: (typeof tokens)[number] } | undefined
-    for (const token of tokens) {
-      const match = token.pattern.exec(rest)
-      if (match && (best === undefined || match.index < best.index)) {
-        best = { index: match.index, length: match[0].length, token }
-      }
-    }
-    if (!best) {
-      out.push({ type: 'text', text: rest })
-      break
-    }
-    if (best.index > 0) out.push({ type: 'text', text: rest.slice(0, best.index) })
-    const matched = rest.slice(best.index, best.index + best.length)
-    rest = rest.slice(best.index + best.length)
-    if (best.token.kind === 'mention') {
-      const m = best.token.mention!
-      out.push({ type: 'mention', text: matched, userId: m.userId, all: m.all, ai: m.ai })
+  /** 还没放进 out 的从哪里开始。 */
+  let from = 0
+  const plain = (to: number) => {
+    if (to > from) out.push({ type: 'text', text: text.slice(from, to) })
+  }
+  MARK.lastIndex = 0
+  for (let mark = MARK.exec(text); mark; mark = MARK.exec(text)) {
+    const at = mark.index
+    if (mark[0] === '@') {
+      let m: MentionName | undefined
+      for (const n of lengths) if ((m = named.get(text.slice(at + 1, at + 1 + n)))) break
+      if (!m && all && text.startsWith('所有人', at + 1)) m = { name: '所有人', all: true }
+      if (!m) continue
+      plain(at)
+      from = at + 1 + m.name.length
+      out.push({ type: 'mention', text: text.slice(at, from), userId: m.userId, all: m.all, ai: m.ai })
     } else {
+      URL_AT.lastIndex = at
+      const matched = URL_AT.exec(text)?.[0]
+      if (!matched) continue
+      plain(at)
+      from = at + matched.length
       // 句末标点不算网址的一部分
       const url = trimUrl(matched, URL_TAIL)
-      const tail = matched.slice(url.length)
       out.push({ type: 'link', text: url, href: url })
-      if (tail) out.push({ type: 'text', text: tail })
+      if (url.length < matched.length) out.push({ type: 'text', text: matched.slice(url.length) })
     }
+    MARK.lastIndex = from
   }
+  plain(text.length)
   return out
-}
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 // ---- 已读（convs.md「GET /convs/{conv_id}/reads」的客户端计算）----

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"time"
 
 	"im/server/internal/db"
 	"im/server/internal/file"
@@ -58,9 +59,9 @@ func (s *Service) offlineFile(ctx context.Context, conv Conv, sender Member, sub
 		return nil, "", nil, err
 	}
 	return content, b.File.Name, func(ctx context.Context, q *db.Queries, x *Message) error {
-		id, err := s.files.Attach(ctx, q, submitter, conv.ID, x.ID[:], fileID, bind, x.CreatedAt)
+		id, err := s.offlineBind(ctx, q, submitter, *x, b.File, fileID, bind, x.CreatedAt)
 		if err != nil {
-			return mismatch(err)
+			return err
 		}
 		x.Content, err = b.content(m.Kind, id, quote)
 		return err
@@ -72,11 +73,21 @@ func (s *Service) offlineUse(ctx context.Context, submitter, convID int64, kind 
 	if s.files == nil {
 		return false, rejected(protocol.OfflineRejectFileMismatch)
 	}
-	bind, err := s.files.UseUploaded(ctx, submitter, convID, kind, fileID, d.SHA256, d.Size)
+	bind, err := s.files.UseUploaded(ctx, submitter, convID, kind, fileID, d)
 	return bind, mismatch(err)
 }
 
-// mismatch 把文件模块的业务错误（没有这个文件、无权使用、不是图片）都转成 file_mismatch。
+// offlineBind 在事务 q 里把 submitter 上传的文件放进消息 x，名称改成签名里的，返回消息里要写的文件 ID。
+func (s *Service) offlineBind(ctx context.Context, q *db.Queries, submitter int64, x Message, d protocol.OfflineFileDesc, fileID int64, bind bool,
+	now time.Time) (int64, error) {
+	id, err := s.files.Attach(ctx, q, submitter, x.ConvID, x.ID[:], fileID, bind, now)
+	if err != nil {
+		return 0, mismatch(err)
+	}
+	return id, s.files.Rename(ctx, q, id, x.ID[:], d.Name)
+}
+
+// mismatch 把文件模块的业务错误（没有这个文件、无权使用、类型不允许、不是图片）都转成 file_mismatch。
 func mismatch(err error) error {
 	var e *Error
 	if errors.As(moduleErr(err), &e) {
@@ -125,9 +136,9 @@ func (s *Service) offlineAttach(ctx context.Context, old Message, submitter, fil
 		if x.RecalledAt != nil || fileIDOf(x) != 0 { // 别人先补上了
 			return nil
 		}
-		id, err := s.files.Attach(ctx, q, submitter, x.ConvID, x.ID[:], fileID, bind, s.now().UTC())
+		id, err := s.offlineBind(ctx, q, submitter, x, b.File, fileID, bind, s.now().UTC())
 		if err != nil {
-			return mismatch(err)
+			return err
 		}
 		if x.Content, err = mapFiles(x.Kind, x.Content, false, func(_ string, ref *protocol.FileRef) error { ref.ID = id; return nil }); err != nil {
 			return err

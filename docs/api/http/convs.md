@@ -66,15 +66,15 @@
 | --- | --- | --- |
 | `id` | number | 会话 ID |
 | `type` | string | `direct`、`group`、`app`、`self` |
-| `name` | string | 群名，部门群的群名跟随部门名称；单聊、应用会话、文件传输助手不出现，客户端显示对方姓名、应用名称或“文件传输助手” |
+| `name` | string | 群名，部门群的群名跟随部门名称；已退出、被移出、群已解散的是离开时的群名；单聊、应用会话、文件传输助手不出现，客户端显示对方姓名、应用名称或“文件传输助手” |
 | `title` | string | AI 对话的标题：自动取第一个问题的前 20 个字，可重命名（[ai.md](ai.md)）；其他会话不出现 |
 | `peer_user` | object | 单聊的对方（`UserRef`：`id`、`display_name`）；其他类型不出现。姓名不受通讯录可见性限制 |
 | `peer_app_id` | number | 应用会话的应用 ID，与消息 `sender_id` 里的应用 ID 相同；其他类型不出现 |
-| `owner_id` | number | 群主的用户 ID；非群聊和部门群（没有群主）不出现 |
+| `owner_id` | number | 群主的用户 ID；非群聊、部门群（没有群主）和 `status` 不是 `active` 时不出现 |
 | `dept_id` | number | 部门群对应的部门 ID；其他会话不出现 |
-| `member_count` | number | 当前成员数：群聊为在群里的人数，单聊为 2，应用会话和文件传输助手为 1 |
-| `notice` | object | 群公告；没有公告或不是群聊时不出现。`text` 正文，`updated_by` 最后修改人（`UserRef`），`updated_at` 修改时间 |
-| `mute_all` | boolean | 群开启了全员禁言，只有群主和群管理员能发言；没开或不是群聊时不出现 |
+| `member_count` | number | 当前成员数：群聊为在群里的人数，单聊为 2，应用会话和文件传输助手为 1；群聊的 `status` 不是 `active` 时为 0，界面不要显示成“0 人” |
+| `notice` | object | 群公告；没有公告、不是群聊或 `status` 不是 `active` 时不出现。`text` 正文，`updated_by` 最后修改人（`UserRef`），`updated_at` 修改时间 |
+| `mute_all` | boolean | 群开启了全员禁言，只有群主和群管理员能发言；没开、不是群聊或 `status` 不是 `active` 时不出现 |
 | `created_at` | string | 创建时间 |
 | `max_seq` | number | 本人能看到的最大序号：在会话中时是会话的最大序号；已退出、被移出、群已解散时是 `left_seq` |
 | `last_msg` | object | 本人能看到的最后一条消息（[消息对象](../messages.md#消息对象)，seq 等于 `max_seq`），供会话列表显示摘要；消息都已过保留期时不出现 |
@@ -199,7 +199,7 @@
 ## 可见范围
 
 - 新成员只能看到 seq 大于 `joined_seq` 的消息。`joined_seq` 取加入事件（`group_created` 或 `members_added`）的 seq 减 1，所以新成员能看到“某某邀请你加入了群聊”这一条；建群时的初始成员为 0。
-- 退出、被移出时记下 `left_seq`，等于 `member_left` 或 `member_removed` 那条消息的 seq；之后只能看 `joined_seq` 之后、`left_seq` 以内的消息，不能发消息。会话仍留在本人的会话列表里，只读，能看之前的历史；本人可以「从列表移除」。
+- 退出、被移出时记下 `left_seq`，等于 `member_left` 或 `member_removed` 那条消息的 seq；之后只能看 `joined_seq` 之后、`left_seq` 以内的消息，不能发消息。会话仍留在本人的会话列表里，只读，能看之前的历史；本人可以「从列表移除」。离开以后群改名、换群主、增减成员、开关禁言、改公告都看不到，会话对象里的 `name` 是离开时的群名。
 - 群解散时，每个在群里的成员的 `left_seq` 都是 `group_dissolved` 那条消息的 seq，`status` 改为 `dissolved`。
 - 被重新拉回群时，`joined_seq` 改为新加入事件的 seq 减 1，`left_seq` 清空；上一段成员期间的历史不能再从服务端拉取（本机已缓存的保留）。
 - `joined_seq`、`left_seq` 记在本人的成员记录里，按序号划定可见范围，不按时间换算。
@@ -545,7 +545,7 @@ Content-Type: application/json
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `before_seq` | number | 否 | 返回 seq 小于它的消息；不传表示从本人可见的最新一条开始 |
-| `limit` | number | 否 | 本页最多条数，默认 50，最大 200 |
+| `limit` | number | 否 | 本页最多条数，默认 50，最大 200。一页编码后超过约 1 MB 时提前截断，至少有一条，还有没有以 `has_more` 为准 |
 | `msg_ids` | string | 否 | 按消息 ID 取，逗号分隔，最多 50 个；传了它就不能再传 `before_seq`、`limit` |
 
 响应 200：
@@ -823,7 +823,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 ## 实现说明
 
 - 数据存放（`server/internal/im`，`imserver migrate` 建表）：conversations、conversation\_members、messages，按技术设计「数据模型」建，另有几处技术设计没写的：
-  - conversation\_members 补 `status` 列（`active`、`left`、`removed`、`dissolved`），退出、被移出、解散后成员行保留，可见范围是 (`joined_seq`, `left_seq`]；
+  - conversation\_members 补 `status` 列（`active`、`left`、`removed`、`dissolved`），退出、被移出、解散后成员行保留，可见范围是 (`joined_seq`, `left_seq`]；`left_name` 列在离开时记下群名，重新加入时清空，加这一列以前离开的仍用现在的群名；
   - 文件传输助手每人一个，借 `direct_key` 唯一（值为“本人 ID:本人 ID”）；
   - conversations 补 `created_at`、`updated_at`；群公告的列由「即时通讯 · 同步、已读、撤回与群管理」加；
   - messages 先建好撤回的三列（`recalled_at`、`recalled_by`、`recalled_by_kind`），降级补传的 `p2p_sig` 由「降级模式」加。

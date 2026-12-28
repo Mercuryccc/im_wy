@@ -42,6 +42,7 @@ describe('没转发成功的说法', () => {
   it('整个请求失败：不能转发的消息说明有几条', () => {
     expect(forwardError(new ApiError(400, 'invalid_request', '有消息不能转发', { msg_ids: ['a', 'b'] }))).toEqual({ problem: '有 2 条消息不能转发，一条都没有发出', msgIds: ['a', 'b'] })
     expect(forwardError(new ApiError(429, 'rate_limited', '太频繁', { retry_after: 12 })).problem).toBe('转发太频繁，请 12 秒后再试')
+    expect(forwardError(new ApiError(400, 'invalid_request', '请求参数不对', { fields: { msg_ids: 'too_large' } }))).toEqual({ problem: '内容太多，请分几次转发', msgIds: [] })
     expect(forwardError(new ApiError(404, 'not_found', '会话不存在'))).toEqual({ problem: '会话不存在', msgIds: [] })
     expect(forwardError(new ApiError(500, 'internal', '内部错误')).problem).toContain('不会重复发')
     expect(forwardError(new TypeError('Failed to fetch')).problem).toContain('网络连接失败')

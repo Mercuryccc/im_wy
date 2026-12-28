@@ -11,6 +11,7 @@ import (
 
 	"im/server/internal/file"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // addFile 登记一条文件记录（blob 只有元数据，发消息用不到内容）。
@@ -29,6 +30,9 @@ func (e *sendEnv) addFile(t *testing.T, uploader int64, purpose string, conv int
 }
 
 // withFiles 接上真实的文件模块。
+// noOffice 只让 Office 文件能排上转换，这里不会真的去转。
+type noOffice struct{ file.Converter }
+
 func (e *sendEnv) withFiles(t *testing.T) *file.Service {
 	t.Helper()
 	kek, _ := file.NewKEK(make([]byte, 32))
@@ -36,7 +40,7 @@ func (e *sendEnv) withFiles(t *testing.T) *file.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := file.New(file.Config{DB: e.conn, Disk: disk})
+	fs := file.New(file.Config{DB: e.conn, Disk: disk, Settings: settings.New(e.conn), Office: noOffice{}})
 	e.svc.files = fs
 	return fs
 }

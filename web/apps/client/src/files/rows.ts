@@ -6,6 +6,7 @@ import {
   formatClock,
   formatFileSize,
   kbView,
+  plainName,
   splitHighlight,
   type HighlightPart,
 } from '@im/core'
@@ -61,7 +62,7 @@ export function entryRow(e: SpaceEntry): FileRow {
     spaceId: e.space_id,
     entryId: e.id,
     dir,
-    name: e.name,
+    name: plainName(e.name),
     badge: badgeOf(e.name, e.file?.mime),
     shares: e.share_count ?? 0,
     byId: e.updated_by.id,
@@ -89,7 +90,7 @@ export function sharedRow(item: SpaceSharedItem): FileRow {
 
 /** 搜索结果：修改人只有 ID，姓名从通讯录取；位置写“空间 / 目录”。 */
 export function hitRow(hit: SearchFileHit, nameOf: (id: number) => string | undefined, spaceName: (id: number) => string | undefined): FileRow {
-  const name = hit.file.name ?? '文件'
+  const name = plainName(hit.file.name ?? '文件')
   const content = hit.content_highlights?.[0]
   return {
     key: `h${hit.space_id}-${hit.entry_id}`,
@@ -97,7 +98,7 @@ export function hitRow(hit: SearchFileHit, nameOf: (id: number) => string | unde
     entryId: hit.entry_id ?? 0,
     dir: false,
     name,
-    parts: splitHighlight(hit.name_highlight || name),
+    parts: splitHighlight(plainName(hit.name_highlight || name)),
     snippet: content ? splitHighlight(content) : undefined,
     badge: badgeOf(name, hit.file.mime),
     shares: 0,

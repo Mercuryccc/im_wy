@@ -112,7 +112,7 @@ func (s *Service) SaveApp(ctx context.Context, appID int64, name string, rec *Re
 				Purpose: protocol.FilePurposeOpen, CreatedAt: now}); err != nil {
 				return err
 			}
-			return s.queueBlob(ctx, tx, blob, name)
+			return s.queueBlob(ctx, q, blob, name, s.laneOf(ctx, byApp(appID)))
 		})
 		used = err == nil && mine
 		return err

@@ -69,19 +69,23 @@ type Service struct {
 	notices Notices
 	onText  func(ctx context.Context, q *db.Queries, blob BlobID, found bool) error
 	office  Converter
-	now     func() time.Time
+	// officeSlot 让快慢两条队列的 Office 转换一次只做一个，见 office.go。
+	officeSlot chan struct{}
+	now        func() time.Time
 
 	settings settings.Messages
 
 	pdfCmd     []string // 抽 PDF 正文的子进程，见 text.go
 	pdfTimeout time.Duration
+	thumbLimit time.Duration
 	log        *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor, pusher: cfg.Pusher,
-		onText: cfg.OnText, office: cfg.Office, now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout}
+		onText: cfg.OnText, office: cfg.Office, now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout, thumbLimit: thumbDecode,
+		officeSlot: make(chan struct{}, 1)}
 	if s.settings = cfg.Settings; s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())
 	}

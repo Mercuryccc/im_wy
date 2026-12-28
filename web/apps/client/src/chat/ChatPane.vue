@@ -466,6 +466,8 @@ async function onDownload(vm: MessageVM): Promise<void> {
   // 服务器上还没有的：直接向对方取
   const msg = vm.localFile?.canReceive ? activeMessages.value.find((m) => m.id === vm.key) : undefined
   if (msg && vm.file) {
+    // 发来的客户端不一定照策略查过
+    if (await uploads.check(vm.file)) return void toast('管理员不允许接收这种文件', 'warn', 4000)
     if (msg.kind === 'image' && (await receiveImage(msg))) return
     // 接着收上次没收完的：位置早就选好了，没有地方可以换；和下载撞上时后存的那个会换名
     const saving = msg.p2p?.saving

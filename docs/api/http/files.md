@@ -91,7 +91,7 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `name` | string | 是 | 文件名，含扩展名，1–255 个字符；不能含 `/ \ : * ? " < > \|` 和控制字符，不合规时拒绝而不是替换 |
+| `name` | string | 是 | 文件名，含扩展名，1–255 个字符；不能含 `/ \ : * ? " < > \|`、控制字符和改变文字方向的字符，不合规时拒绝而不是替换，见「文件名规则」 |
 | `size` | number | 是 | 字节数，至少 1（空文件不能上传） |
 | `sha256` | string | 是 | 整个文件的 SHA-256，64 位小写十六进制 |
 | `purpose` | string | 是 | `chat`、`space`、`notice` 或 `sticker` |
@@ -587,7 +587,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 
 下面的数值是默认值，实现时可按实测调整，改了要同步本文。
 
-- **文件名规则**：1–255 个字符，不能含 `/ \ : * ? " < > |` 和控制字符，不合规时返回 `invalid_request`，拒绝而不是替换（下载到 Windows 时也能用）。
+- **文件名规则**：1–255 个字符，不能含 `/ \ : * ? " < > |`、控制字符和改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），不合规时返回 `invalid_request`，拒绝而不是替换（下载到 Windows 时也能用）。
 - **空文件**：不允许上传 0 字节文件（秒传挑战和分块都无从做起）。
 - **秒传答错**：每个会话只给一次挑战，答错后转为普通分块上传（防止反复试探）。
 - **无人引用的文件**：上传完成后 7 天没被用掉的文件记录删除（与上传会话的保留期一致）。
@@ -641,15 +641,19 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 - 操作日志：10 分钟内的合并靠 Redis 记一个键；Redis 不可用时改在 im-server 的内存里合并，刚断开、刚恢复、im-server 重启时可能多记一条。
 - 缩略图任务（im-worker 的队列 `file.thumbnail`，同时处理 2 个，每个最长 2 分钟）：
   - 建文件记录时（完成上传、秒传答对），名称是 JPG、PNG、GIF、WebP、BMP 的，blob 的 `thumb_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只生成一次，先以别的名称传过的内容，以图片名称再传时才安排。
-  - 解密原图后先读图片头：原图超过 64 MB 或超过 64 × 2²⁰（约 6700 万）像素、读不出来的记为 `failed`，不重试。GIF 取第一帧；JPEG 按 EXIF 的方向转正。WebP、BMP 用 `golang.org/x/image` 解码，它解不了动图 WebP，这类记为 `failed`（原图仍可用 `/preview/content` 显示）。
+  - 解密原图后先读图片头：原图超过 64 MB 或超过 64 × 2²⁰（约 6700 万）像素、读不出来的记为 `failed`，不重试。WebP 按里面每一帧自己写的宽高算，不只看画布的。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图同样记为 `failed`。GIF 取第一帧；JPEG 按 EXIF 的方向转正。WebP、BMP 用 `golang.org/x/image` 解码，它解不了动图 WebP，这类记为 `failed`（原图仍可用 `/preview/content` 显示）。
   - 每个缩略图像素取它覆盖的原图区域里最多 4 × 4 个点求平均，JPEG 质量 85，存成派生 blob（没有 `sha256`）。
   - 读写磁盘、数据库出错时由任务框架分级重试，仍失败进死信，这时 `thumb_status` 停在 `pending`，在后台重新投递后再生成。
-- 正文抽取任务（im-worker 的队列 `file.text`，同时处理 1 个，每个最长 2 分钟），给「服务端搜索」检索文件内容，客户端看不到：
+- 快慢两条队列：正文抽取和 Office 转换各有两条，处理方法相同。同一个人 10 分钟里引起的抽取、转换任务合计超过 20 个（之后每 30 秒放出 1 个），超出的进慢队列 `file.text_slow`、`file.preview_slow`，别人新传的仍走快队列，不用等他的。
+  - 算在谁头上：上传的人，把文件存进文件库、改名、恢复旧版本的人，第一次请求预览而补排的人；应用上传的按应用计。内容已经排过的不计。
+  - 知识库给老文件补排的、补传时按签名里的文件名补排的一律进慢队列。慢队列里转好的 Office 文件，正文也在慢队列里抽取。
+  - 计数在 Redis，Redis 出错时都走快队列。
+- 正文抽取任务（im-worker 的队列 `file.text`、`file.text_slow`，各同时处理 1 个，每个最长 2 分钟），给「服务端搜索」检索文件内容，客户端看不到：
   - 建文件记录时，名称是 PDF 或「预览」表里的文本与代码类型的，blob 的 `text_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只抽取一次。Office 文件在转成 PDF 时安排，从转换出来的 PDF 里抽取；没转成的不抽取，`text_status` 记为 `failed`，有密码的记为 `locked`。扩展名写错而 `failed` 的，改对以后（或用正确的名称再传一次）再抽取一次：以前当成 Office 文件没转成的，和以前当成 PDF、文本没抽出来、现在转成了 PDF 的。
   - 取前 1 MB 文字（UTF-8，截在完整字符处），加密存成派生 blob，记在 `text_blob_id`，`text_status` 为 `ready`；没有文字（如扫描件，只有空白也算）时也是 `ready`，`text_blob_id` 为空。PDF 每一页的文字后面有一个换页符（U+000C），AI 知识库按它算页码；搜索时当作换行。
   - 纯文本：是合法 UTF-8 时照用，否则按 GB18030 解码（`golang.org/x/text`）。
-  - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程内存软上限 512 MB，30 秒没完成就杀掉；文件太大、格式不对、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker；加了密码（子进程的退出码是 3，含解析库不会解的 AES-256）记为 `locked`。子进程的错误输出不收，免得文件内容进日志。
-- Office 转换任务（im-worker 的队列 `file.preview`，一次处理 1 个），经 Gotenberg 的 `/forms/libreoffice/convert`（`server/internal/gotenberg`）：
+  - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程在用的堆内存超过 768 MB 时自己退出（切片扩容时新旧两份同时在，实际峰值会高一些，按每个 1.5 GB 留），10 秒没完成就杀掉；文件太大、格式不对、占用内存太多、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker；加了密码（子进程的退出码是 3，含解析库不会解的 AES-256）记为 `locked`。子进程的错误输出不收，免得文件内容进日志。
+- Office 转换任务（im-worker 的队列 `file.preview`、`file.preview_slow`，合起来一次只转 1 个，每个最长 6 分钟，含等另一条队列正在转的那一个；等的时候仍是 `queued`），经 Gotenberg 的 `/forms/libreoffice/convert`（`server/internal/gotenberg`）：
   - Gotenberg 的地址由环境变量 `IM_GOTENBERG_URL` 指定，im-server 和 im-worker 要设成一样；不设时 Office 文件的预览状态是 `unsupported`（`type_unsupported`），也不排任务。
   - 建文件记录时，名称是 Office 文档、不超过 100 MB（104,857,600 字节）的，blob 的 `preview_status` 从空改为 `queued`，在同一事务里写任务；没排过的显示 `queued`，请求 `/preview` 或 `/preview/content` 时补排，只取文件信息时不补排。
   - `docx`、`xlsx`、`pptx` 加了密码的实际是 OLE 文件，里面有 `EncryptedPackage`。也照常发给 Gotenberg，它说转不了时才按这个认定有密码（正文抽取记为 `locked`）：Excel“保护工作簿”存出来的也是这样，但不用密码就能打开。旧格式加了密码认不出来。

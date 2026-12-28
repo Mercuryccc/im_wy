@@ -3,7 +3,7 @@
  * 选好位置后由 @im/core 的 DownloadManager 带登录令牌分段取，交给 Rust 写进旁边的临时文件（partial.rs），
  * 断开后接着下，下完核对大小和 SHA-256 才改成选好的名字。
  */
-import { DownloadManager, type DownloadSink } from '@im/core'
+import { DownloadManager, plainName, type DownloadSink } from '@im/core'
 import { im } from '../client'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
@@ -44,7 +44,7 @@ export async function saveDir(): Promise<string> {
 /** 选保存位置（下载、直连收文件）；取消时返回 undefined，对话框开着时退出登录、换了人的也不算。 */
 export async function pickSavePath(name: string): Promise<string | undefined> {
   const who = im.user?.id
-  const path = await invoke<string | null>('save_dialog', { name, dir: await saveDir() })
+  const path = await invoke<string | null>('save_dialog', { name: plainName(name), dir: await saveDir() })
   return im.user?.id === who ? (path ?? undefined) : undefined
 }
 

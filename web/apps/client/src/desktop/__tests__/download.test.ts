@@ -66,6 +66,12 @@ afterEach(() => {
 })
 
 describe('桌面端下载', () => {
+  it('建议的文件名里去掉改变显示方向的控制符', async () => {
+    tauri.handlers.save_dialog = () => null
+    await downloadFile({ ...file, name: '工资表\u202excod.exe' })
+    expect(tauri.called('save_dialog')).toMatchObject([{ name: '工资表xcod.exe' }])
+  })
+
   it('选好位置后分段取、写进临时文件；核对过才显示已下载到本机', async () => {
     let finish = (_path: string): void => undefined
     const other = 'D:\\资料\\机房改造方案 (2).zip'

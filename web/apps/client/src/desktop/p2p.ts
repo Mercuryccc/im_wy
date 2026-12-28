@@ -102,6 +102,7 @@ export async function installP2P(): Promise<void> {
     inboxPath: (name) => invoke<string>('p2p_inbox_path', { name }),
     stash: async (name, data) => invoke<string>('p2p_inbox_put', named(name, await data.arrayBuffer())),
     prune: (before) => invoke('p2p_inbox_prune', { before }),
+    inbox: { room: () => invoke('p2p_inbox_room'), remove: (path) => invoke('p2p_inbox_remove', { path }) },
     source: async (path) => {
       const stat = await statPath(path).catch(() => undefined)
       return stat && !stat.dir ? pathSource(path, stat) : undefined

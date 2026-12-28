@@ -10,6 +10,7 @@ import {
   DirectEngine,
   isConnected,
   uuid7,
+  type DirectInbox,
   type DirectLink,
   type DirectReceiving,
   type MembersAsk,
@@ -32,6 +33,8 @@ export interface DirectHooks {
   stash?: (name: string, data: Blob) => Promise<string>
   /** 删掉 inboxPath 所在目录里 before（毫秒时间）之前的消息的文件。 */
   prune?: (before: number) => Promise<unknown>
+  /** inboxPath 所在目录的大小、磁盘剩余，和删掉里面的一个文件。 */
+  inbox?: DirectInbox
   /** 按路径打开本机文件；找不到时返回 undefined。 */
   source?: (path: string) => Promise<UploadSource | undefined>
 }
@@ -178,6 +181,7 @@ export function startDirect(sync: SyncEngine, isContact: (userId: number) => boo
       const file = (msg.content as { file?: { name: string; size: number } }).file
       return file && file.size <= MAX_AUTO_IMAGE ? directHooks.inboxPath?.(`${msg.id}${extname(file.name)}`) : undefined
     },
+    inbox: directHooks.inbox,
   })
   direct.onChange(scheduleRefresh)
   direct.setListening(listening.value)
@@ -243,7 +247,7 @@ directSender.send = sendDirectFile
 
 /** 直连图片点“接收”：存在本账号的数据目录里，不用选位置；太大的返回 false，要选位置保存。 */
 export async function receiveImage(msg: StoredMessage): Promise<boolean> {
-  return !!(await engine.value?.files.received(msg))
+  return !!(await engine.value?.files.fetchImage(msg))
 }
 
 /** 点“接收”：path 是选好的保存位置。 */

@@ -302,6 +302,7 @@ func TestOfflineSync(t *testing.T) {
 		offlineSign(t, lKey, lnMsg(10, revokedAt.Add(-time.Minute))),
 		mismatch, fileItem,
 		offlineSign(t, wKey, wq(13, 2048, protocol.MsgKindText, mention, now)),
+		offlineSign(t, lKey, lnMsg(1, revokedAt.Add(-time.Minute))), // ID 已被王强在另一个会话里用了
 	}
 	res = ok[protocol.OfflineSyncResponse](t, c.request(protocol.FrameSyncOffline, protocol.OfflineSyncRequest{Items: items}))
 	var got []string
@@ -309,7 +310,7 @@ func TestOfflineSync(t *testing.T) {
 		got = append(got, r.Result+":"+r.Reason)
 	}
 	want := "[created: exists: rejected:bad_format rejected:bad_signature rejected:cert_unknown rejected:not_member rejected:invalid_content " +
-		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content]"
+		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content rejected:id_conflict]"
 	if fmt.Sprint(got) != want {
 		t.Fatalf("results = %v", got)
 	}
@@ -334,5 +335,56 @@ func TestOfflineSync(t *testing.T) {
 	h := convOK[protocol.ConvHistoryResponse](t, convDo(t, srv, wl.AccessToken, http.MethodGet, "/1101/messages?msg_ids="+offlineMsgID(12), nil), http.StatusOK)
 	if fc := decode[protocol.FileContent](t, h.Items[0].Content); fc.File.ID != 5204 || fc.File.Name != "现场照片.zip" {
 		t.Fatalf("file = %+v", fc)
+	}
+
+	// 文件名用签名里的，不允许的类型不收；发送者离开以后只收仍在会话里的人代交的。
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fileSt().extensions = []string{"exe"}
+	use := func(submitter int64, n int, kind, name string, fileID int64) protocol.OfflineSyncResult {
+		d := desc
+		d.Name = name
+		content := map[string]any{"file": d}
+		if kind == protocol.MsgKindImage {
+			content["width"], content["height"] = 640, 480
+		}
+		it := offlineSign(t, wKey, wq(n, 1101, kind, content, now))
+		it.FileID = fileID
+		return s.offlineSyncOne(submitter, it)
+	}
+	one := func(submitter int64, n int, name string) protocol.OfflineSyncResult {
+		return use(submitter, n, protocol.MsgKindFile, name, 5204)
+	}
+	if r := one(9, 20, "照片.exe"); r.Reason != protocol.OfflineRejectFileMismatch {
+		t.Errorf("不允许的类型 = %+v", r)
+	}
+	if r := one(9, 21, "照片.7z"); !r.FileAttached || !strings.Contains(string(s.convs[1101].msgs[r.Seq-1].Content), `"name":"照片.7z"`) {
+		t.Errorf("改名 = %+v", r)
+	}
+	// 图片消息的文件要是图片，上传时的名称也是。
+	s.fileSt().extensions = nil
+	for _, name := range []string{"现场照片.zip", "现场照片.png"} {
+		if r := use(9, 23, protocol.MsgKindImage, name, 5204); r.Reason != protocol.OfflineRejectFileMismatch {
+			t.Errorf("图片消息 %s = %+v", name, r)
+		}
+	}
+	if r := use(9, 23, protocol.MsgKindImage, "现场照片.zip", 0); r.Result != protocol.OfflineResultCreated {
+		t.Errorf("不带文件的图片消息 = %+v", r)
+	}
+	members := s.convs[1101].members
+	var others []int64
+	for id, m := range members {
+		if id != 9 && convActive(m) {
+			others = append(others, id)
+		}
+	}
+	for _, id := range []int64{9, others[0]} {
+		members[id].status, members[id].leftAt = protocol.ConvStatusLeft, now.Add(time.Minute)
+	}
+	if a, b, c := s.offlineSyncOne(9, offlineSign(t, wKey, wq(22, 1101, protocol.MsgKindText, text("x"), now))).Reason,
+		s.offlineSyncOne(others[0], offlineSign(t, wKey, wq(22, 1101, protocol.MsgKindText, text("x"), now))).Reason,
+		s.offlineSyncOne(others[1], offlineSign(t, wKey, wq(22, 1101, protocol.MsgKindText, text("x"), now))).Result; a != protocol.OfflineRejectNotMember ||
+		b != protocol.OfflineRejectSubmitterNotMember || c != protocol.OfflineResultCreated {
+		t.Errorf("发送者已离开：本人 %q，也离开了的 %q，仍在的 %q", a, b, c)
 	}
 }

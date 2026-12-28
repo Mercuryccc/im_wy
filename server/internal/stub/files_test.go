@@ -285,6 +285,7 @@ func TestFileUploadErrors(t *testing.T) {
 		code   string
 	}{
 		{"文件名含 /", wq, mk("a/b.txt", protocol.FilePurposeChat, nil), 400, protocol.CodeInvalidRequest},
+		{"文件名含改变文字方向的字符", wq, mk("a\u202eb.txt", protocol.FilePurposeChat, nil), 400, protocol.CodeInvalidRequest},
 		{"空文件", wq, mk("a.txt", protocol.FilePurposeChat, func(r *protocol.UploadCreateRequest) { r.Size = 0 }), 400, protocol.CodeInvalidRequest},
 		{"sha256 不是小写十六进制", wq, mk("a.txt", protocol.FilePurposeChat, func(r *protocol.UploadCreateRequest) { r.SHA256 = strings.ToUpper(r.SHA256) }), 400, protocol.CodeInvalidRequest},
 		{"头像不经本接口", wq, mk("a.png", protocol.FilePurposeAvatar, nil), 400, protocol.CodeInvalidRequest},
