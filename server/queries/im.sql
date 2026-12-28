@@ -347,3 +347,12 @@ UPDATE conversations SET title = ? WHERE id = ? AND title = '';
 SELECT EXISTS (SELECT 1 FROM messages WHERE messages.conv_id = sqlc.arg(conv_id) AND messages.seq = sqlc.arg(first_seq))
    AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.conv_id = sqlc.arg(conv_id) AND messages.seq >= sqlc.arg(first_seq)
                    AND messages.seq <= sqlc.arg(upto) AND messages.recalled_at >= sqlc.arg(since)) AS fresh;
+
+-- name: ScanMessages :many
+-- 会话内搜索退回 MySQL 时逐条比对用的几列，序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
+-- 不取 content：聊天记录的可以有几百 KB，命中的再按 ID 取。
+SELECT seq, id, sender_kind, sender_id, kind, content_text, created_at, recalled_at
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(from_seq) AND seq < sqlc.arg(before_seq)
+ORDER BY seq DESC
+LIMIT ?;

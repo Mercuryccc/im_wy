@@ -15,7 +15,7 @@ const fake = vi.hoisted(() => ({
     loadMore: vi.fn(async () => {}),
   },
   /** 会话列表里的会话。 */
-  convs: [] as Array<{ id: number; type: string; name?: string; peer_user?: { id: number; display_name: string }; max_seq: number }>,
+  convs: [] as Array<{ id: number; type: string; name?: string; peer_user?: { id: number; display_name: string }; max_seq: number; status?: string; member_count?: number; readonly_reason?: string }>,
   unlisted: [] as Array<{ id: number; type: string; name?: string; member_count?: number; status?: string; max_seq: number }>,
   contacts: [] as OrgContact[],
   bookSearch: vi.fn(),
@@ -31,7 +31,7 @@ const fake = vi.hoisted(() => ({
 }))
 
 vi.mock('../../im/session', async () => {
-  const { computed, ref } = await import('vue')
+  const { customRef, computed, ref } = await import('vue')
   const names: Record<number, string> = { 9: '王强', 21: '李娜', 17: '张伟' }
   return {
     searchKeyword: ref(''),
@@ -55,7 +55,7 @@ vi.mock('../../im/session', async () => {
     book: { search: fake.bookSearch, dept: () => undefined },
     bookTick: computed(() => 0),
     connection: ref('online'),
-    convEntries: computed(() => fake.convs.map((conv) => ({ kind: 'conv' as const, conv, unread: 0 }))),
+    convEntries: customRef(() => ({ get: () => fake.convs.map((conv) => ({ kind: 'conv' as const, conv, unread: 0 })), set: () => undefined })),
     unlistedGroups: computed(() => fake.unlisted),
     convDisplay: (entry: { conv: { name?: string; peer_user?: { display_name: string } } }) => ({
       title: entry.conv.name ?? entry.conv.peer_user?.display_name ?? '',
@@ -496,6 +496,20 @@ describe('搜索页', () => {
     await flushPromises()
     expect(fake.ensureConversation).toHaveBeenCalledExactlyOnceWith(5555)
     expect(wrapper.findAll('.flt button.ipt').map((b) => b.text())).toEqual(['这个会话', '全部'])
+  })
+
+  it('“会话”筛选里，不在里面的群写明原因，不写“0 人”', async () => {
+    const group = { type: 'group', max_seq: 1, member_count: 0 }
+    fake.convs = [
+      { ...group, id: 1, name: '在的群', status: 'active', member_count: 11 },
+      { ...group, id: 2, name: '退出的群', status: 'left', readonly_reason: 'left' },
+      { ...group, id: 3, name: '解散的群', status: 'dissolved', readonly_reason: 'dissolved' },
+    ]
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    await flushPromises()
+    const { source } = wrapper.findAllComponents(FilterPick)[0]!.props() as { source: (q: string) => Array<{ hint?: string }> }
+    expect(source('').map((o) => o.hint)).toEqual(['11 人', '你已退出该群聊', '该群聊已解散'])
   })
 
   it('停在“联系人”“公告”时限定会话：换到“消息”，不留着全部联系人；停在“文件”的不动', async () => {

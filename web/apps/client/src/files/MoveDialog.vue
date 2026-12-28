@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 移动到同一个空间的另一个文件夹。被共享的人只能在共享的文件夹里移动。 */
 import { ref } from 'vue'
-import { spaceTitle } from '@im/core'
+import { plainName, spaceTitle } from '@im/core'
 import type { SpaceEntry } from '@im/protocol'
 import ImDialog from '../components/ImDialog.vue'
 import { meId } from '../im/session'
@@ -30,7 +30,7 @@ async function submit(): Promise<void> {
 
 <template>
   <ImDialog
-    :title="`移动“${entry.name}”`"
+    :title="`移动“${plainName(entry.name)}”`"
     confirm-text="移到这里"
     :disabled="dirId === undefined || dirId === start"
     :busy="busy"

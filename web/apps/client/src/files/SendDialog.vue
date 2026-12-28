@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 发到会话：从最近的会话里选一个。 */
 import { computed, ref } from 'vue'
-import { conversationTitle, formatFileSize, type StoredConversation } from '@im/core'
+import { conversationTitle, formatFileSize, plainName, type StoredConversation } from '@im/core'
 import type { FileRef } from '@im/protocol'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
@@ -80,7 +80,7 @@ function send(): void {
       </p>
     </div>
     <p class="help ell">
-      {{ props.file.name }} · {{ formatFileSize(props.file.size ?? 0) || '0 B' }}
+      {{ plainName(props.file.name ?? '') }} · {{ formatFileSize(props.file.size ?? 0) || '0 B' }}
     </p>
   </ImDialog>
 </template>

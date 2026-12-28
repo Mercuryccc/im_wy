@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 存入文件库：选一个空间，再选文件夹。 */
 import { computed, onMounted, ref, watch } from 'vue'
-import type { StoredConversation } from '@im/core'
+import { plainName, type StoredConversation } from '@im/core'
 import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
 import DirPicker from './DirPicker.vue'
@@ -52,7 +52,7 @@ async function submit(): Promise<void> {
     @confirm="submit"
   >
     <p class="fn">
-      {{ file.name }}
+      {{ plainName(file.name ?? '') }}
     </p>
     <template v-if="target">
       <span class="sel">

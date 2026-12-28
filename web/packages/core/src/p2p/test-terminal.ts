@@ -110,12 +110,14 @@ export class FakeServer {
     this.batches.push(items.length)
     return items.map((item) => {
       const m = decodeRaw(item.raw)!
-      const known = this.list(m.conv_id).find((x) => x.id === m.id)
+      const taken = [...this.msgs.values()].flat().find((x) => x.id === m.id)
+      const known = taken?.conv_id === m.conv_id && taken.sender_id === m.sender_id ? taken : undefined
       const content = structuredClone(m.content) as { file?: Record<string, unknown> }
       // 同服务端的 FileRef：没有 sha256
       if (content.file) content.file = { id: item.file_id ?? 0, name: content.file.name, size: content.file.size, mime: content.file.mime }
       const special = this.judge?.(item, m.id)
       if (special) return { id: m.id, result: 'rejected', conv_id: m.conv_id, ...special }
+      if (taken && !known) return { id: m.id, result: 'rejected', conv_id: m.conv_id, reason: 'id_conflict' }
       if (known && item.file_id && (known.content as { file?: { id: number } }).file?.id === 0) {
         known.content = content
         return { id: m.id, result: 'exists', conv_id: m.conv_id, seq: known.seq, hlc: known.hlc, file_attached: true }

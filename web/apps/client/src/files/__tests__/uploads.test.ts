@@ -60,6 +60,16 @@ describe('上传到空间', () => {
     expect(h.toast).toHaveBeenCalledWith('巡检表.xlsx 已更新为第 4 版', 'ok')
   })
 
+  it('名称里的方向控制符：提示里去掉', async () => {
+    h.check.mockResolvedValueOnce('不能上传 exe 文件').mockResolvedValueOnce(undefined)
+    await uploadTo(3, 880, [new File([], 'a\u202e.exe'), new File(['1'], 'b.txt')])
+    expect(h.toast).toHaveBeenLastCalledWith('a.exe：不能上传 exe 文件', 'warn', 4000)
+    h.addFile.mockResolvedValue({ name: '巡检表\u202e.xlsx', version: 1 })
+    finish('u9')
+    await settle()
+    expect(h.toast).toHaveBeenLastCalledWith('巡检表.xlsx 已上传', 'ok')
+  })
+
   it('有同名文件夹时用建议的名称再试；容量不够时说明原因，可以去掉', async () => {
     h.addFile.mockRejectedValueOnce(new ApiError(409, 'space_name_exists', '', { suggested_name: '巡检表 (1).xlsx' }))
     finish('u3')

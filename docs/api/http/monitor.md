@@ -61,7 +61,7 @@
 | 任一项不可用 | 503 `{"status": "not_ready"}` |
 
 - 逐项结果用运维接口 `GET /api/v1/ops/health` 查。
-- 实现（`server/internal/health`）：MySQL、Redis、RabbitMQ 暂时不可用时 im-server 照常启动，`/readyz` 返回 503；恢复后自动重连，最多 5 秒（缓存）后返回 200。接口桩模式下 `/readyz` 仍由接口桩提供，总是 200。
+- 实现（`server/internal/health`）：MySQL、Redis、RabbitMQ 暂时不可用时 im-server 照常启动，`/readyz` 返回 503；恢复后自动重连，最多 5 秒（缓存）后返回 200。查 MySQL 用单独的一条连接，业务的连接都在忙时不会被当成数据库坏了。接口桩模式下 `/readyz` 仍由接口桩提供，总是 200。
 
 ## 运行概览
 
