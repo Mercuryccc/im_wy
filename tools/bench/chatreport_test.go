@@ -62,6 +62,7 @@ func TestReadReport(t *testing.T) {
 	for what, change := range map[string]func([]chatDevice){
 		"少一次确认":     func(d []chatDevice) { d[3].Read.Mark = d[3].Read.Mark[:1] },
 		"没等到全部已读":   func(d []chatDevice) { d[1].Read.Full = d[1].Read.Full[:1] },
+		"有个终端少收一次":  func(d []chatDevice) { d[2].Read.Reads = 1 },
 		"没打开的收到了":   func(d []chatDevice) { d[0].Read.Reads = 1 },
 		"一条通知也没发出去": func(d []chatDevice) { d[0].Read.Notices, d[1].Read.Full = 0, nil },
 	} {

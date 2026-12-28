@@ -36,11 +36,11 @@ type readDevice struct {
 	Full    []int64 `json:"full"`
 }
 
-// readReport 汇总已读：上报一次不少，抽查的终端每条通知都等到了全部已读，没打开会话的一次成员已读也没收到。
+// readReport 汇总已读：上报一次不少，打开着会话的每个终端收到成员已读的次数不少于通知数，抽查的终端每条通知都等到了全部已读，没打开会话的一次成员已读也没收到。
 // 用时没有定过标准，只列出来。
 func readReport(devices []chatDevice) bool {
 	var mark, full []int64
-	var open, sample, notices, marks, reads, leaked int
+	var open, sample, notices, marks, reads, leaked, few int
 	var bytes int64
 	for _, d := range devices {
 		r := d.Read
@@ -61,6 +61,11 @@ func readReport(devices []chatDevice) bool {
 			leaked += r.Reads
 		}
 	}
+	for _, d := range devices {
+		if d.Read.Open && d.Read.Reads < notices {
+			few++
+		}
+	}
 	line := func(label string, v []int64) {
 		d := millis(v)
 		fmt.Printf("- %s：P50 %d 毫秒，P95 %d 毫秒，P99 %d 毫秒，最长 %d 毫秒\n", label, quantile(d, .5).Milliseconds(),
@@ -68,10 +73,10 @@ func readReport(devices []chatDevice) bool {
 	}
 	fmt.Printf("- %d 个终端打开着这个群，来了 %d 条通知；上报已读 %d 次，确认 %d 次\n", open, notices, marks, len(mark))
 	line("上报已读到收到确认", mark)
-	line(fmt.Sprintf("通知发出到看见全部已读（抽查 %d 个终端，应有 %d 次，实际 %d 次；服务端每 2 秒合并推一次）", sample, notices*sample, len(full)), full)
-	fmt.Printf("- 成员已读推送 %d 次，平均每次 %.1f KB；没打开这个群的 %d 个终端收到 %d 次（应为 0）\n",
-		reads, float64(bytes)/1e3/float64(max(1, reads)), len(devices)-open, leaked)
-	ok := notices > 0 && marks > 0 && len(mark) == marks && len(full) == notices*sample && leaked == 0
+	line(fmt.Sprintf("通知发出到看见全部已读（抽查 %d 个终端，应有 %d 次，实际 %d 次；含客户端等的 1 秒，服务端每 2 秒合并推一次）", sample, notices*sample, len(full)), full)
+	fmt.Printf("- 成员已读推送 %d 次，平均每次 %.1f KB；打开着的终端里收到的次数比通知少的有 %d 个（应为 0）；没打开这个群的 %d 个终端收到 %d 次（应为 0）\n",
+		reads, float64(bytes)/1e3/float64(max(1, reads)), few, len(devices)-open, leaked)
+	ok := notices > 0 && marks > 0 && len(mark) == marks && len(full) == notices*sample && few == 0 && leaked == 0
 	fmt.Printf("- 已读一次不少，只推给打开着的终端：%s\n", verdict(ok))
 	return ok
 }
