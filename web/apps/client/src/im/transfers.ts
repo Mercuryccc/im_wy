@@ -108,8 +108,10 @@ const uploadList = shallowRef<UploadSnapshot[]>([])
 const downloadList = shallowRef<DownloadRecord[]>([])
 /** 传输列表（聊天区右侧）是否展开。 */
 export const transferPanelOpen = ref(false)
-/** 传输列表展开时看不看得到（MainShell 填）：它在聊天区右侧，别的页面、没打开会话、预览盖着时看不到。 */
+/** 传输列表展开时看不看得到（MainShell 填）：它在聊天区右侧，别的页面、没打开会话、预览或大图盖着时看不到。 */
 export const transferPanelReachable = ref(false)
+/** 正在看大图（ImageViewer 填）：盖住整个窗口。 */
+export const imageViewerOpen = ref(false)
 /** 本次打开页面后下载过的文件 ID（卡片显示“已开始下载”）。 */
 const downloaded = ref(new Set<number>())
 /** 桌面端：本次运行中下载到本机的文件 ID → 保存路径（卡片显示“已下载到本机 · 打开所在文件夹”）。 */
@@ -317,9 +319,11 @@ export async function downloadFile(file: { id: number; name: string; size: numbe
     if (downloads && pickSave) {
       const path = await pickSave(file.name)
       if (!path) return false
-      // 同一个文件又选了同一个位置：中断的接着下，不用换名
+      // 同一个文件又选了同一个位置：中断的接着下，不用换名；再中断时重新提示
       const same = downloads.holder(path)
       if (same?.fileId === file.id && same.phase !== 'canceled') {
+        toldInterrupt.delete(same.id)
+        downloads.retarget(same.id)
         downloads.resume(same.id)
         showDownload('这个文件正在下载')
         return true
@@ -348,17 +352,23 @@ function putDownload(rec: DownloadRecord): void {
   downloaded.value = new Set(downloaded.value).add(rec.fileId)
 }
 
-/** 提示过中断的下载和当时下到哪里：没有新进展的不再弹。 */
-const toldInterrupt = new Map<string, number>()
+/** 提示过中断的下载，当时的原因和下到哪里：都没变的不再弹。 */
+const toldInterrupt = new Map<string, string>()
 
-/** 桌面端：下载有变化。下完记下保存位置；中断、失败时提示原因，失败的卡片回到“未下载”，可以在传输列表里重试。 */
+/** 桌面端：下载有变化。下完记下保存位置，换过名字的说一声，列表里写实际的文件名；中断、失败时提示原因，失败的卡片回到“未下载”，可以在传输列表里重试。 */
 export function downloadChanged(s: DownloadSnapshot): void {
-  if (s.phase === 'interrupted' && toldInterrupt.get(s.id) !== s.received) {
-    toldInterrupt.set(s.id, s.received)
+  if (s.phase === 'interrupted') {
     const reason = interruptReason(s)
-    toast(`${s.name}：${reason}，${reason === '网络中断' ? '恢复后自动继续' : '下载已暂停，可以在传输列表里继续'}`, 'warn', 4000)
+    const now = `${reason} ${s.received}`
+    if (toldInterrupt.get(s.id) !== now) {
+      toast(`${s.name}：${reason}，${reason === '网络中断' ? '恢复后自动继续' : '下载已暂停，可以在传输列表里继续'}`, 'warn', 4000)
+    }
+    toldInterrupt.set(s.id, now)
   }
-  if (s.phase !== 'canceled') putDownload({ key: s.id, fileId: s.fileId, name: s.name, size: s.size, at: s.finishedAt ?? s.createdAt, job: s })
+  const name = s.phase === 'done' ? s.path.split('\\').pop() || s.name : s.name
+  const chosen = downloadList.value.find((d) => d.key === s.id)?.job?.path
+  if (s.phase === 'done' && chosen && chosen !== s.path) toast(`原来的位置已有别的文件，已存成“${name}”`, 'warn', 4000)
+  if (s.phase !== 'canceled') putDownload({ key: s.id, fileId: s.fileId, name, size: s.size, at: s.finishedAt ?? s.createdAt, job: s })
   else downloadList.value = downloadList.value.filter((d) => d.key !== s.id)
   if (s.phase === 'done') savedPaths.value = new Map(savedPaths.value).set(s.fileId, s.path)
   if (s.phase !== 'failed' && s.phase !== 'canceled') return

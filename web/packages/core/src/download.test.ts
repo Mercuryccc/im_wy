@@ -204,13 +204,13 @@ describe('下载', () => {
     n = Infinity
     m.add(FILE, `${PATH}2`)
     await until('interrupted')
-    expect([disk.parts.size, interruptReason(last()!)]).toEqual([1, '网络中断'])
+    expect([disk.parts.size, interruptReason(last()!)]).toEqual([1, '服务器出错'])
   })
 
   it.each([
-    ['服务器出错', new ApiError(500, 'internal', '')],
-    ['网络中断', new IncompleteError('没有收全')],
-  ])('%s：停在中断；同一处连着三轮都这样才算失败，中间断过网的重新数', async (reason, fault) => {
+    [new ApiError(500, 'internal', ''), '服务器一直出错，请稍后重试；还不行请联系管理员'],
+    [new IncompleteError('没有收全'), '几次都没有取到完整的内容，文件可能已损坏，请联系管理员'],
+  ])('取内容时 %s：停在中断，不说成网络问题；同一处连着三轮都这样才算失败，中间断过网的重新数', async (fault, text) => {
     const { server, m, seen, last, until } = setup()
     const failAt4 = (e: Error) => (server.before = (begin) => {
       if (begin === 4) throw e
@@ -219,7 +219,7 @@ describe('下载', () => {
     failAt4(fault)
     const { id } = m.add(FILE, PATH)
     await stops(1)
-    expect(interruptReason(last()!)).toBe(reason)
+    expect(interruptReason(last()!)).toBe('服务器出错')
     m.resume(id)
     await stops(2)
     failAt4(new TypeError('Failed to fetch'))
@@ -233,8 +233,26 @@ describe('下载', () => {
     await stops(5)
     m.networkRestored()
     await until('failed')
-    expect((last()!.error as Error).message).toBe('几次都没有取到完整的内容，文件可能已损坏，请联系管理员')
+    expect((last()!.error as Error).message).toBe(text)
     server.before = () => undefined
+    m.resume(id)
+    await until('done')
+  })
+
+  it('文件信息一直取不到（服务器 5xx）：多少次都停在中断，不说文件损坏', async () => {
+    const { server, m, seen, last, until } = setup()
+    const { info } = server.api
+    server.api.info = async () => {
+      throw new ApiError(500, 'internal', '')
+    }
+    const { id } = m.add(FILE, PATH)
+    for (let n = 1; n <= 5; n++) {
+      await vi.waitFor(() => expect(seen.filter((s) => s.phase === 'interrupted')).toHaveLength(n))
+      m.resume(id)
+    }
+    await vi.waitFor(() => expect(seen.filter((s) => s.phase === 'interrupted')).toHaveLength(6))
+    expect([interruptReason(last()!), server.parts]).toEqual(['服务器出错', []])
+    server.api.info = info
     m.resume(id)
     await until('done')
   })
@@ -321,6 +339,19 @@ describe('下载', () => {
     m.add(FILE, PATH)
     await vi.waitFor(() => expect(last()).toMatchObject({ id: 'dl2', phase: 'done', path: PATH }))
     expect(disk.saved.get(PATH)).toBe('0123456789')
+  })
+
+  it('又选了同一个位置、同意替换：换掉那里现在的文件，正在下的也算', async () => {
+    const { server, disk, m, last, until } = setup()
+    let release = (): void => undefined
+    server.before = (begin) => (begin === 4 ? new Promise<void>((r) => (release = r)) : undefined)
+    const { id } = m.add(FILE, PATH)
+    await vi.waitFor(() => expect(server.parts).toHaveLength(2))
+    disk.saved.set(PATH, '后来存的，同意换掉')
+    m.retarget(id)
+    release()
+    await until('done')
+    expect([last()!.path, disk.saved.get(PATH)]).toEqual([PATH, '0123456789'])
   })
 
   /** 第一次下到一半磁盘满了，失败，临时文件留着。 */
