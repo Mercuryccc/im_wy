@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ConvApi } from './conv-api'
 import { FileApi } from './file-api'
 import { OrgApi } from './org-api'
-import { ApiError, RestClient, type FetchLike } from './rest'
+import { ApiError, IncompleteError, RestClient, type FetchLike } from './rest'
 
 /** 记录请求并按“方法 路径”返回的 fetch 桩；路由可以是函数（每次调用新建 Response）。 */
 function recorder(routes: Record<string, unknown | (() => Response)> = {}) {
@@ -75,6 +75,40 @@ describe('RestClient', () => {
     expect(await rest.range('/x', 2, 6)).toMatchObject({ total: 6, whole: true })
     expect(await rest.range('/x', 2, 6)).toMatchObject({ total: undefined, whole: false })
     await expect(rest.range('/x', 2, 6)).rejects.toMatchObject({ code: 'file_gone', status: 410 })
+  })
+
+  it('断点续传取一段：带令牌、Range 和 If-Range；内容变了返回空且不读整个文件，没收全按断网报错', async () => {
+    const seen: Array<[string, RequestInit]> = []
+    let canceled = 0
+    const whole = () => new Response(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(1)), cancel: () => void canceled++ }))
+    const answers = [
+      Response.json({ err: { code: 'unauthorized', msg: '' } }, { status: 401 }),
+      new Response('cdef', { status: 206 }),
+      whole(),
+      Response.json({ err: { code: 'range_not_satisfiable', msg: '' } }, { status: 416 }),
+      new Response('cd', { status: 206 }),
+      new Response(new ReadableStream({ start: (c) => c.error(new TypeError('network error')) }), { status: 206 }),
+      Response.json({ err: { code: 'file_gone', msg: '文件已撤回' } }, { status: 410 }),
+    ]
+    let token = 'at_old'
+    const rest = new RestClient({
+      fetcher: async (url, init) => {
+        seen.push([String(url), init!])
+        return answers.shift()!
+      },
+      getToken: () => token,
+      onUnauthorized: async () => !!(token = 'at_new'),
+    })
+    const part = () => new FileApi(rest).downloadPart(7, 2, 6, 'abc')
+    expect(new TextDecoder().decode(await part())).toBe('cdef') // 登录过期：刷新后接着取同一段
+    expect(seen[1]![0]).toBe('/api/v1/files/7/download')
+    expect(seen[1]![1].headers).toEqual({ Authorization: 'Bearer at_new', Range: 'bytes=2-5', 'If-Range': '"abc"' })
+    expect(seen[1]![1].cache).toBe('no-store')
+    expect(await part()).toBeUndefined()
+    expect(canceled).toBe(1)
+    expect(await part()).toBeUndefined()
+    for (let n = 0; n < 2; n++) await expect(part()).rejects.toBeInstanceOf(IncompleteError) // 少给了；断在中间
+    await expect(part()).rejects.toMatchObject({ code: 'file_gone', status: 410 })
   })
 
   it('JSON 请求体带 Content-Type，二进制请求体（头像）用调用方给的类型；204 返回 undefined', async () => {

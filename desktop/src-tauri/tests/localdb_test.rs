@@ -328,37 +328,103 @@ fn clear_synced_never_leaves_a_hole_in_the_middle() {
 #[test]
 fn clear_synced_keeps_what_was_archived_after_leaving() {
     let conn = open("clear-left");
-    // 离群以后才补传的：服务端存下了，序号在本人能看的范围之外，取不回来
+    // 已经离开的群一条不清：以后又被拉回来时，以前的取不回来
     conv(&conn, 1, 0);
     db::put_conversation(&conn, &json!({ "id": 1, "status": "removed", "left_seq": 9 })).unwrap();
-    // 离群后又被拉回来，也一样；这个会话里没有以前的消息，别的照清
+    // 离群后又被拉回来：离群以后才补传的，服务端存下了，序号在本人能看的范围之外，也取不回来；别的照清
     conv(&conn, 2, 5);
+    db::put_conversation(&conn, &json!({ "id": 2, "status": "active" })).unwrap();
     for id in [1, 2] {
         put(&conn, id, 8, "s8", json!({}));
         put(&conn, id, 0, "late", json!({ "origin": "p2p", "p2p": { "state": "archived" } }));
     }
-    assert_eq!(db::clear_synced(&conn).unwrap(), 2);
-    assert_eq!((left(&conn, 1), left(&conn, 2)), (vec!["late".to_string()], vec!["late".to_string()]));
+    assert_eq!(db::clear_synced(&conn).unwrap(), 1);
+    assert_eq!((left(&conn, 1), left(&conn, 2)), (vec!["late".to_string(), "s8".to_string()], vec!["late".to_string()]));
+    assert_eq!((db::get_local_max_seq(&conn, 1).unwrap(), db::get_local_max_seq(&conn, 2).unwrap()), (Some(9), None));
 }
 
-/// 磁盘写不下时前面的会话已经清掉的要算数：每个会话一个事务。
+/// 删到符合 when 的那条就失败，像磁盘写满一样。
+fn disk_full(conn: &Connection, when: &str) {
+    let sql = format!("CREATE TEMP TRIGGER disk_full BEFORE DELETE ON messages WHEN {when} BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
+    conn.execute_batch(&sql).unwrap();
+}
+
+/// 一个会话清不掉时，前面的照样算数，后面的接着清。
 #[test]
-fn clear_synced_commits_conversation_by_conversation() {
+fn clear_synced_goes_on_after_a_conversation_fails() {
     let conn = open("clear-partly");
     for id in 1..=3 {
         conv(&conn, id, 0);
         put(&conn, id, 9, "s9", json!({}));
     }
-    conn.execute_batch(
-        "CREATE TEMP TRIGGER disk_full BEFORE DELETE ON messages WHEN old.conv_id = 2 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
-    )
-    .unwrap();
+    disk_full(&conn, "old.conv_id = 1");
     assert!(db::clear_synced(&conn).unwrap_err().contains("disk full"));
-    assert_eq!((left(&conn, 1).len(), left(&conn, 2).len(), left(&conn, 3).len()), (0, 1, 1));
+    assert_eq!((left(&conn, 1).len(), left(&conn, 2).len(), left(&conn, 3).len()), (1, 0, 0));
     let max = |id| db::get_local_max_seq(&conn, id).unwrap();
-    assert_eq!((max(1), max(2), max(3)), (None, Some(9), Some(9)));
+    assert_eq!((max(1), max(2), max(3)), (Some(9), None, None));
     conn.execute_batch("DROP TRIGGER temp.disk_full;").unwrap();
-    assert_eq!(db::clear_synced(&conn).unwrap(), 2, "再清一次接着清");
+    assert_eq!(db::clear_synced(&conn).unwrap(), 1, "再清一次接着清");
+}
+
+/// 一个会话很大时分批删：写不下时删掉一部分，剩下的仍连到最新，再清一次接着清。
+#[test]
+fn clear_synced_deletes_a_big_conversation_in_batches() {
+    let conn = open("clear-batches");
+    conv(&conn, 1, 0);
+    db::set_local_max_seq(&conn, 1, 5000).unwrap();
+    conn.execute_batch("BEGIN").unwrap();
+    for seq in (1..=5000).rev() {
+        put(&conn, 1, seq, &format!("s{}", (seq * 7919) % 5003), json!({})); // id 的先后和序号无关
+    }
+    conn.execute_batch("COMMIT").unwrap();
+    let seqs = || {
+        let mut all: Vec<i64> = db::list_messages(&conn, 1).unwrap().iter().map(|m| m["seq"].as_i64().unwrap()).collect();
+        all.sort_unstable();
+        all
+    };
+    disk_full(&conn, "json_extract(old.data, '$.seq') = 2500");
+    assert!(db::clear_synced(&conn).unwrap_err().contains("disk full"));
+    assert_eq!(seqs(), (2001..=5000).collect::<Vec<_>>(), "第一批已经删掉，第二批整批退回");
+    assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), Some(5000), "没删完不能从最近一页重新拉");
+    conn.execute_batch("DROP TRIGGER temp.disk_full;").unwrap();
+    assert_eq!(db::clear_synced(&conn).unwrap(), 3000);
+    assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), None);
+}
+
+/// 最后一批和去掉最大序号一起提交：不会删空了还记着已经是最新的。
+#[test]
+fn clear_synced_forgets_the_max_seq_with_the_last_batch() {
+    let conn = open("clear-last-batch");
+    conv(&conn, 1, 0);
+    put(&conn, 1, 9, "s9", json!({}));
+    conn.execute_batch("CREATE TEMP TRIGGER stopped BEFORE UPDATE ON conv_state BEGIN SELECT RAISE(ABORT, 'stopped'); END;").unwrap();
+    assert!(db::clear_synced(&conn).unwrap_err().contains("stopped"));
+    assert_eq!((left(&conn, 1), db::get_local_max_seq(&conn, 1).unwrap()), (vec!["s9".to_string()], Some(9)));
+    conn.execute_batch("DROP TRIGGER temp.stopped;").unwrap();
+    // 本机已经没有消息、只剩序号的，也去掉
+    conv(&conn, 2, 0);
+    assert_eq!(db::clear_synced(&conn).unwrap(), 1);
+    assert_eq!((db::get_local_max_seq(&conn, 1).unwrap(), db::get_local_max_seq(&conn, 2).unwrap()), (None, None));
+}
+
+/// 库缩不小（磁盘写满）时也把日志收掉，不占着剩下的地方。
+#[test]
+fn clear_synced_empties_the_log_even_when_it_cannot_shrink() {
+    let path = temp_db("clear-log");
+    let conn = db::open(&path, &KEY, 0).unwrap();
+    conv(&conn, 1, 0);
+    for seq in 1..=50 {
+        put(&conn, 1, seq, &format!("s{seq}"), json!({ "content": { "text": "长".repeat(2000) } }));
+    }
+    // 附加的库到了上限，VACUUM 就做不成
+    for i in 0..10 {
+        conn.execute_batch(&format!("ATTACH ':memory:' AS extra{i}")).unwrap();
+    }
+    assert!(conn.execute_batch("VACUUM").is_err());
+    let log = || std::fs::metadata(path.with_file_name("local.db-wal")).map_or(0, |m| m.len());
+    assert!(log() > 0);
+    assert_eq!(db::clear_synced(&conn).unwrap(), 50, "消息删掉了，不算失败");
+    assert_eq!(log(), 0);
 }
 
 #[test]

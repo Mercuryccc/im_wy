@@ -21,7 +21,7 @@ export async function initDesktop(): Promise<void> {
   installNotify()
   desktopHooks.loggedIn = (userId) => void restoreUploads(userId)
   desktopHooks.loggedOut = forgetAccount
-  void installDownloads().catch(() => undefined)
+  installDownloads()
   void installCapture().catch(() => undefined)
   await Promise.race([installP2P().catch(() => undefined), new Promise((r) => setTimeout(r, BIND_WAIT_MS))])
 }

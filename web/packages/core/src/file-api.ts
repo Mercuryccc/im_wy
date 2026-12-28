@@ -74,6 +74,11 @@ export class FileApi {
     return this.rest.post(`/files/${fileId}/download-ticket`)
   }
 
+  /** 文件的一段 [begin, end)，用来断点续传（桌面端）；内容已经不是 sha256 那一份时返回 undefined。ETag 是带引号的 SHA-256。 */
+  downloadPart(fileId: number, begin: number, end: number, sha256: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
+    return this.rest.part(`/files/${fileId}/download`, begin, end, `"${sha256}"`, signal)
+  }
+
   /** 图片缩略图（最长边 400 像素）。还在生成时抛 preview_not_ready。 */
   thumbnail(fileId: number): Promise<Blob> {
     return this.rest.blob(`/files/${fileId}/thumbnail`)

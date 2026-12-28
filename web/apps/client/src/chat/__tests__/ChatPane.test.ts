@@ -95,6 +95,17 @@ beforeEach(() => {
   h.files.policy.mockResolvedValue({ max_file_size: 1000, type_rule: 'blacklist', extensions: ['exe'], chunk_size: 4, upload_parallel: 1 })
 })
 
+it('直连接着收上次没收完的文件：位置早就选好了，那里正有下载也不要求换名', async () => {
+  const p2p = { state: 'pending', raw: '{}', saving: 'D:\\报告.docx' }
+  const from = { ...msg(1), kind: 'file', origin: 'p2p', p2p, content: { file: { id: 0, name: '报告.docx', size: 9 } } } as unknown as StoredMessage
+  await open([from])
+  transfers.desktopHooks.downloads = { holder: () => ({ fileId: 8 }), reset: () => {} } as never
+  button('接收', '.stream')!.click()
+  await flushPromises()
+  delete transfers.desktopHooks.downloads
+  expect(toasts.value.map((t) => t.text)).toEqual(['对方恢复连接后会上传这个文件，到时再下载']) // 没有直连引擎时的回答：走到接收这一步了
+})
+
 describe('消息列表', () => {
   it('打开时停在最新一条，只画屏幕附近的；看到的最大序号报已读，页面在后台时不报', async () => {
     const w = await open(upTo(400))

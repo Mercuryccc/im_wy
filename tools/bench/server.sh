@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；50 人同时用 AI（模型服务是假的）；1 万个缩略图任务、
+# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；大群里同时上报已读；50 人同时用 AI（模型服务是假的）；1 万个缩略图任务、
 # 大量 Office 文档排队时的消息延迟；杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建搜索索引和知识库，再经搜索接口查询。
 # 用法：bash tools/bench/server.sh <数据目录> [重建和搜索用的消息条数，默认 1000000] [文件库里的文本文件份数，默认 2500]。
 # 环境变量 ES_HEAP 是 Elasticsearch 的堆，默认 1g；1000 万条时用 4g。需要 Linux、Docker、make、Go；会清空本机
@@ -49,7 +49,7 @@ prepare() {
   "$dir/imserver" migrate
   "$dir/bench" seed "$dir"
   mysql_run < "$dir/seed.sql"
-  chmod 755 "$dir" && chmod 644 "$dir/devices.json" # k6 容器里是另一个用户；令牌只在这个临时库里有效
+  chmod 755 "$dir" && chmod 644 "$dir/devices.json" "$dir/unit.json" # k6 容器里是另一个用户；令牌只在这个临时库里有效
 }
 
 start_serve() {
@@ -119,10 +119,12 @@ restart_serve() {
   echo "$1 $killed $started $(now)" >> "$dir/restarts"
 }
 
-# k6_run <秒数> <输出文件>
+# k6_run <秒数> <输出文件> [chat.js 的其他变量，如 READ_CONV=1……]
 k6_run() {
+  local extra=()
+  for v in "${@:3}"; do extra+=(-e "$v"); done
   docker run --rm --network host --ulimit nofile=65536:65536 -v "$bench/chat.js:/chat.js:ro" -v "$dir:/data:ro" \
-    -e WS_URL="ws://$ADDR/ws" -e SECONDS="$1" -e SEND_EVERY=20 \
+    -e WS_URL="ws://$ADDR/ws" -e SECONDS="$1" -e SEND_EVERY=20 "${extra[@]}" \
     "$K6_IMAGE" run --quiet --log-format raw /chat.js > "$2.out" 2> "$2"
 }
 
@@ -153,6 +155,34 @@ wait "$k6_pid" || { tail -c 3000 "$dir/restart.log"; exit 1; }
 report -restarts "$dir/restarts" "$dir/restart.log"
 
 scalar() { mysql_run <<< "$1"; }
+
+# read_storm <会话 ID> <输出文件> [chat.js 的其他变量]：大群里同时上报已读，平时的聊天照常
+read_storm() {
+  local before
+  before=$(serve_cpu)
+  k6_run 60 "$2" "READ_CONV=$1" "${@:3}" || { tail -c 3000 "$2"; exit 1; }
+  report "$2"
+  echo "- 这一分钟 imserver 用了 $(awk -v a="$before" -v b="$(serve_cpu)" 'BEGIN { printf "%.0f", b - a }') 秒 CPU（$(nproc) 核）"
+}
+serve_cpu() { awk -v hz="$(getconf CLK_TCK)" '{ print ($14 + $15) / hz }' "/proc/$serve_pid/stat"; }
+
+echo
+echo "### 大群里同时上报已读，平时的聊天照常，各 60 秒"
+echo
+echo "500 人的群，每人两个终端："
+echo
+read_storm 1 "$dir/reads.log"
+echo
+echo "1000 人的全单位部门群，每人一个终端："
+echo
+for _ in $(seq 60); do # imserver 启动后自己建的
+  unit=$(scalar "SELECT c.id FROM conversations c JOIN conversation_members m ON m.conv_id = c.id AND m.status = 'active'
+    WHERE c.dept_id = 1 GROUP BY c.id HAVING COUNT(*) = 1000")
+  [[ -n $unit ]] && break
+  sleep 1
+done
+[[ -n $unit ]] || { echo "一分钟后还没有 1000 人的部门群"; exit 1; }
+read_storm "$unit" "$dir/unit.log" DEVICES=/data/unit.json SEND_EVERY=10 # 只有一半的人发消息，各发得勤一倍
 
 echo
 echo "### 50 人同时用 AI：假的模型服务 1 秒出第一个字、每秒 40 字，多出来的是我方花的时间"
@@ -295,7 +325,7 @@ rows=$(scalar "SELECT conv_id, seq, HEX(id), sender_id, kind, created_at, recall
 echo "- 一条连接按主键顺序读出 $rows 条，用时 $((($(now) - begin) / 1000)) 秒"
 
 echo
-echo "### 全量重建搜索索引，再经接口搜索，60 秒"
+echo "### 全量重建搜索索引，再经接口搜索，60 秒（Elasticsearch 刚启动）"
 echo
 stop_serve
 stop_worker TERM
@@ -306,40 +336,54 @@ IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
 export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
 log_statements
 start_worker
-# k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，见 timing.go。im-worker 和重建不经过它。
-"$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
-timing_pid=$!
-IM_ES_URL=http://127.0.0.1:19200 start_serve
-wait_ready
-begin=$(now)
-"$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
-echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
 # 知识库里一份文件是一份文档
 indexed() { compose exec -T elasticsearch sh -c 'curl -fsS -u "elastic:$ELASTIC_PASSWORD" "http://127.0.0.1:9200/$1/_count"' sh "$1" | jq .count; }
-kb=$(indexed im-kb)
-echo "- 索引里有消息 $(indexed im-msg) 条、文件 $(indexed im-file) 份、知识库 $kb 份"
-((kb >= files)) || { echo "- **不达标**：知识库应至少有 $files 份"; failed=1; }
+# search_round：全量重建，再搜 60 秒。k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，
+# 见 timing.go。im-worker 和重建不经过它。
+search_round() {
+  local begin kb reads0 merge0 gc0 reads merge gc top_pid
+  "$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
+  timing_pid=$!
+  IM_ES_URL=http://127.0.0.1:19200 start_serve
+  wait_ready
+  begin=$(now)
+  "$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
+  echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
+  kb=$(indexed im-kb)
+  echo "- 索引里有消息 $(indexed im-msg) 条、文件 $(indexed im-file) 份、知识库 $kb 份"
+  ((kb >= files)) || { echo "- **不达标**：知识库应至少有 $files 份"; failed=1; }
+  echo
+  scalar "TRUNCATE TABLE mysql.slow_log"
+  read -r -d '' reads0 merge0 gc0 < <(search_usage) || true
+  # 压测进行到一半时各进程的 CPU，取 20 秒平均；100% 是一个核
+  (sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
+  top_pid=$!
+  docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
+    "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
+  if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
+    tail -c 3000 "$dir/search.log" >&2
+    failed=1
+  fi
+  kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+  echo
+  cat "$dir/timing.md"
+  echo
+  mysql_report
+  echo
+  read -r -d '' reads merge gc < <(search_usage) || true
+  echo "- 压测期间 MySQL 从磁盘读 $((reads - reads0)) 页；Elasticsearch 合并用时 $(((merge - merge0) / 1000)) 秒，GC $((gc - gc0)) 毫秒"
+  wait "$top_pid" || true
+  echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
+  stop_serve
+}
+
+echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)"
+search_round
 echo
-scalar "TRUNCATE TABLE mysql.slow_log"
-read -r -d '' reads0 merge0 gc0 < <(search_usage) || true
-# 压测进行到一半时各进程的 CPU，取 20 秒平均；100% 是一个核
-(sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
-top_pid=$!
-docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
-  "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
-if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
-  tail -c 3000 "$dir/search.log" >&2
-  failed=1
-fi
-kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+# 同一个 Elasticsearch 再来一次：只有第一次慢，是它自己刚启动；两次开头都慢，是新索引没热
+echo "### 再重建一次，再经接口搜索，60 秒（Elasticsearch 已经跑过上一段）"
 echo
-cat "$dir/timing.md"
-echo
-mysql_report
-echo
-read -r -d '' reads merge gc < <(search_usage) || true
-echo "- 压测期间 MySQL 从磁盘读 $((reads - reads0)) 页；Elasticsearch 合并用时 $(((merge - merge0) / 1000)) 秒，GC $((gc - gc0)) 毫秒"
-wait "$top_pid" || true
-echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
+log_statements # 上一段汇总时关掉了
+search_round
 
 exit "$failed"

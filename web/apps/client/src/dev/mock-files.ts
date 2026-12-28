@@ -182,7 +182,7 @@ export async function handleFileRequest(path: string, method: string, init: Requ
     return undefined
   }
 
-  const one = /^\/api\/v1\/files\/(\d+)(?:\/(download-ticket|thumbnail|preview\/content))?$/.exec(path)
+  const one = /^\/api\/v1\/files\/(\d+)(?:\/(download-ticket|download|thumbnail|preview\/content))?$/.exec(path)
   if (one) {
     const file = files.get(Number(one[1]))
     if (!file) return fail(404, 'not_found', '文件不存在或没有权限')
@@ -192,6 +192,12 @@ export async function handleFileRequest(path: string, method: string, init: Requ
     if (one[2] === 'download-ticket' && method === 'POST') {
       const res: FileDownloadTicketResponse = { ticket: `dt_mock_${file.id}`, url: URL.createObjectURL(blob), expires_at: new Date(Date.now() + 300_000).toISOString() }
       return json(res)
+    }
+    if (one[2] === 'download') {
+      const h = new Headers(init?.headers)
+      const range = /^bytes=(\d+)-(\d+)$/.exec(h.get('Range') ?? '')
+      if (!range || (h.get('If-Range') ?? `"${file.sha256}"`) !== `"${file.sha256}"`) return new Response(blob)
+      return new Response(blob.slice(Number(range[1]), Number(range[2]) + 1), { status: 206, headers: { 'Content-Range': `bytes ${range[1]}-${range[2]}/${blob.size}` } })
     }
     if (one[2] === 'thumbnail' || one[2] === 'preview/content') {
       if (!file.mime.startsWith('image/')) return fail(409, 'preview_unavailable', '这类文件没有缩略图')

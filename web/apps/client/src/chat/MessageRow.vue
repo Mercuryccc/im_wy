@@ -36,7 +36,7 @@ const props = defineProps<{
   /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
   now: number
   /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
-  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean; direct?: { path?: string; sealed?: true; canReceive: boolean; receiving?: DirectReceiving } }
+  fileState?: { instant: boolean; downloaded: boolean; interrupted?: boolean; saved?: boolean; direct?: { path?: string; sealed?: true; canReceive: boolean; receiving?: DirectReceiving } }
   /** 正在多选。 */
   selecting?: boolean
   selected?: boolean
@@ -261,6 +261,7 @@ async function copy(): Promise<void> {
             mine
             :instant="!!fileState?.instant"
             :downloaded="!!fileState?.downloaded"
+            :interrupted="fileState?.interrupted"
             :saved="!!fileState?.saved"
             :direct="fileState?.direct"
             :sending="vm.state === 'sending'"
@@ -726,6 +727,7 @@ async function copy(): Promise<void> {
             :mine="false"
             :instant="false"
             :downloaded="!!fileState?.downloaded"
+            :interrupted="fileState?.interrupted"
             :saved="!!fileState?.saved"
             :direct="fileState?.direct"
             :sending="false"

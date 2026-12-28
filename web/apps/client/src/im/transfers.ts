@@ -5,18 +5,23 @@
  *   上传完成后经发送队列发 image / file 消息（断线时排队，和文字消息一样）；
  * - 浏览器端上传状态只在内存里：刷新页面后要重新选同一个文件，服务端按相同参数取回原会话，只传缺的块；
  * - 断网：上传停在“网络中断，已暂停在 x%”，连接恢复（im 重新上线或浏览器 online 事件）后自动继续；
- * - 下载：浏览器端申请一次性票据，交给浏览器原生下载（大文件不读进内存）；
- * - 桌面端的接入点（「截图、标注与桌面端文件集成」）：desktopHooks.saveFile 选择保存位置并下载，
+ * - 下载：浏览器端申请一次性票据，交给浏览器原生下载（大文件不读进内存）；桌面端用 @im/core 的 DownloadManager
+ *   分段取、写进临时文件，断开后接着下；
+ * - 桌面端的接入点（「截图、标注与桌面端文件集成」）：desktopHooks.pickSave 选择保存位置，desktopHooks.downloads 下载，
  *   desktopHooks.journal 记下未完成的上传，重启后用 uploads.restore 继续；截图结果用 sendFiles 按图片发送。
  */
 import { computed, ref, shallowRef } from 'vue'
 import {
   ApiError,
+  DownloadMismatch,
   UploadManager,
   blobSource,
   defaultFileHasher,
+  interruptReason,
   isImageFile,
   uploadView,
+  type DownloadManager,
+  type DownloadSnapshot,
   type FileHasher,
   type UploadJournal,
   type UploadManagerOptions,
@@ -26,6 +31,7 @@ import {
 } from '@im/core'
 import type { FileInfo } from '@im/protocol'
 import { im } from '../client'
+import { DesktopError } from '../desktop/bridge'
 import { rememberLocalImage } from './images'
 import { toast } from './notify'
 
@@ -43,16 +49,15 @@ export interface DownloadRecord {
   name: string
   size: number
   at: number
-  /** 桌面端：正在下载、已下载到本机、下载失败（浏览器端不设，浏览器自己管下载）。 */
-  state?: 'saving' | 'saved' | 'failed'
+  /** 桌面端：下载的进度和结果（浏览器端不设，浏览器自己管下载）。 */
+  job?: DownloadSnapshot
 }
 
 export interface DesktopHooks {
-  /**
-   * 桌面端：选择保存位置并开始下载，返回这次下载的键（下载结束时 downloadSettled 用它对上）；用户取消时返回 undefined。
-   * 浏览器端不设，用票据交给浏览器下载。
-   */
-  saveFile?: (file: { id: number; name: string; size: number }) => Promise<string | undefined>
+  /** 桌面端：选择保存位置；用户取消时返回 undefined。浏览器端不设，用票据交给浏览器下载。 */
+  pickSave?: (name: string) => Promise<string | undefined>
+  /** 桌面端：下载引擎，每次变化用 downloadChanged 报过来。 */
+  downloads?: DownloadManager
   /** 桌面端：未完成的上传写进本地库，重启后继续。 */
   journal?: UploadJournal
   /** 桌面端：有本机路径的文件由 Rust 计算校验值（不经过 WebView 读整个文件）。 */
@@ -103,6 +108,10 @@ const uploadList = shallowRef<UploadSnapshot[]>([])
 const downloadList = shallowRef<DownloadRecord[]>([])
 /** 传输列表（聊天区右侧）是否展开。 */
 export const transferPanelOpen = ref(false)
+/** 传输列表展开时看不看得到（MainShell 填）：它在聊天区右侧，别的页面、没打开会话、预览或大图盖着时看不到。 */
+export const transferPanelReachable = ref(false)
+/** 正在看大图（ImageViewer 填）：盖住整个窗口。 */
+export const imageViewerOpen = ref(false)
 /** 本次打开页面后下载过的文件 ID（卡片显示“已开始下载”）。 */
 const downloaded = ref(new Set<number>())
 /** 桌面端：本次运行中下载到本机的文件 ID → 保存路径（卡片显示“已下载到本机 · 打开所在文件夹”）。 */
@@ -122,6 +131,11 @@ export const activeTransferCount = computed(() => uploadList.value.filter((s) =>
 
 export function isDownloaded(fileId: number): boolean {
   return downloaded.value.has(fileId)
+}
+
+/** 桌面端：下载停在“中断”，还没下完。 */
+export function isInterrupted(fileId: number): boolean {
+  return downloadList.value.some((d) => d.fileId === fileId && d.job?.phase === 'interrupted')
 }
 
 /** 桌面端下载到本机的位置；没下载过或下载失败时为 undefined。 */
@@ -261,9 +275,10 @@ export function cancelUpload(id: string): void {
   else uploadList.value = uploadList.value.filter((s) => s.id !== id)
 }
 
-/** 网络恢复：中断的上传接着传。 */
+/** 网络恢复：中断的上传接着传，桌面端中断的下载接着下。 */
 export function networkRestored(): void {
   uploads.networkRestored()
+  desktopHooks.downloads?.networkRestored()
 }
 
 /** 文件不能下载、不能看时的说明。 */
@@ -274,10 +289,24 @@ export function fileErrorText(e: unknown, fallback = '下载失败，请重试')
     if (e.code === 'rate_limited') return '操作太频繁，请稍后再试'
     return e.message || fallback
   }
+  if (e instanceof DownloadMismatch || e instanceof DesktopError) return e.message
   return e instanceof TypeError ? '网络连接失败，请稍后重试' : fallback
 }
 
 let downloadSeq = 0
+
+/** 桌面端：选好的位置正有别的文件在下载时提示换一个，返回 true。直连收文件也要先问。 */
+export function savePathTaken(path: string): boolean {
+  if (!desktopHooks.downloads?.holder(path)) return false
+  toast('这个位置正有文件在下载，请换一个文件名', 'warn', 4000)
+  return true
+}
+
+/** 桌面端：下载的进度、“继续”“取消”都在传输列表里，开始后展开它；现在看不到的说一声在哪里。 */
+function showDownload(text: string): void {
+  transferPanelOpen.value = true
+  if (!transferPanelReachable.value) toast(`${text}，进度在会话右侧的传输列表里`)
+}
 
 /** 下载文件：桌面端选择保存位置；浏览器端申请一次性票据后交给浏览器下载。 */
 export async function downloadFile(file: { id: number; name: string; size: number }): Promise<boolean> {
@@ -285,43 +314,79 @@ export async function downloadFile(file: { id: number; name: string; size: numbe
     toast('文件还没有上传，不能下载', 'warn')
     return false
   }
-  let record: DownloadRecord
   try {
-    if (desktopHooks.saveFile) {
-      const key = await desktopHooks.saveFile(file)
-      if (!key) return false
-      record = { key, fileId: file.id, name: file.name, size: file.size, at: Date.now(), state: 'saving' }
-    } else {
-      const ticket = await im.files.downloadTicket(file.id)
-      saveUrl(im.rest.resolveUrl(ticket.url), file.name)
-      record = { key: `d${++downloadSeq}`, fileId: file.id, name: file.name, size: file.size, at: Date.now() }
+    const { downloads, pickSave } = desktopHooks
+    if (downloads && pickSave) {
+      const path = await pickSave(file.name)
+      if (!path) return false
+      // 同一个文件又选了同一个位置：中断的接着下，不用换名；再中断时重新提示
+      const same = downloads.holder(path)
+      if (same?.fileId === file.id && same.phase !== 'canceled') {
+        toldInterrupt.delete(same.id)
+        downloads.retarget(same.id)
+        downloads.resume(same.id)
+        showDownload('这个文件正在下载')
+        return true
+      }
+      if (savePathTaken(path)) return false
+      downloads.add(file, path)
+      showDownload('已开始下载')
+      return true
     }
+    const ticket = await im.files.downloadTicket(file.id)
+    saveUrl(im.rest.resolveUrl(ticket.url), file.name)
   } catch (e) {
     toast(fileErrorText(e), 'bad', 4000)
     return false
   }
-  downloaded.value = new Set(downloaded.value).add(file.id)
-  downloadList.value = [record, ...downloadList.value].slice(0, MAX_FINISHED)
+  putDownload({ key: `d${++downloadSeq}`, fileId: file.id, name: file.name, size: file.size, at: Date.now() })
   return true
 }
 
-/** 桌面端：一次下载结束（key 是 saveFile 返回的键）。成功时记下保存位置；失败时卡片回到“未下载”并提示。 */
-export function downloadSettled(key: string, ok: boolean, path?: string): void {
-  const rec = downloadList.value.find((d) => d.key === key)
-  if (!rec || rec.state !== 'saving') return
-  const saved = ok && !!path
-  downloadList.value = downloadList.value.map((d) => (d === rec ? { ...d, state: saved ? 'saved' : 'failed', at: Date.now() } : d))
-  if (saved) {
-    savedPaths.value = new Map(savedPaths.value).set(rec.fileId, path)
-    return
-  }
-  const left = new Set(downloaded.value)
-  left.delete(rec.fileId)
-  downloaded.value = left
-  toast(`${rec.name} 下载失败，请重试`, 'bad', 4000)
+/** 加入或更新一条下载记录；已结束的只留最近 100 个。 */
+function putDownload(rec: DownloadRecord): void {
+  const old = downloadList.value.some((d) => d.key === rec.key)
+  const list = old ? downloadList.value.map((d) => (d.key === rec.key ? rec : d)) : [rec, ...downloadList.value]
+  let ended = 0
+  downloadList.value = list.filter((d) => (d.job && !d.job.finishedAt) || ++ended <= MAX_FINISHED)
+  downloaded.value = new Set(downloaded.value).add(rec.fileId)
 }
 
-/** 交给浏览器下载：带票据的地址不需要令牌，响应头是 attachment，不会离开当前页面（桌面端也用它触发 WebView 下载）。 */
+/** 提示过中断的下载，当时的原因和下到哪里：都没变的不再弹。 */
+const toldInterrupt = new Map<string, string>()
+
+/** 桌面端：下载有变化。下完记下保存位置，换过名字的说一声，列表里写实际的文件名；中断、失败时提示原因，失败的卡片回到“未下载”，可以在传输列表里重试。 */
+export function downloadChanged(s: DownloadSnapshot): void {
+  if (s.phase === 'interrupted') {
+    const reason = interruptReason(s)
+    const now = `${reason} ${s.received}`
+    if (toldInterrupt.get(s.id) !== now) {
+      toast(`${s.name}：${reason}，${reason === '网络中断' ? '恢复后自动继续' : '下载已暂停，可以在传输列表里继续'}`, 'warn', 4000)
+    }
+    toldInterrupt.set(s.id, now)
+  }
+  const name = s.phase === 'done' ? s.path.split('\\').pop() || s.name : s.name
+  const chosen = downloadList.value.find((d) => d.key === s.id)?.job?.path
+  if (s.phase === 'done' && chosen && chosen !== s.path) toast(`原来的位置已有别的文件，已存成“${name}”`, 'warn', 4000)
+  if (s.phase !== 'canceled') putDownload({ key: s.id, fileId: s.fileId, name, size: s.size, at: s.finishedAt ?? s.createdAt, job: s })
+  else downloadList.value = downloadList.value.filter((d) => d.key !== s.id)
+  if (s.phase === 'done') savedPaths.value = new Map(savedPaths.value).set(s.fileId, s.path)
+  if (s.phase !== 'failed' && s.phase !== 'canceled') return
+  const left = new Set(downloaded.value)
+  left.delete(s.fileId)
+  downloaded.value = left
+  if (s.phase === 'failed') toast(`${s.name}：${fileErrorText(s.error)}`, 'bad', 4000)
+}
+
+export function resumeDownload(key: string): void {
+  desktopHooks.downloads?.resume(key)
+}
+
+export function cancelDownload(key: string): void {
+  desktopHooks.downloads?.cancel(key)
+}
+
+/** 交给浏览器下载：带票据的地址不需要令牌，响应头是 attachment，不会离开当前页面。 */
 export function saveUrl(url: string, name: string): void {
   const a = document.createElement('a')
   a.href = url
@@ -333,8 +398,9 @@ export function saveUrl(url: string, name: string): void {
   a.remove()
 }
 
-/** 退出登录：取消全部上传（服务端删除未完成的会话），清空传输列表。 */
+/** 退出登录：取消全部上传（服务端删除未完成的会话）和下载（删掉临时文件），清空传输列表。 */
 export function resetTransfers(): void {
+  desktopHooks.downloads?.reset()
   for (const s of uploads.list()) uploads.get(s.id)?.cancel()
   for (const s of uploads.list()) uploads.remove(s.id)
   uploadList.value = []
@@ -344,5 +410,6 @@ export function resetTransfers(): void {
   instantMsgs.value = new Set()
   delivered.clear()
   localImages.clear()
+  toldInterrupt.clear()
   transferPanelOpen.value = false
 }

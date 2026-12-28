@@ -42,7 +42,7 @@ import { aiAppId, askKb, keepAiApp, resumeAi, startAi, stopAi } from './ai'
 import { appSender, clearApps, keepApps, refreshApps } from './apps'
 import { clearDrafts } from '../chat/drafts'
 import { clearImages } from './images'
-import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
+import { askMembers, blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
 import { prefs, quietNow } from './prefs'
 import { presence, putPresence } from './presence'
@@ -244,7 +244,7 @@ export const activeReads = computed(() => {
   return meta.reads
 })
 export const hasOlder = computed(() => meta.hasMore)
-/** 打开着的会话最近一页已经拉到：之前屏幕上只有本机存着的那几条，不满一屏也不用往前取。 */
+/** 打开着的会话最近一页已经拉到（打开时拉的，或失败后由后台补上的）：之前屏幕上只有本机存着的那几条，不满一屏也不用往前取。 */
 export const pageReady = ref(false)
 
 // ---- 生命周期 ----
@@ -685,11 +685,12 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
   }
   try {
     if (serverDown.value) throw new Error('服务器连接中断') // 不等请求超时，直接用存下的
+    const ask = askMembers(current?.max_seq)
     const [members, reads] = await Promise.all([im.convs.members(convId), im.convs.reads(convId)])
     if (token !== openToken) return
     meta.members = members.items
     meta.reads = reads.items
-    rememberMembers(convId, members)
+    rememberMembers(convId, members, ask)
     for (const m of members.items) extraNames.set(m.user.id, m.user.display_name)
     state.metaTick++
   } catch {
@@ -786,6 +787,7 @@ async function onEngineMessages(convId: number): Promise<void> {
   if (chatting(view.value)) viewDirect(convId)
   if (pushedReads.length) mergeReads(pushedReads)
   rememberOwnTexts(list)
+  if (!pageReady.value) void checkPageReady(convId, token)
   // 新的 system 消息（成员、群资料变化）：重新取会话资料与成员列表
   const newest = newestSystemSeq(list)
   if (newest > (seenSystemSeq.get(convId) ?? 0)) {
@@ -796,6 +798,15 @@ async function onEngineMessages(convId: number): Promise<void> {
       if (token === openToken && meta.members.length) void loadConversationMeta(convId, token)
     })()
   }
+}
+
+/** 打开时补拉失败的，后台过几秒会再拉：本机已经有最新的一条了，就当打开时拉到了。 */
+async function checkPageReady(convId: number, token: number): Promise<void> {
+  const conv = await engine.store.getConversation(convId)
+  const localMax = await engine.store.getLocalMaxSeq(convId)
+  if (token !== openToken || !isConnected(im.state) || !conv || localMax === undefined || localMax < conv.max_seq) return
+  pullFailed = false
+  pageReady.value = true
 }
 
 /** read.push 里的成员已读位置并进快照（只增不减；joined_seq 沿用打开会话时取到的）。本机存下的不会删，名单里没有的是退出了的人。 */
@@ -1241,7 +1252,10 @@ async function loadUntil(convId: number, seq: number, here: () => boolean): Prom
     } catch {
       return 'failed'
     }
-    if (here()) pullFailed = false
+    if (here()) {
+      pullFailed = false
+      pageReady.value = true
+    }
     return 'end'
   }
   if (!here()) return 'end'

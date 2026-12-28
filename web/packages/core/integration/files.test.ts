@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FileContent } from '@im/protocol'
-import { blobSource, recordEntries, recordView, UploadManager, uuid7, type UploadSource, type UploadTask } from '../src/index'
+import { blobSource, DownloadManager, recordEntries, recordView, UploadManager, uuid7, type UploadSource, type UploadTask } from '../src/index'
 import { ACCOUNTS, failure, Terminal, until } from './harness'
 
 const CHUNK = 8 * 1024 * 1024
@@ -25,6 +25,32 @@ async function download(t: Terminal, fileId: number): Promise<{ url: string; res
   const { url } = await t.client.files.downloadTicket(fileId)
   const res = await t.fetch(url)
   return { url, res, body: Buffer.from(await res.arrayBuffer()) }
+}
+
+/** 桌面端的下载：临时文件写在内存里。 */
+function desktopDownload(t: Terminal) {
+  let part = Buffer.alloc(0)
+  const saved: Buffer[] = []
+  const hooks = { written: (_size: number): void | Promise<void> => undefined }
+  const mgr = new DownloadManager({
+    api: t.client.files,
+    segment: 1024 * 1024,
+    sleep: async () => undefined,
+    sink: {
+      target: async () => null,
+      open: async () => part.length,
+      write: async (_path, _sha, offset, data) => {
+        part = Buffer.concat([part.subarray(0, offset), Buffer.from(data)])
+        await hooks.written(part.length)
+      },
+      finish: async (path, sha, size) => (part.length === size && sha256(part) === sha && saved.push(part) ? path : null),
+      discard: async () => void (part = Buffer.alloc(0)),
+    },
+  })
+  const state = { phase: '', received: 0, error: undefined as unknown }
+  mgr.onChange((s) => Object.assign(state, { phase: s.phase, received: s.received, error: s.error }))
+  const phase = (p: string) => until(`下载到 ${p}`, () => state.phase === p, 25_000)
+  return { mgr, hooks, state, saved, phase, left: () => part.length }
 }
 
 /** 渐变色 PNG（RGB，不带滤波）。 */
@@ -135,6 +161,39 @@ describe('分块上传', () => {
     await jia.engine.recallMessage(conv, msgId)
     expect(await failure(yi.client.files.downloadTicket(file.id))).toMatchObject({ status: 410, code: 'file_gone', details: { reason: 'recalled' } })
     expect(await failure(bing.client.files.downloadTicket(file.id))).toMatchObject({ status: 404, code: 'not_found' })
+  })
+
+  it('桌面端下载：断网后从断开的地方接着下，内容一致；不是同一份内容时不给一段；下到一半撤回就停下', async () => {
+    const MB = 1024 * 1024
+    const data = randomBytes(5 * MB + 321)
+    const info = await finished(uploads(jia).add(source(data, '镜像.bin'), { purpose: 'chat', conv_id: conv }))
+    const msgId = await jia.engine.sendMessage(conv, 'file', { file: { id: info.id } })
+    await yi.received(conv, msgId)
+    const parts = (): number => yi.requests.filter((r) => r.path.endsWith(`/files/${info.id}/download`) && r.status === 206).length
+
+    const d = desktopDownload(yi)
+    d.hooks.written = (size) => void (size === 2 * MB && yi.link.cut())
+    d.mgr.add(info, 'a.bin')
+    await d.phase('interrupted')
+    expect(d.state.received).toBe(2 * MB)
+    expect(d.saved).toEqual([])
+    d.hooks.written = () => undefined
+    yi.link.restore()
+    d.mgr.networkRestored()
+    await d.phase('done')
+    expect(sha256(d.saved[0]!)).toBe(sha256(data))
+    expect(parts()).toBe(6) // 前两段没有重取
+
+    expect(await yi.client.files.downloadPart(info.id, 0, 10, '0'.repeat(64))).toBeUndefined()
+
+    const e = desktopDownload(yi)
+    e.hooks.written = async (size) => {
+      if (size === MB) await jia.engine.recallMessage(conv, msgId)
+    }
+    e.mgr.add(info, 'b.bin')
+    await e.phase('failed')
+    expect(e.state.error).toMatchObject({ code: 'file_gone' })
+    expect([e.saved.length, e.left()]).toEqual([0, 0])
   })
 
   it('秒传：别人传过相同内容时一块都不用传；应答不对时改为普通上传', async () => {
