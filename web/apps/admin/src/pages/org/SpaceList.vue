@@ -16,11 +16,11 @@ import { useDepts } from './useDepts'
 const GB = 1024 ** 3
 const PAGE = 20
 const KINDS: Record<string, string> = { dept: '部门空间', group: '群空间', personal: '个人空间' }
-const STATES: Record<string, string> = { active: '正常', group_dissolved: '群已解散', owner_disabled: '主人已停用', dept_deleted: '部门已删除' }
+const STATES: Record<string, string> = { active: '正常', group_dissolved: '群已解散', owner_disabled: '主人已禁用', dept_deleted: '部门已删除' }
 /** 删除以前说清楚现在谁还能看到里面的文件。 */
 const LOST: Record<string, string> = {
   group_dissolved: '群已解散，原群主现在还能浏览和下载里面的文件，删除后就不能了。',
-  owner_disabled: '主人已停用，现在没有人能看到里面的文件；以后恢复这个账号，文件也找不回来。',
+  owner_disabled: '主人已禁用，现在没有人能看到里面的文件；以后恢复这个账号，文件也找不回来。',
   dept_deleted: '部门已删除，现在没有人能看到里面的文件。',
 }
 const columns: ColumnDef[] = [

@@ -122,7 +122,8 @@ describe('知识库索引', () => {
     on('GET /admin/ai/kb/stats', () => stats)
     on('GET /admin/ai/kb/jobs', (q: AIKBJobQuery) => (q.cursor ? { items: [job(99)] } : { items: jobs.filter((j) => !q.status || j.status === q.status), next_cursor: 'c1' }))
   })
-  const names = (): string[] => text('tbody tr td:nth-child(2)')
+  /** 文件名，不含前面的类型。 */
+  const names = (): string[] => text('tbody tr td:nth-child(2)').map((s) => s.replace(/^DOC/, ''))
   async function pick(label: string): Promise<void> {
     document.querySelector<HTMLElement>('.status .el-select__wrapper')!.click()
     await settle()
@@ -132,6 +133,8 @@ describe('知识库索引', () => {
   it('进了多少、每个文件的结果和原因；个人和群空间的文件不显示名称', async () => {
     await open(KnowledgeCard)
     expect(text('dl > div')).toEqual(['已入库2,318 个文件', '解析中3 个', '失败2 个', '跳过40 个'])
+    // 文件名前面是类型；不显示文件名的没有
+    expect([text('tbody .type').length, document.querySelector('tbody .type')!.className, document.querySelectorAll('tbody tr')[1]!.querySelector('.type')]).toEqual([6, 'type doc', null])
     expect(document.querySelectorAll<HTMLElement>('dl > div')[1]!.title).toBe(`最早的一个从 ${fullTime(T)} 开始等`)
     expect(names()).toEqual(['文件 1.docx', '不显示文件名', '文件 3.docx', '文件 4.docx', '文件 5.docx', '文件 6.docx', '文件 8.docx'])
     expect(text('tbody tr td:nth-child(4)')).toEqual(['已入库', '解析中', '失败表格格式无法识别', '跳过文件有密码', '跳过抽取不到文字', '跳过不支持这种文件', '跳过too_large'])

@@ -13,7 +13,7 @@ import { GONE, KINDS, confirmSwitch, noteOf, stateOf, usedBy } from './providers
 const emit = defineEmits<{ change: [rows: AIProvider[]]; used: [] }>()
 
 const columns: ColumnDef[] = [
-  { prop: 'name', label: '名称', width: 220, slot: true },
+  { prop: 'name', label: '名称', width: 264, slot: true },
   { prop: 'kind', label: '类型', width: 112, slot: true, tooltip: false },
   { prop: 'base_url', label: '接口地址', minWidth: 200, slot: true },
   { prop: 'models', label: '可用模型', minWidth: 168, slot: true },

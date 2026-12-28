@@ -213,7 +213,7 @@ function onCreated(res: AdminUserCreateResponse): void {
         <div class="account">
           <div>
             <b>账号状态</b>
-            <span v-if="user.builtin">内置管理员账号不受停用规则影响。</span>
+            <span v-if="user.builtin">内置管理员账号不受禁用规则影响。</span>
             <span v-else>{{ user.state === 'disabled' ? '禁用后不能登录，历史消息保留。' : '启用后可以登录桌面端、手机 App 和网页。' }}</span>
           </div>
           <template v-if="user.builtin">
