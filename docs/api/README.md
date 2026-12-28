@@ -546,6 +546,7 @@
 | 全部接口 | README.md | 接口不变。JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 不受影响 |
 | 公告与文件库 · 文件库，即时通讯 · 群管理，运行监控 | http/spaces.md、http/convs.md、http/monitor.md | 字段不变。文件库的写接口、改群的接口每人同时最多 6 个，超过返回 429 `rate_limited`。`/readyz` 查 MySQL 用单独的一条连接 |
 | 搜索 · 消息搜索 | http/search.md | 字段不变。会话内搜索退回 MySQL 时：每人同时 1 次、合计 4 次，等 2 秒轮不到返回 `rate_limited`；5 秒没扫完返回 `search_too_broad`。退回 MySQL 时的游标在搜索服务恢复以后返回 `invalid_request`，要从首页重新搜 |
+| 公告与文件库 · 文件库 | http/spaces.md | 接口不变。写接口合计每人每分钟 600 次，移动、删除、恢复文件夹合计每人每分钟 30 次，超过返回 `rate_limited` |
 | 降级模式 · 补传 | offline.md、ws.md、stub.md | `sync.offline` 新入库的消息按签名里的发送者限频：持续每秒 20 条，突发 1000 条，超出时整帧返回 `rate_limited` 和 `retry_after`。客户端按 `retry_after` 等，不计入失败次数；`details.sender_id` 是超出的那个发送者，别人的消息先交，不用等他 |
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |
 | 降级模式 · 补传 | offline.md、stub.md | `sync.offline` 的 `reason` 增加 `id_conflict`：消息 ID 已被别人的消息或别的会话的消息占用，不再当作 `exists`。客户端要保留原文，自己发的换一个消息 ID 重签再补传。接口桩一致 |

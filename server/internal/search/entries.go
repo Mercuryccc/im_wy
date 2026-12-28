@@ -54,6 +54,12 @@ func EntriesChanged(ctx context.Context, q *db.Queries, entries []int64) error {
 	return nil
 }
 
+// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，不用动。
+func DirMoved(ctx context.Context, q *db.Queries, dir int64) error {
+	_, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: []int64{dir}}, time.Now())
+	return err
+}
+
 // entryPrefix 加目录项 ID 是文件库文件的文档 ID，不和聊天文件的（文件记录 ID）重复。
 const entryPrefix = "space-"
 
