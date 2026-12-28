@@ -65,3 +65,18 @@ func TestTiming(t *testing.T) {
 		t.Errorf("汇总 =\n%s", b.String())
 	}
 }
+
+func TestTimingBySlot(t *testing.T) {
+	m := &timings{}
+	first := time.Now()
+	for _, s := range []struct {
+		after, took time.Duration
+	}{{12 * time.Second, 30}, {0, 1500}, {4900 * time.Millisecond, 900}, {13 * time.Second, 40}} { // 不按先后记下
+		m.add(&m.es, first.Add(s.after), s.took*time.Millisecond)
+	}
+	var b strings.Builder
+	m.print(&b)
+	if want := "每 5 秒一个（刚重建完有没有特别慢）：1500、-、40 毫秒"; !strings.Contains(b.String(), want) {
+		t.Errorf("没有 %q：\n%s", want, b.String())
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,12 +24,18 @@ import (
 type timings struct {
 	mu           sync.Mutex
 	api, es, own []time.Duration // imserver 处理一次；等 Elasticsearch 一次；Elasticsearch 自己报的 took
+	esAt         []time.Time     // es 里每一次是什么时候开始的
 }
 
-func (t *timings) add(to *[]time.Duration, d time.Duration) {
+const slot = 5 * time.Second // 每 5 秒看一次等 Elasticsearch 的用时
+
+func (t *timings) add(to *[]time.Duration, began time.Time, d time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	*to = append(*to, d)
+	if to == &t.es {
+		t.esAt = append(t.esAt, began)
+	}
 }
 
 // forward 转发到 target；path 以 suffix 结尾的请求把用时记进 to。
@@ -49,7 +57,7 @@ func (t *timings) forward(target *url.URL, suffix string, to *[]time.Duration, m
 		}
 		began := time.Now()
 		p.ServeHTTP(w, r)
-		t.add(to, time.Since(began))
+		t.add(to, began, time.Since(began))
 	})
 }
 
@@ -68,7 +76,7 @@ func (t *timings) readTook(resp *http.Response) error {
 		Took *int64 `json:"took"`
 	}
 	if json.Unmarshal(data, &body) == nil && body.Took != nil { // 出错的响应里没有
-		t.add(&t.own, time.Duration(*body.Took)*time.Millisecond)
+		t.add(&t.own, time.Time{}, time.Duration(*body.Took)*time.Millisecond)
 	}
 	return nil
 }
@@ -87,6 +95,33 @@ func (t *timings) print(w io.Writer) {
 		}
 		fmt.Fprintln(w)
 	}
+	if slow := t.bySlot(); len(slow) > 0 {
+		fmt.Fprintf(w, "\n等 Elasticsearch 的 P95，从第一次搜索算起每 %.0f 秒一个（刚重建完有没有特别慢）：%s 毫秒\n", slot.Seconds(), strings.Join(slow, "、"))
+	}
+}
+
+// bySlot 是每一段时间里等 Elasticsearch 的 P95，按查询开始的时刻分段；没有查询的一段是“-”。
+func (t *timings) bySlot() []string {
+	if len(t.esAt) == 0 {
+		return nil
+	}
+	first := slices.MinFunc(t.esAt, time.Time.Compare)
+	var slots [][]time.Duration
+	for i, at := range t.esAt {
+		n := int(at.Sub(first) / slot)
+		for len(slots) <= n {
+			slots = append(slots, nil)
+		}
+		slots[n] = append(slots[n], t.es[i])
+	}
+	out := make([]string, len(slots))
+	for i, d := range slots {
+		out[i] = "-"
+		if len(d) > 0 {
+			out[i] = strconv.FormatInt(quantile(d, 0.95).Milliseconds(), 10)
+		}
+	}
+	return out
 }
 
 // timing 转发到收到停止信号为止，然后把用时写到 out。
