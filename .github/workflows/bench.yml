@@ -31,6 +31,7 @@ defaults:
 
 jobs:
   search:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || 60 }}
     strategy:

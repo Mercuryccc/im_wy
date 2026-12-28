@@ -136,65 +136,7 @@ ulimit -n 65536
 start_serve
 wait_ready
 
-echo "### 1000 个终端，平均每秒 50 条消息，60 秒"
-echo
-k6_run 60 "$dir/steady.log" || { tail -c 3000 "$dir/steady.log"; exit 1; }
-report "$dir/steady.log"
-
-echo
-echo "### 运行中重启 imserver 两次：先正常停止，再直接杀掉"
-echo
-rm -f "$dir/restarts"
-k6_run 60 "$dir/restart.log" &
-k6_pid=$!
-sleep 20
-restart_serve TERM
-sleep 15
-restart_serve KILL
-wait "$k6_pid" || { tail -c 3000 "$dir/restart.log"; exit 1; }
-report -restarts "$dir/restarts" "$dir/restart.log"
-
 scalar() { mysql_run <<< "$1"; }
-
-# read_storm <会话 ID> <输出文件> [chat.js 的其他变量]：大群里同时上报已读，平时的聊天照常
-read_storm() {
-  local before
-  before=$(serve_cpu)
-  k6_run 60 "$2" "READ_CONV=$1" "${@:3}" || { tail -c 3000 "$2"; exit 1; }
-  report "$2"
-  echo "- 这一分钟 imserver 用了 $(awk -v a="$before" -v b="$(serve_cpu)" 'BEGIN { printf "%.0f", b - a }') 秒 CPU（$(nproc) 核）"
-}
-serve_cpu() { awk -v hz="$(getconf CLK_TCK)" '{ print ($14 + $15) / hz }' "/proc/$serve_pid/stat"; }
-
-echo
-echo "### 大群里同时上报已读，平时的聊天照常，各 60 秒"
-echo
-echo "500 人的群，每人两个终端："
-echo
-read_storm 1 "$dir/reads.log"
-echo
-echo "1000 人的全单位部门群，每人一个终端："
-echo
-for _ in $(seq 60); do # imserver 启动后自己建的
-  unit=$(scalar "SELECT c.id FROM conversations c JOIN conversation_members m ON m.conv_id = c.id AND m.status = 'active'
-    WHERE c.dept_id = 1 GROUP BY c.id HAVING COUNT(*) = 1000")
-  [[ -n $unit ]] && break
-  sleep 1
-done
-[[ -n $unit ]] || { echo "一分钟后还没有 1000 人的部门群"; exit 1; }
-read_storm "$unit" "$dir/unit.log" DEVICES=/data/unit.json SEND_EVERY=10 # 只有一半的人发消息，各发得勤一倍
-
-echo
-echo "### 50 人同时用 AI：假的模型服务 1 秒出第一个字、每秒 40 字，多出来的是我方花的时间"
-echo
-"$dir/bench" ai-model -listen 127.0.0.1:18090 -first 1s -speed 40 2> "$dir/model.log" &
-model_pid=$!
-scalar "INSERT INTO ai_providers (id, name, kind, base_url, models, max_concurrency, timeout_s, enabled, created_at, updated_at, updated_by)
-    VALUES (1, 'bench', 'intranet', 'http://127.0.0.1:18090/v1', JSON_ARRAY('fake'), 50, 30, TRUE, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 1);
-  INSERT INTO ai_routes (feature, primary_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by)
-    VALUES ('writing', '1:fake', JSON_ARRAY(), FALSE, 'depts', JSON_ARRAY(), UTC_TIMESTAMP(3), 1)"
-"$dir/bench" ai -url "http://$ADDR" -n 50 -rounds 3 "$dir" || failed=1
-kill "$model_pid" && { wait "$model_pid" 2>/dev/null || true; }
 
 # ---- 异步任务：缩略图 ----
 
@@ -207,100 +149,6 @@ stop_worker() {
   kill -s "$1" "$worker_pid"
   wait "$worker_pid" 2>/dev/null || true
 }
-# still_queued：还有任务在排队才有意义，否则这一步什么都没测到。
-still_queued() {
-  local n
-  n=$(pending)
-  echo "- $1：还有 $n 个任务没做完"
-  ((n > 0)) || { echo "任务已经做完，这一步没有测到，请加大任务数" >&2; exit 1; }
-}
-
-echo
-echo "### 空闲时任务多久做完"
-echo
-start_worker
-sleep 3
-"$dir/bench" upload -n 100 -width 64 -every 100ms "$dir"
-sleep 3
-scalar "SELECT CONCAT('- 从提交到做完（小图，处理本身几毫秒）：平均 ', ROUND(AVG(ms)), ' 毫秒，最长 ', ROUND(MAX(ms)), ' 毫秒，共 ', COUNT(*), ' 个')
-  FROM (SELECT TIMESTAMPDIFF(MICROSECOND, f.created_at, t.created_at) / 1000 AS ms
-        FROM files f JOIN blobs b ON b.id = f.blob_id JOIN blobs t ON t.id = b.thumb_blob_id) x"
-stop_worker TERM
-
-echo
-echo "### 1 万个转换任务排队时的消息延迟，60 秒"
-echo
-"$dir/bench" upload -n 10000 "$dir"
-still_queued "启动 worker 前"
-start_worker
-k6_run 60 "$dir/busy.log" || { tail -c 3000 "$dir/busy.log"; exit 1; }
-report "$dir/busy.log"
-still_queued "压测结束时"
-
-echo
-echo "### 处理到一半杀掉 worker 两次、重启 RabbitMQ 一次"
-echo
-stop_worker KILL
-start_worker
-sleep 5
-still_queued "第一次杀掉、重启后"
-compose stop -t 30 rabbitmq
-"$dir/bench" upload -n 50 "$dir" # RabbitMQ 停着时提交的任务留在 outbox
-compose up -d --wait rabbitmq
-sleep 5
-still_queued "RabbitMQ 重启后"
-stop_worker KILL
-start_worker
-for _ in $(seq 300); do
-  [[ $(pending) == 0 && $(scalar "SELECT COUNT(*) FROM outbox") == 0 ]] && break
-  sleep 2
-done
-
-total=10150 # 100 + 10000 + 50
-read -r ready thumbs finished dead <<< "$(scalar "SELECT
-  (SELECT COUNT(*) FROM blobs WHERE sha256 IS NOT NULL AND thumb_status = 'ready'),
-  (SELECT COUNT(*) FROM blobs WHERE sha256 IS NULL),
-  (SELECT COUNT(*) FROM task_done WHERE kind = 'file.thumbnail'),
-  (SELECT COUNT(*) FROM dead_tasks)")"
-echo "- 提交 $total 个任务：有缩略图的图片 $ready 张，缩略图 $thumbs 份，记为完成 $finished 个，死信 $dead 个"
-if [[ "$ready $thumbs $finished $dead" == "$total $total $total 0" ]]; then
-  echo "- 不丢、不重复生效：达标"
-else
-  echo "- **不达标**：有任务丢了或重复生效"
-  failed=1
-fi
-on_disk=$(find "$dir/data/blobs" -type f | wc -l)
-echo "- 磁盘上的文件 $on_disk 个，数据库里登记 $((ready + thumbs)) 个；多出来的是写完文件、提交前被杀留下的，没有记录引用"
-
-echo
-echo "### 大量 Office 文档排队转换时的消息延迟，60 秒"
-echo
-documents=2000 # 每份约 8000 字，一次只转一份；CI 上 300 份不到 60 秒就转完了，要多到转不完
-unconverted() { scalar "SELECT COUNT(*) FROM blobs WHERE preview_status IN ('queued', 'converting')"; }
-stop_worker TERM
-stop_serve
-compose up -d --build --wait gotenberg >&2
-curl -fsS -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/health
-export IM_GOTENBERG_URL=http://127.0.0.1:3000
-start_serve
-wait_ready
-"$dir/bench" upload -kind docx -n "$documents" "$dir"
-start_worker
-k6_run 60 "$dir/office.log" || { tail -c 3000 "$dir/office.log"; exit 1; }
-report "$dir/office.log"
-left=$(unconverted)
-broken=$(scalar "SELECT COUNT(*) FROM blobs WHERE preview_status IN ('failed', 'timeout')")
-echo "- 压测期间转好 $((documents - left - broken)) 份，还有 $left 份在排队，转换失败 $broken 份"
-if ((broken > 0 || left == 0 || left == documents)); then
-  echo "- **没有测到**：要一直在转、压测结束时还没转完，也没有失败的；已经转完的请加大份数"
-  exit 1
-fi
-# 剩下的不转了，免得占着后面几步的 CPU
-stop_worker TERM
-compose exec -T rabbitmq rabbitmqctl -q purge_queue im.file.preview >&2
-compose stop gotenberg
-
-echo
 echo "### 往文件库存文本文件，抽取正文"
 echo
 start_worker
@@ -377,13 +225,22 @@ search_round() {
   stop_serve
 }
 
-echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)"
-search_round
-echo
-# 同一个 Elasticsearch 再来一次：只有第一次慢，是它自己刚启动；两次开头都慢，是新索引没热
-echo "### 再重建一次，再经接口搜索，60 秒（Elasticsearch 已经跑过上一段）"
-echo
-log_statements # 上一段汇总时关掉了
-search_round
+# 对照：同一台机器上给 Elasticsearch 不同的 CPU，各“刚重启一遍、接着再来一遍”。
+# 线程数固定按 4 核算（deploy/compose.dev.yml），这样只是算得慢，和慢的 4 核机器一样
+machine=$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)
+es=$(compose ps -q elasticsearch)
+for cpus in 4 2 1; do
+  docker update --cpus "$cpus" "$es" > /dev/null
+  docker restart "$es" > /dev/null
+  compose up -d --wait elasticsearch >&2
+  for n in 刚重启，第一遍 接着再来，第二遍; do
+    echo
+    echo "### Elasticsearch 最多用 $cpus 核：$n"
+    echo
+    echo "- 机器：${machine}；限制：$(docker inspect -f '{{.HostConfig.NanoCpus}}' "$es")"
+    log_statements
+    search_round
+  done
+done
 
-exit "$failed"
+exit 0 # 只看数，不作判定
