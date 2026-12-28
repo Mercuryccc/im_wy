@@ -106,7 +106,7 @@ defineExpose({ load, filters, rows })
 <template>
   <AdminCard
     :title="store.byId.value.get(deptId)?.name ?? '人员'"
-    :sub="failed ? '' : `${total} 人 · 含下级部门${everyone ? '和内置管理员' : ''}`"
+    :sub="failed ? '' : `${total} 人 · 含下级部门${query.state ? '' : everyone ? '、已禁用的和内置管理员' : '和已禁用的'}`"
     aria-label="人员列表"
     :selecting="picked.length > 0"
   >
@@ -151,7 +151,7 @@ defineExpose({ load, filters, rows })
     <template #head>
       <el-input
         v-model.lazy="query.q"
-        style="width: 240px"
+        class="search"
         placeholder="姓名、工号、手机号"
         aria-label="搜索人员"
         clearable
@@ -166,8 +166,9 @@ defineExpose({ load, filters, rows })
       </el-input>
       <el-select
         v-model="query.state"
-        style="width: 128px"
+        class="state"
         placeholder="全部状态"
+        :empty-values="[null, undefined]"
         aria-label="状态"
       >
         <el-option
@@ -186,6 +187,7 @@ defineExpose({ load, filters, rows })
           v-model="query.source"
           style="width: 144px"
           placeholder="全部账号来源"
+          :empty-values="[null, undefined]"
           aria-label="账号来源"
         >
           <el-option
@@ -204,8 +206,8 @@ defineExpose({ load, filters, rows })
           style="flex: none; width: 260px"
           type="daterange"
           value-format="YYYY-MM-DD"
-          start-placeholder="入职日期从"
-          end-placeholder="到"
+          start-placeholder="入职开始日期"
+          end-placeholder="入职结束日期"
         />
       </template>
     </template>
@@ -288,6 +290,13 @@ defineExpose({ load, filters, rows })
 </template>
 
 <style scoped>
+/* 窄窗口：和标题、状态下拉排得下一行 */
+.search { width: 240px; }
+.state { width: 128px; }
+@media (max-width: 1439px) {
+  .search { width: 188px; }
+  .state { width: 108px; }
+}
 .retry { padding-bottom: 24px; text-align: center; }
 .soft { color: var(--ink2); }
 .picked { margin-right: 8px; font-size: 13px; line-height: 20px; color: var(--ink2); }

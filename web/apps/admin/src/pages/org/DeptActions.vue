@@ -30,7 +30,7 @@ const errors = ref<Record<string, string>>({})
 const saving = ref(false)
 /** 弹窗针对的部门：打开时定下来，之后左边选中的部门变了也不跟着换；内容是最近一次核对时的，用来比出自己改了什么。 */
 const target = ref<DeptNode>()
-const title = computed(() => ({ new: `在「${target.value?.name}」下新建部门`, edit: '编辑部门', admins: `「${target.value?.name}」的部门管理员` })[mode.value ?? 'new'])
+const title = computed(() => ({ new: `在“${target.value?.name}”下新建部门`, edit: '编辑部门', admins: `“${target.value?.name}”的部门管理员` })[mode.value ?? 'new'])
 
 /** 不能移到自己和自己的下级下面。 */
 const selfAndBelow = computed(() => {
@@ -152,7 +152,7 @@ async function remove(): Promise<void> {
   const d = dept.value
   if (!d?.parent_id) return
   const detail = '只能删除没有人员、没有下级部门的空部门。部门群随之解散，部门空间一并删除，不能恢复。'
-  if (!(await confirmDanger(`删除部门「${d.name}」？`, { title: '删除部门', detail, confirmText: '删除' }))) return
+  if (!(await confirmDanger(`删除部门“${d.name}”？`, { title: '删除部门', detail, confirmText: '删除' }))) return
   try {
     await deleteDept(d.id)
     okResult(`已删除部门${d.name}`)
@@ -177,7 +177,7 @@ defineExpose({ showAdmins: () => show('admins') })
     <button
       type="button"
       class="icon"
-      :title="`在「${dept?.name}」下新建部门`"
+      :title="`在“${dept?.name}”下新建部门`"
       aria-label="新建部门"
       @click="show('new')"
     >

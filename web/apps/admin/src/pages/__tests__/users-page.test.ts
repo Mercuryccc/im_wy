@@ -75,7 +75,7 @@ describe('人员与部门页面', () => {
     on('PATCH /admin/users/17', (body) => user(body as object))
     await open(UsersPage)
     await click('button', '编辑')
-    const other = '在「综合办公室」的排序'
+    const other = '在“综合办公室”的排序'
     expect([input('例如 三楼 306').value, input('不填排在最后').value]).toEqual(['三楼 307', '7'])
     await fill('例如 三楼 306', ' 二楼 201 ')
     await fill(other, '3a0')
@@ -140,7 +140,7 @@ describe('人员与部门页面', () => {
     await click('button', '编辑')
     await click('button', '移除 综合办公室')
     await click('button', '保存')
-    await shows('张伟（IT0012）不再是「综合办公室」的部门管理员。「综合办公室」的部门群将没有群管理员')
+    await shows('张伟（IT0012）不再是“综合办公室”的部门管理员。“综合办公室”的部门群将没有群管理员')
     await click('.el-message-box button', '取消')
     expect(sent('PATCH /admin/users/17')).toEqual([])
     await click('button', '保存')
@@ -165,6 +165,7 @@ describe('人员与部门页面', () => {
     await open(UsersPage, {}, 'dept_admin', [3])
     expect(sent('GET /admin/users')).toMatchObject([{ dept_id: 3 }])
     expect(pageText()).not.toContain('Excel 模板批量导入')
+    expect(pageText()).toContain('人员在这里新建和编辑，部门由系统管理员维护；')
     await click('button', '编辑')
     expect(input('例如 IT0046').disabled).toBe(true)
     expect(input('请输入姓名').disabled).toBe(false)

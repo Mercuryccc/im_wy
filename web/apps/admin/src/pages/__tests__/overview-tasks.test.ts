@@ -130,6 +130,7 @@ describe('失败的后台任务', () => {
   })
 
   it('选一个队列一起放弃：先确认，说明后果', async () => {
+    expect(document.querySelector('.el-select__selected-item:not(.is-transparent) span')!.textContent).toBe('全部队列')
     document.querySelector<HTMLElement>('.el-select__wrapper')!.click()
     await vi.waitFor(() => byText('.el-select-dropdown__item', '搜索索引（1,234）').click())
     await settle()

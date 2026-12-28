@@ -133,7 +133,7 @@ function onCreated(res: AdminUserCreateResponse): void {
       </el-button>
     </template>
     <NoteBar>
-      组织由本系统维护：人员和部门在这里新建和编辑{{ auth.isSysadmin ? '，也可以用 Excel 模板批量导入' : '' }}；自助注册的账号审核通过后加入。
+      组织由本系统维护：{{ auth.isSysadmin ? '人员和部门在这里新建和编辑，也可以用 Excel 模板批量导入' : '人员在这里新建和编辑，部门由系统管理员维护' }}；自助注册的账号审核通过后加入。
       <template
         v-if="auth.isSysadmin"
         #extra
@@ -180,7 +180,7 @@ function onCreated(res: AdminUserCreateResponse): void {
             type="primary"
             @click="deptActions?.showAdmins()"
           >
-            更换
+            {{ depts.byId.value.get(deptId)?.admins.length ? '更换' : '设置' }}
           </el-button>
         </template>
       </DeptTree>

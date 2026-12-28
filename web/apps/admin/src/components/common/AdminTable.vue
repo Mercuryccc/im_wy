@@ -26,6 +26,8 @@ const emit = defineEmits<{ select: [rows: Row[]]; pick: [row: Row] }>()
 defineSlots<{ actions?: () => unknown } & { [name: `cell-${string}`]: (scope: { row: Row }) => unknown }>()
 
 const table = ref<TableInstance>()
+/** 没有自己画的列，没有值时写“—”，不留空白。 */
+const textOf = (_row: Row, _col: unknown, value: unknown): string => (value === undefined || value === null || value === '' ? '—' : String(value))
 const rowClass = ({ row }: { row: Row }): string => (props.currentKey !== undefined && row[props.rowKey as keyof Row] === props.currentKey ? 'is-current' : '')
 defineExpose({ clearSelection: () => table.value?.clearSelection() })
 </script>
@@ -60,6 +62,7 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
         :min-width="col.minWidth"
         :align="col.align"
         :fixed="col.fixed"
+        :formatter="textOf"
         :show-overflow-tooltip="col.tooltip ?? true"
       >
         <template

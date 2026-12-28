@@ -113,7 +113,7 @@ async function save(): Promise<void> {
 function restore(): void {
   if (!defaults.value) return
   fill(defaults.value)
-  okResult('已填入默认设置，保存后生效')
+  okResult(dirty.value ? '已填入默认设置，保存后生效' : '现在就是默认设置')
 }
 </script>
 
@@ -256,7 +256,7 @@ function restore(): void {
             <span class="tip"><MenuIcon
               name="info"
               :size="14"
-            />默认不清理。开启后每天 01:00 清理到期数据，每次清理写入操作日志。</span>
+            />默认不清理。聊天消息和文件开启后每天 01:00 清理，每次清理写入操作日志。</span>
           </template>
           <SettingRow
             title="聊天消息"
@@ -333,7 +333,7 @@ function restore(): void {
               :autosize="{ minRows: 4, maxRows: 10 }"
               :class="{ 'is-bad': checked && problem }"
               aria-label="文件扩展名"
-              placeholder="例如 exe, bat, msi"
+              :placeholder="form.types.rule === 'whitelist' ? '例如 docx, xlsx, pdf' : '例如 exe, bat, msi'"
               spellcheck="false"
             />
             <p :class="{ bad: checked && problem }">

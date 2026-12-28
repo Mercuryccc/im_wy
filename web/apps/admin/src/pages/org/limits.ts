@@ -37,7 +37,7 @@ export function unmanagedNote(store: DeptStore, leaving: AdminUser[], deptIds: n
     const dept = store.byId.value.get(id)
     return dept?.managed && dept.admins.every((a) => leaving.some((u) => u.id === a.id))
   })
-  return left.length ? noAdminNote(`「${left.map(store.path).join('」「')}」`) : ''
+  return left.length ? noAdminNote(`“${left.map(store.path).join('”“')}”`) : ''
 }
 export const noAdminNote = (dept: string): string => `${dept}的部门群将没有群管理员；如果开着全员禁言，要重新任命部门管理员才能关闭。`
 

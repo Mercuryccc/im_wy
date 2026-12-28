@@ -317,7 +317,7 @@ defineExpose({ start, resetting })
         kind="warn"
         class="more"
       >
-        调走后，{{ namesOf(losing) }}不再是「{{ store.path(form.from!) }}」的部门管理员，需要时在新部门重新任命。{{ unmanaged }}
+        调走后，{{ namesOf(losing) }}不再是“{{ store.path(form.from!) }}”的部门管理员，需要时在新部门重新任命。{{ unmanaged }}
       </NoteBar>
     </template>
     <template v-else-if="mode === 'roles'">

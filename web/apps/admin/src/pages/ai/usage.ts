@@ -3,7 +3,7 @@ import type { AIUsageRow, DeptRef } from '@im/protocol'
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import type { UsageGroup, UsageRange } from '../../api/ai'
 import { num } from '../overview/kpis'
-import { FEATURES } from './providers'
+import { FEATURES, KINDS } from './providers'
 
 const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
 export const beijingDay = (now = Date.now()): string => iso(now + 8 * 3600_000)
@@ -89,7 +89,7 @@ export function detailOf(r: AIUsageRow, group: UsageGroup, deptName: DeptName): 
     user: [user?.id, user?.display_name, dept && deptName(dept)],
     dept: [dept?.id, dept && deptName(dept)],
     feature: [feature, FEATURES[feature] ?? feature],
-    model: [model?.model_id, model?.model, `${model?.provider_name} · ${model?.provider_kind === 'public' ? '公网' : '内网'}`],
+    model: [model?.model_id, model?.model, `${model?.provider_name} · ${KINDS.find((k) => k.key === model?.provider_kind)?.label ?? ''}`],
   }[group] as [unknown, string, string?]
   return { id: `${group}:${id}`, group, name, more, ...(Object.fromEntries(COUNTS.map((k) => [k, num(r[k] ?? 0)])) as Record<(typeof COUNTS)[number], string>) }
 }
