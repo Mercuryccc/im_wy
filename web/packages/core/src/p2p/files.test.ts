@@ -300,6 +300,49 @@ describe('取文件的先后', () => {
     await run(11 * 60_000)
     expect(await got(DIRECT)).toBe(12)
   })
+
+  it('两台终端慢慢给、占满了名额：用户点了接收的马上收；还在排队的自动图片点了也先收', async () => {
+    const { wang, zhang, chen } = await office(async (msg) => `D:\\收件\\${msg.id}-${msg.conv_id}.png`)
+    const image = { file: { ...file, name: '图.png', mime: 'image/png' }, width: 4, height: 3 }
+    chen.link.disk.set(SRC, DATA)
+    const fetchFile = zhang.link.fetchFile
+    let [now, most] = [0, 0]
+    zhang.link.fetchFile = async (from, f, ...rest) => {
+      most = Math.max(most, ++now)
+      if (f.path.endsWith('.png')) await new Promise((r) => setTimeout(r, 15 * 60_000))
+      return fetchFile.call(zhang.link, from, f, ...rest).finally(() => (now -= 1))
+    }
+    for (let i = 0; i < 4; i++) for (const t of [wang, chen]) await t.direct.sendFile(TRIO, 'image', image)
+    await run(300)
+    const files = zhang.direct.files
+    const running = async () => (await zhang.sync.listMessages(TRIO)).filter((m) => files.receiving(TRIO, m.id)?.state === 'running').length
+    expect(await running()).toBe(3)
+    await chen.direct.sendFile(TRIO, 'file', { file })
+    await run(300)
+    await files.fetch(await zhang.last(TRIO), 'D:\\收.zip')
+    await run(300)
+    expect(zhang.link.disk.get('D:\\收.zip')).toBe(DATA)
+    const queued = (await zhang.sync.listMessages(TRIO)).filter((m) => files.receiving(TRIO, m.id)?.state === 'waiting')
+    await files.fetchImage(queued.at(-1)!)
+    expect([files.receiving(TRIO, queued.at(-1)!.id)?.state, await running()]).toEqual(['running', 4])
+    await files.fetchImage(queued[0]!) // 多出来的只有一个
+    expect([await running(), most]).toEqual([4, 4])
+  })
+
+  it('断了又断：每次都收到一些的 30 秒后接着收，一点没收到的越等越久', async () => {
+    for (const [cut, done] of [[2, true], [0, false]] as const) {
+      const { wang, zhang } = await office()
+      await wang.direct.sendFile(DIRECT, 'file', { file: { ...file, size: 20 } })
+      wang.link.disk.set(SRC, DATA + DATA)
+      await run(300)
+      zhang.link.cutAfter = cut
+      const hello = setInterval(() => wang.link.hello(zhang.link), 20_000)
+      await zhang.direct.files.fetch(await zhang.last(DIRECT), 'D:\\收.zip')
+      await run(5 * 60_000 + 1_000)
+      clearInterval(hello)
+      expect([zhang.link.disk.has('D:\\收.zip'), zhang.link.offsets.length]).toEqual([done, done ? 10 : 4])
+    }
+  })
 })
 
 describe('自动收图片的上限', () => {

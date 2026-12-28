@@ -9,6 +9,7 @@ import { DirectError, type DirectIdentity, type DirectLink, type DirectTarget } 
 import { AutoImages, DISK_KEEP, INBOX_MAX, type InboxRoom } from './limits'
 import { decodeRaw, type DirectMember } from './message'
 
+/** 同时最多收几个；都被自动取的占着时，用户点的可以再多一个。 */
 const MAX_ACTIVE = 3
 /** 一台终端最多同时占几个：别人也在等时一个；没有别人时两个，总留一个给后来的。 */
 const MAX_PER_DEVICE = 2
@@ -133,7 +134,15 @@ export class DirectFiles {
     if (!device || !file?.sha256) return false
     const key = keyOf(msg.conv_id, msg.id)
     const old = this.jobs.get(key)
-    if (old && old.state !== 'failed') return true
+    if (old && old.state !== 'failed') {
+      // 还在排队的自动图片，用户点了就按用户点的排，马上再试
+      if (!auto) {
+        old.auto = false
+        if (old.state === 'waiting') old.rest = 0
+        this.pump()
+      }
+      return true
+    }
     // 别的文件正往这个位置存、或存了一半：换个名字，不能写进同一个文件
     const pending = await this.opts.sync.store.listPending()
     const taken = new Set([...this.jobs].filter(([k]) => k !== key).map(([, j]) => j.path.toLowerCase()))
@@ -229,10 +238,11 @@ export class DirectFiles {
   private next(): Job | undefined {
     const jobs = [...this.jobs.values()]
     const running = jobs.filter((j) => j.state === 'running')
-    if (running.length >= MAX_ACTIVE) return undefined
+    if (running.length > MAX_ACTIVE) return undefined
+    const extra = running.every((r) => r.auto)
     const busy = (j: Job) => running.filter((r) => r.device === j.device).length
     const rank = (j: Job) => [busy(j), j.auto ? 1 : 0, this.misses.get(j.device) ?? 0, j.tries]
-    const ready = jobs.filter((j) => j.state === 'waiting' && !j.rest && busy(j) < MAX_PER_DEVICE).map((job) => ({ job, rank: rank(job) }))
+    const ready = jobs.filter((j) => j.state === 'waiting' && !j.rest && busy(j) < MAX_PER_DEVICE && (running.length < MAX_ACTIVE || (extra && !j.auto))).map((job) => ({ job, rank: rank(job) }))
     ready.sort((a, b) => a.rank.map((n, i) => n - b.rank[i]!).find((n) => n) ?? 0)
     return ready[0]?.job
   }
@@ -240,10 +250,15 @@ export class DirectFiles {
   private async run(job: Job): Promise<void> {
     const { link, sync, target, onChange } = this.opts
     const { conv_id, id } = job.msg
+    /** 这一次从哪里接着取（第一次报的是已经有的部分），有没有收到新的内容。 */
+    let first = -1
+    let moved = false
     try {
       const to = target(job.device)
       if (!to) throw new Error('不在地址表里')
       const path = await link.fetchFile(to, { conv_id, msg_id: id, size: job.size, sha256: job.sha256, path: job.path }, (n) => {
+        if (first < 0) first = n
+        else if (n > first) moved = true
         job.received = n
         onChange()
       })
@@ -273,6 +288,7 @@ export class DirectFiles {
         }
       } else {
         job.state = 'waiting'
+        if (moved) job.tries = 0 // 收到过新内容的不加倍等
         job.rest = Math.min(2 ** job.tries++, MAX_REST)
         this.misses.set(job.device, (this.misses.get(job.device) ?? 0) + 1)
       }
