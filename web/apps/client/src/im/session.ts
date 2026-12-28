@@ -626,7 +626,7 @@ async function clearStaleMention(convId: number, token: number): Promise<void> {
 
 /** 重新取这些卡片的最新内容（一次最多 50 个）。 */
 export function refreshCards(convId: number, msgIds: string[]): Promise<void> {
-  return engine.refreshCards(convId, async () => (await im.convs.history(convId, { msg_ids: msgIds })).items as StoredMessage[])
+  return engine.refreshCards(convId, async () => (await im.convs.messagesByIds(convId, msgIds)) as StoredMessage[])
 }
 
 /** 打开会话；不在它的页面时切过去（AI 对话在 AI 助手页，其余在消息页）。已经开着、消息也取到了就不动（回到页面的重新声明见下面的 watcher）。 */

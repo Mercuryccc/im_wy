@@ -341,18 +341,35 @@ func TestOfflineSync(t *testing.T) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fileSt().extensions = []string{"exe"}
-	one := func(submitter int64, n int, name string) protocol.OfflineSyncResult {
+	use := func(submitter int64, n int, kind, name string, fileID int64) protocol.OfflineSyncResult {
 		d := desc
 		d.Name = name
-		it := offlineSign(t, wKey, wq(n, 1101, protocol.MsgKindFile, map[string]any{"file": d}, now))
-		it.FileID = 5204
+		content := map[string]any{"file": d}
+		if kind == protocol.MsgKindImage {
+			content["width"], content["height"] = 640, 480
+		}
+		it := offlineSign(t, wKey, wq(n, 1101, kind, content, now))
+		it.FileID = fileID
 		return s.offlineSyncOne(submitter, it)
+	}
+	one := func(submitter int64, n int, name string) protocol.OfflineSyncResult {
+		return use(submitter, n, protocol.MsgKindFile, name, 5204)
 	}
 	if r := one(9, 20, "照片.exe"); r.Reason != protocol.OfflineRejectFileMismatch {
 		t.Errorf("不允许的类型 = %+v", r)
 	}
 	if r := one(9, 21, "照片.7z"); !r.FileAttached || !strings.Contains(string(s.convs[1101].msgs[r.Seq-1].Content), `"name":"照片.7z"`) {
 		t.Errorf("改名 = %+v", r)
+	}
+	// 图片消息的文件要是图片，上传时的名称也是。
+	s.fileSt().extensions = nil
+	for _, name := range []string{"现场照片.zip", "现场照片.png"} {
+		if r := use(9, 23, protocol.MsgKindImage, name, 5204); r.Reason != protocol.OfflineRejectFileMismatch {
+			t.Errorf("图片消息 %s = %+v", name, r)
+		}
+	}
+	if r := use(9, 23, protocol.MsgKindImage, "现场照片.zip", 0); r.Result != protocol.OfflineResultCreated {
+		t.Errorf("不带文件的图片消息 = %+v", r)
 	}
 	members := s.convs[1101].members
 	var others []int64

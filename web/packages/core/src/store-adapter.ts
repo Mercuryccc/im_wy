@@ -37,6 +37,7 @@ export interface StoredConversation {
   muted?: boolean
   hidden_seq?: number
   readonly_reason?: string
+  /** 服务端给的只有摘要要用的内容，不是完整的消息：不能写进消息库、不能打开。 */
   last_msg?: unknown
   notice?: unknown
   mute_all?: boolean
