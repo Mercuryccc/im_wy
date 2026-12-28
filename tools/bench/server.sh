@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；50 人同时用 AI（模型服务是假的）；1 万个缩略图任务、
+# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；大群里同时上报已读；50 人同时用 AI（模型服务是假的）；1 万个缩略图任务、
 # 大量 Office 文档排队时的消息延迟；杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建搜索索引和知识库，再经搜索接口查询。
 # 用法：bash tools/bench/server.sh <数据目录> [重建和搜索用的消息条数，默认 1000000] [文件库里的文本文件份数，默认 2500]。
 # 环境变量 ES_HEAP 是 Elasticsearch 的堆，默认 1g；1000 万条时用 4g。需要 Linux、Docker、make、Go；会清空本机
@@ -49,7 +49,7 @@ prepare() {
   "$dir/imserver" migrate
   "$dir/bench" seed "$dir"
   mysql_run < "$dir/seed.sql"
-  chmod 755 "$dir" && chmod 644 "$dir/devices.json" # k6 容器里是另一个用户；令牌只在这个临时库里有效
+  chmod 755 "$dir" && chmod 644 "$dir/devices.json" "$dir/unit.json" # k6 容器里是另一个用户；令牌只在这个临时库里有效
 }
 
 start_serve() {
@@ -119,10 +119,12 @@ restart_serve() {
   echo "$1 $killed $started $(now)" >> "$dir/restarts"
 }
 
-# k6_run <秒数> <输出文件>
+# k6_run <秒数> <输出文件> [chat.js 的其他变量，如 READ_CONV=1……]
 k6_run() {
+  local extra=()
+  for v in "${@:3}"; do extra+=(-e "$v"); done
   docker run --rm --network host --ulimit nofile=65536:65536 -v "$bench/chat.js:/chat.js:ro" -v "$dir:/data:ro" \
-    -e WS_URL="ws://$ADDR/ws" -e SECONDS="$1" -e SEND_EVERY=20 \
+    -e WS_URL="ws://$ADDR/ws" -e SECONDS="$1" -e SEND_EVERY=20 "${extra[@]}" \
     "$K6_IMAGE" run --quiet --log-format raw /chat.js > "$2.out" 2> "$2"
 }
 
@@ -150,6 +152,34 @@ wait "$k6_pid" || { tail -c 3000 "$dir/restart.log"; exit 1; }
 report -restarts "$dir/restarts" "$dir/restart.log"
 
 scalar() { mysql_run <<< "$1"; }
+
+# read_storm <会话 ID> <输出文件> [chat.js 的其他变量]：大群里同时上报已读，平时的聊天照常
+read_storm() {
+  local before
+  before=$(serve_cpu)
+  k6_run 60 "$2" "READ_CONV=$1" "${@:3}" || { tail -c 3000 "$2"; exit 1; }
+  report "$2"
+  echo "- 这一分钟 imserver 用了 $(awk -v a="$before" -v b="$(serve_cpu)" 'BEGIN { printf "%.0f", b - a }') 秒 CPU（$(nproc) 核）"
+}
+serve_cpu() { awk -v hz="$(getconf CLK_TCK)" '{ print ($14 + $15) / hz }' "/proc/$serve_pid/stat"; }
+
+echo
+echo "### 大群里同时上报已读，平时的聊天照常，各 60 秒"
+echo
+echo "500 人的群，每人两个终端："
+echo
+read_storm 1 "$dir/reads.log"
+echo
+echo "1000 人的全单位部门群，每人一个终端："
+echo
+for _ in $(seq 60); do # imserver 启动后自己建的
+  unit=$(scalar "SELECT c.id FROM conversations c JOIN conversation_members m ON m.conv_id = c.id AND m.status = 'active'
+    WHERE c.dept_id = 1 GROUP BY c.id HAVING COUNT(*) = 1000")
+  [[ -n $unit ]] && break
+  sleep 1
+done
+[[ -n $unit ]] || { echo "一分钟后还没有 1000 人的部门群"; exit 1; }
+read_storm "$unit" "$dir/unit.log" DEVICES=/data/unit.json SEND_EVERY=10 # 只有一半的人发消息，各发得勤一倍
 
 echo
 echo "### 50 人同时用 AI：假的模型服务 1 秒出第一个字、每秒 40 字，多出来的是我方花的时间"
