@@ -322,10 +322,14 @@ describe('取文件的先后', () => {
     await files.fetch(await zhang.last(TRIO), 'D:\\收.zip')
     await run(300)
     expect(zhang.link.disk.get('D:\\收.zip')).toBe(DATA)
-    const queued = (await zhang.sync.listMessages(TRIO)).filter((m) => files.receiving(TRIO, m.id)?.state === 'waiting')
-    await files.fetchImage(queued.at(-1)!)
-    expect([files.receiving(TRIO, queued.at(-1)!.id)?.state, await running()]).toEqual(['running', 4])
-    await files.fetchImage(queued[0]!) // 多出来的只有一个
+    // 一台占了两个，另一台占了一个：点后一台的
+    const of = async (state: string) => (await zhang.sync.listMessages(TRIO)).filter((m) => files.receiving(TRIO, m.id)?.state === state)
+    const one = [9, 21].map(async (id) => ((await of('running')).filter((m) => m.sender_id === id).length === 1 ? id : 0))
+    const sender = Math.max(...(await Promise.all(one)))
+    const queued = (await of('waiting')).filter((m) => m.sender_id === sender)
+    await files.fetchImage(queued[0]!)
+    expect([files.receiving(TRIO, queued[0]!.id)?.state, await running()]).toEqual(['running', 4])
+    await files.fetchImage(queued[1]!) // 多出来的只有一个
     expect([await running(), most]).toEqual([4, 4])
   })
 
