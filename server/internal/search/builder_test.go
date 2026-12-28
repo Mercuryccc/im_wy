@@ -9,6 +9,7 @@ import (
 
 	"im/server/internal/es"
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
 func (e *env) layout(t *testing.T, f *family) layout {
@@ -142,6 +143,11 @@ func TestRetry(t *testing.T) {
 	})
 	if n != 2 || !errors.Is(err, errBadCursor) {
 		t.Errorf("重试 %d 次，%v；不可用时再试，别的错误直接返回", n, err)
+	}
+	stop := make(chan struct{})
+	close(stop)
+	if err := retry(task.WithStop(context.Background(), stop), func() error { return es.ErrUnavailable }); !errors.Is(err, task.ErrStopped) {
+		t.Errorf("im-worker 要停时 = %v，应马上返回", err)
 	}
 	b := &builder{x: NewIndex(nil, ""), f: messages, rev: 2}
 	if got := b.pattern(); got != "im-msg-*-r2" {

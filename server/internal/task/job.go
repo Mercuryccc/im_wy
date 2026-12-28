@@ -18,7 +18,7 @@ import (
 // 定时（Scheduler）、后台手动和 imctl 触发（TriggerJob）都走这条路。
 //
 // Job.Run 中途失败不重试（运行记录为 failed 或 partial，等下一次）；im-worker 被杀时任务重新投递，Run 会再执行一次，
-// 所以 Run 要做到重复执行无害（各任务按截止时间等幂等）。
+// 所以 Run 要做到重复执行无害（各任务按截止时间等幂等）。im-worker 停止时 Run 只是在等的，返回 ErrStopped，也这样重新执行。
 
 // Job 是一种定时任务。
 type Job struct {
@@ -197,6 +197,8 @@ func (r *Registry) runJob(ctx context.Context, t *Task) error {
 		res, err = callJob(jctx, job, run)
 		cancel()
 		switch {
+		case errors.Is(err, ErrStopped):
+			return err
 		case err != nil:
 			status, errText = protocol.MonitorRunFailed, truncate(err.Error(), 1000)
 		case res.Partial:

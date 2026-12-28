@@ -44,6 +44,9 @@ func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, err
 			step = p
 		}
 		b, n, bad, err := s.rebuild(ctx, f, step)
+		if errors.Is(err, task.ErrStopped) {
+			return task.Result{}, err
+		}
 		if err != nil {
 			s.Auditor.Record(ctx, auth.AuditEntry{Action: "search.reindex.run", Role: protocol.AuditActorOps, Summary: "重建失败",
 				Detail: map[string]any{"run_id": r.ID, "result": protocol.MonitorRunFailed}})
@@ -94,11 +97,11 @@ func (p *progress) add(n int) {
 	}
 }
 
-// rebuild 重建一类索引，返回写进去的和失败的文档数。出错时丢掉建了一半的新索引，旧的不受影响。
+// rebuild 重建一类索引，返回写进去的和失败的文档数。出错时丢掉建了一半的新索引，旧的不受影响；im-worker 要停时先留着，下次从头建时再删。
 func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *builder, indexed, failed int64, err error) {
 	b = &builder{x: s.x, f: f}
 	defer func() {
-		if err == nil {
+		if err == nil || errors.Is(err, task.ErrStopped) {
 			return
 		}
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
