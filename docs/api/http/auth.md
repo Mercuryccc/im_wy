@@ -208,6 +208,8 @@ Content-Type: application/json
 | `unauthorized` | 401 | 刷新令牌无效、过期、已被吊销，或与设备不符；客户端回登录页 |
 | `device_wiped` | 403 | 本终端已被管理员远程擦除；客户端清除本机全部本地数据后回登录页，`details.device_id` 为被擦除的设备 |
 
+- 刷新令牌是这台终端的才返回 `device_wiped`，会话已被吊销、已过期也一样；设备 ID 对、令牌不是它的返回 `unauthorized`，擦除进度不变。
+
 - 已经换发过的旧刷新令牌如果再次被使用，说明可能被盗用。
 - 这时服务端吊销该终端的整个会话，写操作日志，并返回 `unauthorized`。
 

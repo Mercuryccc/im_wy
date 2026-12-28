@@ -111,7 +111,7 @@ async function reset(r: AdminLockedUser): Promise<void> {
         <span class="soft">{{ USER_SOURCES[row.source] ?? row.source }}</span>
       </template>
       <template #cell-locked_at="{ row }">
-        {{ shortTime(row.locked_at) }}<small>{{ untilOf(row) }} 自动解锁</small>
+        {{ shortTime(row.locked_at) }}<small v-if="!opened.has(row.id)">{{ untilOf(row) }} 自动解锁</small>
       </template>
       <template #cell-ip="{ row }">
         <span class="soft">{{ row.ip || '—' }}</span>

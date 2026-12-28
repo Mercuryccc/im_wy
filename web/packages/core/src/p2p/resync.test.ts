@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { encodeHlc } from '../hlc'
 import { WsRequestError } from '../ws'
-import { toStored } from './message'
+import { decodeRaw, toStored } from './message'
 import { FakeServer, Terminal } from './test-terminal'
 
 const DIRECT = 1
@@ -199,6 +199,84 @@ describe('恢复后的补传', () => {
     wang.back()
     await run(100)
     expect([wang.state, (await wang.store.listPending()).length]).toEqual(['online', 1])
+  })
+
+  it('消息很多、反复被限流：按 retry_after 等，不算失败，一次补传就全部存档', async () => {
+    const { server, all, wang } = await office()
+    all[1]!.link.up = false
+    for (const t of all) t.down()
+    for (let i = 0; i < 1000; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`第 ${i} 条`))
+    const handle = server.handle.bind(server)
+    let refused = 0
+    let until = 0
+    server.handle = (u, t, d) => {
+      if (t !== 'sync.offline') return handle(u, t, d)
+      if (Date.now() < until) throw new Error('没有等够就重发了')
+      // 每一批都先被限一次
+      if (refused <= server.batches.length) {
+        refused += 1
+        until = Date.now() + 4_000
+        return Promise.reject(new WsRequestError('rate_limited', '', { retry_after: 4 }))
+      }
+      return handle(u, t, d)
+    }
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    wang.back()
+    await run(39_000)
+    expect(wang.state).toBe('resyncing')
+    await run(3_000)
+    expect([wang.state, server.list(DIRECT).length, refused, failed.mock.calls]).toEqual(['online', 1000, 10, []])
+    expect(await wang.store.listPending()).toEqual([])
+  })
+
+  it('同一批连着被限流很多次：一直等到能交为止', async () => {
+    const { server, all, wang } = await office()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('等等'))
+    const handle = server.handle.bind(server)
+    let left = 8
+    server.handle = (u, t, d) => (t === 'sync.offline' && left-- > 0 ? Promise.reject(new WsRequestError('rate_limited', '', { retry_after: 2 })) : handle(u, t, d))
+    wang.back()
+    await run(15_900)
+    expect(wang.state).toBe('resyncing')
+    await run(300)
+    expect([wang.state, server.list(DIRECT).length]).toEqual(['online', 1])
+  })
+
+  it('有个发送者的额度用完：别人的照样存档；引用了他的等他的先存；额度恢复后全部存完，引用还在', async () => {
+    const { server, all, wang, zhang, chen } = await office()
+    for (const t of all) t.down()
+    const quoted = await zhang.sync.sendMessage(GROUP, 'text', text('张一'))
+    await run(100)
+    for (const words of ['张二', '张三']) await zhang.sync.sendMessage(GROUP, 'text', text(words))
+    await run(100)
+    for (let i = 0; i < 20; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`我的 ${i}`))
+    await wang.sync.sendMessage(GROUP, 'text', { ...text('引用'), quote: { msg_id: quoted, sender_id: 17, kind: 'text', summary: '张一' } })
+    await chen.sync.sendMessage(GROUP, 'text', text('陈一'))
+    await run(300)
+    // 张的额度被他自己占着：到 until 才放开。同真实服务端：排在前面的已经入库，到他那条整帧返回
+    const until = Date.now() + 60_000
+    const handle = server.handle.bind(server)
+    let refused = 0
+    server.handle = (u, t, d) => {
+      if (t !== 'sync.offline') return handle(u, t, d)
+      const at = d.items.findIndex((x) => decodeRaw(x.raw)?.sender_id === 17)
+      if (at < 0 || Date.now() >= until) return handle(u, t, d)
+      refused += 1
+      if (at) handle(u, t, { ...d, items: d.items.slice(0, at) })
+      return Promise.reject(new WsRequestError('rate_limited', '', { retry_after: 5, sender_id: 17 }))
+    }
+    wang.back()
+    await run(2_000)
+    expect([server.list(DIRECT).length, server.list(GROUP).map((m) => (m.content as { text: string }).text)]).toEqual([20, ['陈一']])
+    await run(10_000)
+    expect(refused).toBeLessThan(5)
+    await run(55_000)
+    expect(wang.state).toBe('online')
+    expect(await wang.store.listPending()).toEqual([])
+    const group = server.list(GROUP).map((m) => (m.content as { text: string }).text)
+    expect(group).toEqual(['陈一', '张一', '张二', '张三', '引用'])
+    expect((server.list(GROUP).at(-1)!.content as { quote?: { msg_id: string } }).quote?.msg_id).toBe(quoted)
   })
 
   it('文件先上传再补传；file_mismatch 时不带文件再交一次；进度把文件也算进去', async () => {

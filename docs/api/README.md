@@ -544,8 +544,13 @@
 | 实时通信 · 连接、同步，即时通讯 · 历史 | ws.md、http/convs.md、stub.md | 字段不变。`sync.msgs` 和历史消息一页编码后最多约 1 MB，条数可能不到 `limit`，以 `has_more` 为准；`sync.msgs`、`sync.convs` 按人限频，超出返回 `rate_limited`；每条连接排着的帧超过 16 MB 也以 1011 断开；被下线、被替换的连接丢掉还没写出的帧，收到的请求不再处理，最多 5 秒断开 |
 | 即时通讯 · 转发、历史，实时通信 · 同步，AI 助手 | messages.md、ws.md、http/convs.md、http/ai.md、stub.md | 字段不变。会话的 `last_msg` 只带摘要（文字前 200 字，聊天记录、卡片、链接只有标题，没有引用），不能当作消息存下来。合并成的一条超过 256 KB、逐条转发合计超过 1 MB 时返回 `invalid_request`，`fields.msg_ids` 为 `too_large`。按 ID 取消息也按约 1 MB 截断，`has_more` 可能为 true，要用剩下的 ID 接着取。历史消息每人每分钟 600 次，超出返回 `rate_limited`。AI 一次最多生成 30000 字 |
 | 全部接口 | README.md | 接口不变。JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 不受影响 |
+| 降级模式 · 补传 | offline.md、ws.md、stub.md | `sync.offline` 新入库的消息按签名里的发送者限频：持续每秒 20 条，突发 1000 条，超出时整帧返回 `rate_limited` 和 `retry_after`。客户端按 `retry_after` 等，不计入失败次数；`details.sender_id` 是超出的那个发送者，别人的消息先交，不用等他 |
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |
 | 降级模式 · 补传 | offline.md、stub.md | `sync.offline` 的 `reason` 增加 `id_conflict`：消息 ID 已被别人的消息或别的会话的消息占用，不再当作 `exists`。客户端要保留原文，自己发的换一个消息 ID 重签再补传。接口桩一致 |
 | 降级模式 · 补传 | offline.md | 字段不变。发送者已经离开会话的，只收仍在会话里的成员代交的，本人提交返回 `not_member`；补传的文件一律用签名里的文件名（搜索、下载也是），文件名是文件策略不允许的类型时返回 `file_mismatch`。接口桩一致 |
 | 文件 · 预览转换与正文抽取，管理后台 · 运行监控 | http/files.md | 接口不变。同一个人短时间内传得多时，超出的抽取、转换任务进新的慢队列 `file.text_slow`（正文抽取（大批））、`file.preview_slow`（文件预览转换（大批）），`queues` 里多出这两条；抽取 PDF 的子进程占用内存太多时退出，时限由 30 秒改为 10 秒 |
 | AI · 公网敏感词、知识库问答 | http/ai.md | 接口不变。敏感词的两个汉字之间隔着空格、换行、`·`、`-` 等不超过 4 个时也算命中。知识库问答的提示词要求模型不写网址和链接；写明 AI 写的内容里外部地址不能点 |
+| 账号与登录 · 刷新令牌与建连，管理后台 · 远程擦除 | http/auth.md、http/admin.md、ws.md、stub.md | 字段不变。刷新令牌、WebSocket `auth` 时，令牌是被擦除的那台终端的才返回 `device_wiped`、把擦除进度改为已送达；只有设备 ID 对得上的返回 `unauthorized` |
+| 即时通讯 · 会话对象 | http/convs.md | 已退出、被移出、群已解散的群聊，会话对象里的 `name` 是离开时的群名，`owner_id`、`mute_all` 不出现，`member_count` 为 0 |
+| 文件 · 文件名规则 | http/files.md、http/spaces.md、offline.md、stub.md | 文件名、目录名不能含改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），上传、重命名、应用上传返回 `invalid_char`，补传判为 `invalid_content`；U+200D（表情用）不受影响 |
+| 即时通讯 · 消息收发 | ws.md | 待确认加一条：普通成员一条消息最多 @ 多少人（建议 20，等负责人定），现在不限 |

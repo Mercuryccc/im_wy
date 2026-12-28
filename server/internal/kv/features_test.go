@@ -137,6 +137,23 @@ func TestLimiter(t *testing.T) {
 	if ok, _, _ := l.Allow(ctx, "org.sync", "12", lim, t0.Add(20*time.Second)); ok {
 		t.Error("补的 1 个已用掉")
 	}
+	// 还回去的可以再用；桶是满的时候不会多出来。
+	if err := l.Refund(ctx, "org.sync", "12", lim, t0.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, _ := l.Allow(ctx, "org.sync", "12", lim, t0.Add(20*time.Second)); !ok {
+		t.Error("还回去的 1 个应能用")
+	}
+	for range 2 {
+		if err := l.Refund(ctx, "org.sync", "33", lim, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 4 {
+		if ok, _, _ := l.Allow(ctx, "org.sync", "33", lim, t0); ok != (i < 3) {
+			t.Errorf("满的桶还过以后第 %d 次 = %v", i+1, ok)
+		}
+	}
 	// 至少等 1 秒；桶带过期时间。
 	fast := kv.Limit{Count: 1000, Per: time.Second}
 	for range 1000 {

@@ -41,7 +41,7 @@ VALUES (?, ?, ?, 'active', ?, ?);
 
 -- name: GetMember :one
 SELECT conv_id, user_id, role, status, joined_seq, joined_at, read_seq, mention_seq, pinned, muted,
-       hidden_seq, left_seq, left_at
+       hidden_seq, left_seq, left_at, left_name
 FROM conversation_members
 WHERE conv_id = ? AND user_id = ?;
 
@@ -101,7 +101,7 @@ SELECT id, recalled_at FROM messages WHERE id IN (sqlc.slice(ids));
 -- 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,
        c.created_at, c.notice_text, c.notice_updated_by, c.notice_updated_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
-       m.hidden_seq, m.left_seq, m.left_at
+       m.hidden_seq, m.left_seq, m.left_at, m.left_name
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
 WHERE m.user_id = ?;
@@ -223,12 +223,14 @@ ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_se
 INSERT INTO conversation_members (conv_id, user_id, role, status, joined_seq, joined_at, read_seq)
 VALUES (sqlc.arg(conv_id), sqlc.arg(user_id), 'member', 'active', sqlc.arg(joined_seq), sqlc.arg(joined_at), sqlc.arg(joined_seq))
 ON DUPLICATE KEY UPDATE role = 'member', status = 'active', joined_seq = sqlc.arg(joined_seq), joined_at = sqlc.arg(joined_at),
-                        read_seq = GREATEST(read_seq, sqlc.arg(joined_seq)), left_seq = NULL, left_at = NULL;
+                        read_seq = GREATEST(read_seq, sqlc.arg(joined_seq)), left_seq = NULL, left_at = NULL,
+                        left_name = NULL;
 
 -- name: LeaveMembers :exec
--- 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
+-- 退出、被移出、群解散：记下状态、left_seq 和这时的群名，只改还在会话中的。
 UPDATE conversation_members
-SET status = sqlc.arg(status), left_seq = sqlc.arg(left_seq), left_at = sqlc.arg(left_at)
+SET status = sqlc.arg(status), left_seq = sqlc.arg(left_seq), left_at = sqlc.arg(left_at),
+    left_name = (SELECT c.name FROM conversations c WHERE c.id = sqlc.arg(conv_id))
 WHERE conv_id = sqlc.arg(conv_id) AND status = 'active' AND user_id IN (sqlc.slice(user_ids));
 
 -- name: SetMemberRole :exec

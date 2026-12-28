@@ -37,6 +37,8 @@ func (f *frames) Allow(context.Context, string, string, kv.Limit, time.Time) (bo
 	return !f.deny, 1500 * time.Millisecond, nil
 }
 
+func (*frames) Refund(context.Context, string, string, kv.Limit, time.Time) error { return nil }
+
 func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

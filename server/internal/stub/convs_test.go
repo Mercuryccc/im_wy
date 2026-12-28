@@ -298,6 +298,13 @@ func TestConvMembersAdminsTransferLeaveDissolve(t *testing.T) {
 	if last := convLast(t, srv, zw, 1101, 1)[0]; last.Seq != 16 || convSys(t, last).Event != protocol.SysEventMemberRemoved {
 		t.Fatalf("removed member's last msg = %+v", last)
 	}
+	was, renamed := gone.Name, "改过的群名"
+	if c := convOK[protocol.Conv](t, convDo(t, srv, wq, http.MethodPatch, "/1101", protocol.ConvUpdateRequest{Name: &renamed}), http.StatusOK); c.Name != renamed {
+		t.Fatalf("renamed = %+v", c)
+	}
+	if gone = convOK[protocol.Conv](t, convDo(t, srv, zw, http.MethodGet, "/1101", nil), http.StatusOK); gone.Name != was || gone.OwnerID != 0 || gone.MemberCount != 0 {
+		t.Fatalf("removed member view after rename = %+v", gone)
+	}
 
 	// 转让群主、退群、解散。
 	apiErr(t, convDo(t, srv, wq, http.MethodPost, "/1101/transfer-owner", protocol.ConvTransferOwnerRequest{UserID: 9}), http.StatusBadRequest, protocol.CodeInvalidRequest)
@@ -323,7 +330,7 @@ func TestConvMembersAdminsTransferLeaveDissolve(t *testing.T) {
 	for _, m := range convLast(t, srv, zl, 1101, 10) {
 		events = append(events, convSys(t, m).Event)
 	}
-	if fmt.Sprint(events) != "[members_added admins_added admins_removed member_removed owner_transferred member_left group_dissolved]" {
+	if fmt.Sprint(events) != "[members_added admins_added admins_removed member_removed group_renamed owner_transferred member_left group_dissolved]" {
 		t.Fatalf("events = %v", events)
 	}
 	apiErr(t, convDo(t, srv, ln, http.MethodPost, "/1101/members", protocol.ConvAddMembersRequest{UserIDs: []int64{9}}), http.StatusForbidden, protocol.CodeNotMember)

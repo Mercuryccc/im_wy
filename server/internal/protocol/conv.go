@@ -146,7 +146,7 @@ type Conv struct {
 	// Type 是会话类型：direct、group、app、self。
 	Type string `json:"type"`
 	// Name 是群名，部门群的群名跟随部门名称；单聊、应用会话、文件传输助手不出现，
-	// 客户端显示对方姓名、应用名称或“文件传输助手”。
+	// 客户端显示对方姓名、应用名称或“文件传输助手”。Status 不是 active 时是离开时的群名。
 	Name string `json:"name,omitempty"`
 	// Title 是 AI 对话的标题（自动取第一个问题的前 20 个字，可重命名，见 docs/api/http/ai.md）；其他会话不出现。
 	Title string `json:"title,omitempty"`
@@ -154,15 +154,15 @@ type Conv struct {
 	PeerUser *UserRef `json:"peer_user,omitempty"`
 	// PeerAppID 是应用会话的应用 ID（与 Message.SenderID 的应用 ID 相同）；其他类型不出现。
 	PeerAppID int64 `json:"peer_app_id,omitempty"`
-	// OwnerID 是群主的用户 ID；非群聊和部门群（没有群主）不出现。
+	// OwnerID 是群主的用户 ID；非群聊、部门群（没有群主）和 Status 不是 active 时不出现。
 	OwnerID int64 `json:"owner_id,omitempty"`
 	// DeptID 是部门群对应的部门 ID；其他会话不出现。
 	DeptID int64 `json:"dept_id,omitempty"`
-	// MemberCount 是当前成员数：群聊为在群里的人数，单聊为 2，应用会话和文件传输助手为 1。
+	// MemberCount 是当前成员数：群聊为在群里的人数，单聊为 2，应用会话和文件传输助手为 1；群聊的 Status 不是 active 时为 0。
 	MemberCount int `json:"member_count"`
-	// Notice 是群公告；没有公告或不是群聊时不出现。
+	// Notice 是群公告；没有公告、不是群聊或 Status 不是 active 时不出现。
 	Notice *ConvNotice `json:"notice,omitempty"`
-	// MuteAll 为 true 表示群开启了全员禁言，只有群主和群管理员能发言；没开或不是群聊时不出现。
+	// MuteAll 为 true 表示群开启了全员禁言，只有群主和群管理员能发言；没开、不是群聊或 Status 不是 active 时不出现。
 	MuteAll bool `json:"mute_all,omitempty"`
 	// CreatedAt 是会话创建时间。
 	CreatedAt time.Time `json:"created_at"`
