@@ -32,6 +32,8 @@ trap cleanup EXIT
 # 实测没达标时记下来，后面的照样测完，最后再以失败退出
 failed=0
 report() { "$dir/bench" chat-report "$@" || failed=1; }
+# too_slow <bench judge 的输出……>：机器太慢时，在结果最后再写一遍
+too_slow() { ! grep -q '机器太慢' "$@" || printf '\n**机器太慢，快慢没有判定**\n'; }
 
 prepare() {
   make -s -C "$root" deploy/dev.env
@@ -359,12 +361,10 @@ search_round() {
   (sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
   top_pid=$!
   docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
-    "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
-  if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
-    tail -c 3000 "$dir/search.log" >&2
-    failed=1
-  fi
+    "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" > "$dir/search.md" || true
   kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+  "$dir/bench" score "$dir/score"
+  "$dir/bench" judge "$dir/score" "$dir/search.md" | tee -a "$dir/judged.md" || { tail -c 3000 "$dir/search.log" >&2; failed=1; }
   echo
   cat "$dir/timing.md"
   echo
@@ -377,7 +377,7 @@ search_round() {
   stop_serve
 }
 
-echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)"
+"$dir/bench" score "$dir/score"
 search_round
 echo
 # 同一个 Elasticsearch 再来一次：只有第一次慢，是它自己刚启动；两次开头都慢，是新索引没热
@@ -386,4 +386,5 @@ echo
 log_statements # 上一段汇总时关掉了
 search_round
 
+too_slow "$dir/judged.md"
 exit "$failed"

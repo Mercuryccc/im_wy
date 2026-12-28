@@ -26,7 +26,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing|ai|ai-model|resources|outage-report，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing|ai|ai-model|resources|outage-report|score|judge，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -103,12 +103,17 @@ func run(ctx context.Context, args []string) error {
 		}
 		return timing(ctx, apiListen, apiURL, esListen, esURL, fs.Arg(0))
 	case "score":
-		n, err := score(10 * time.Second)
-		if err != nil {
-			return err
+		_ = fs.Parse(args[1:])
+		if fs.NArg() != 1 {
+			return errors.New("用法：bench score <记分的文件>")
 		}
-		fmt.Printf("%.0f\n", n)
-		return nil
+		return saveScore(fs.Arg(0), 10*time.Second)
+	case "judge":
+		_ = fs.Parse(args[1:])
+		if fs.NArg() != 2 {
+			return errors.New("用法：bench judge <记分的文件> <k6 的结果>")
+		}
+		return judge(fs.Arg(0), fs.Arg(1), os.Stdout)
 	case "chat-report":
 		restarts := fs.String("restarts", "", "server.sh 记下的重启时刻")
 		_ = fs.Parse(args[1:])

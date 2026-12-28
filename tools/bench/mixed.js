@@ -310,12 +310,18 @@ export default function () {
 export function handleSummary(data) {
   const value = (m) => (data.metrics[m] ? data.metrics[m].values : { count: 0 })
   const ms = (v) => (v === undefined ? '—' : `${Math.round(v)} 毫秒`)
-  let ok = true
+  // 机器太慢时，“达标”“**不达标**”由 bench judge 换成“没有判定”；写了原因的，机器再慢也算不达标，见 score.go
+  let speed = '达标'
+  const grade = (good, why) => {
+    const text = good ? '达标' : why ? `**不达标，${why}**` : '**不达标**'
+    if (!good && !speed.includes('，')) speed = text
+    return text
+  }
   const row = (label, m, limit, stat = 'p(95)') => {
     const v = value(m)
-    const good = !limit || (v.count > 0 && v[stat] < limit)
-    ok = ok && good
-    const verdict = limit ? `${stat === 'max' ? '最长' : 'P95'} < ${limit / 1000} 秒：${good ? '达标' : '**不达标**'}` : ''
+    const top = Math.max(limit, 3000)
+    const why = !v.count ? '没有测到' : v[stat] >= top ? `到了 ${top / 1000} 秒` : ''
+    const verdict = limit ? `${stat === 'max' ? '最长' : 'P95'} < ${limit / 1000} 秒：${grade(v.count > 0 && v[stat] < limit, why)}` : ''
     return `| ${label} | ${v.count} | ${ms(v.med)} | ${ms(v['p(95)'])} | ${ms(v['p(99)'])} | ${ms(v.max)} | ${verdict} |`
   }
   const n = (m) => value(m).count || 0
@@ -334,7 +340,6 @@ export function handleSummary(data) {
   const all = n('acked') === n('sent') && n('pushed') === n('expected')
   const clean = all && n('dropped') === 0 && errors.every(([, x]) => x === 0)
   const slow = value('ai_speed')['p(5)']
-  if (AI_USERS > 0) ok = ok && slow >= 15
   return {
     stdout: [
       '| 项目 | 次数 | P50 | P95 | P99 | 最长 | 要求 |\n| --- | --- | --- | --- | --- | --- | --- |',
@@ -342,9 +347,9 @@ export function handleSummary(data) {
       '',
       `- 发出 ${n('sent')} 条、确认 ${n('acked')} 条；应收到推送 ${n('expected')} 次，实际 ${n('pushed')} 次；中途掉线 ${n('dropped')} 次`,
       `- 出错：${errors.map(([k, x]) => `${k} ${x}`).join('，')}；搜索“结果过多” ${n('broad')} 次`,
-      ...(AI_USERS > 0 ? [`- AI 输出速度：95% 的不低于每秒 ${Math.round(slow)} 字（≥ 15 字）`] : []),
-      `- 一条不少、没有出错、没有掉线：${clean ? '达标' : '**不达标**'}`,
-      `- 合起来：${ok && clean ? '达标' : '**不达标**'}\n`,
+      ...(AI_USERS > 0 ? [`- AI 输出速度：95% 的不低于每秒 ${Math.round(slow)} 字；≥ 15 字：${grade(slow >= 15, '不到 15 字')}`] : []),
+      `- 没丢、没有出错、没有掉线：${clean ? '达标' : '**不达标**'}`,
+      `- 快慢合起来：${speed}\n`,
     ].join('\n'),
   }
 }

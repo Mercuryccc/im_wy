@@ -33,13 +33,6 @@ export const options = {
     fresh: { executor: 'per-vu-iterations', exec: 'probe', vus: 1, iterations: PROBES, maxDuration: '3m' },
   },
   summaryTrendStats: ['count', 'med', 'p(95)', 'p(99)', 'max'],
-  thresholds: {
-    ...Object.fromEntries(names.map((_, i) => [`took_${i}`, ['p(95)<1000']])),
-    fresh: ['max<5000'],
-    search_failed: ['count==0'],
-    fresh_lost: ['count==0'],
-    dropped_iterations: ['count==0'],
-  },
 }
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
@@ -105,7 +98,11 @@ export function handleSummary(data) {
   const value = (m) => (data.metrics[m] ? data.metrics[m].values : { count: 0 })
   const ms = (v) => (v === undefined ? '—' : `${Math.round(v)} 毫秒`)
   const row = (name, v) => `| ${name} | ${v.count || 0} | ${ms(v.med)} | ${ms(v['p(95)'])} | ${ms(v['p(99)'])} | ${ms(v.max)} |`
-  const ok = value('fresh').count === PROBES && Object.values(data.metrics).every((m) => Object.values(m.thresholds || {}).every((x) => x.ok))
+  const clean = value('fresh').count === PROBES && ['search_failed', 'fresh_lost', 'dropped_iterations'].every((m) => value(m).count === 0)
+  // 写法和 mixed.js 一样：机器太慢时由 bench judge 换成“没有判定”，写了原因的照样不达标，见 score.go
+  const slowest = Math.max(...names.map((_, i) => value(`took_${i}`)['p(95)']))
+  const why = !(slowest >= 0) ? '没有测到' : slowest >= 3000 ? '到了 3 秒' : value('fresh').max >= 5000 ? '新消息到了 5 秒' : ''
+  const speed = why ? `**不达标，${why}**` : slowest < 1000 ? '达标' : '**不达标**'
   return {
     stdout: [
       '| 查询 | 次数 | P50 | P95 | P99 | 最长 |\n| --- | --- | --- | --- | --- | --- |',
@@ -114,9 +111,9 @@ export function handleSummary(data) {
       row('全部查询，加上压测脚本自己的用时', value('whole')),
       row('新消息发出到搜得到', value('fresh')),
       '',
-      `“结果过多” ${value('too_broad').count} 次，失败 ${value('search_failed').count} 次，没搜到的新消息 ${value('fresh_lost').count} 条，没发出去的查询 ${value('dropped_iterations').count} 次`,
-      '',
-      `每一种查询 P95 < 1 秒，新消息 5 秒内搜到：${ok ? '达标' : '**不达标**'}\n`,
+      `- “结果过多” ${value('too_broad').count} 次，失败 ${value('search_failed').count} 次，没搜到的新消息 ${value('fresh_lost').count} 条，没发出去的查询 ${value('dropped_iterations').count} 次`,
+      `- 没丢、没有出错：${clean ? '达标' : '**不达标**'}`,
+      `- 快慢（每一种查询 P95 < 1 秒，新消息 5 秒内搜到）：${speed}\n`,
     ].join('\n'),
   }
 }

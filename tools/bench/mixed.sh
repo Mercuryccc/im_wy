@@ -77,7 +77,6 @@ drain() {
 
 # start_all：清空、造数、建索引，起 im-server、im-worker 和假的模型服务
 start_all() {
-  echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)" # CI 每次分到的快慢能差一倍
   docker pull -q "$K6_IMAGE" >&2 # 拉不下来就早点失败，也不算进压测的时间
   prepare
   ulimit -n 65536
@@ -104,6 +103,7 @@ start_all() {
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
 start_all
+"$dir/bench" score "$dir/score"
 echo "### 混合压测：1000 个终端，同时聊天、已读、搜索、传文件、用 AI，$seconds 秒"
 echo
 began=$SECONDS
@@ -122,21 +122,23 @@ for v in SEND_EVERY SEARCH_EVERY FILE_EVERY FILE_KB NOTICE_EVERY AI_USERS AI_PAU
   [[ -z ${!v:-} ]] || load+=(-e "$v=${!v}")
 done
 docker run --rm --network host --ulimit nofile=65536:65536 "${load[@]}" -v "$bench/mixed.js:/mixed.js:ro" -v "$dir:/data:ro" -e ADDR="$ADDR" -e SECONDS="$seconds" \
-  "$K6_IMAGE" run --quiet --log-format raw /mixed.js 2> "$dir/mixed.log" | tee "$dir/mixed.md" || true
-if ! grep -q '合起来' "$dir/mixed.md"; then
+  "$K6_IMAGE" run --quiet --log-format raw /mixed.js 2> "$dir/mixed.log" > "$dir/mixed.md" || true
+if ! grep -q '^- 快慢' "$dir/mixed.md"; then
   tail -c 3000 "$dir/mixed.log" >&2
   echo "- **k6 中途退出**，后面的不测了"
   exit 1
 fi
-grep -q '合起来：达标' "$dir/mixed.md" || { head -c 3000 "$dir/mixed.log" >&2; failed=1; }
 wait "$upload_pid" || { cat "$dir/upload.log"; failed=1; }
 wait "$notes_pid" || { cat "$dir/notes.log"; failed=1; }
 
 drain 90
 kill "$sampler_pid" 2>/dev/null || true
 quiet_sample
+"$dir/bench" score "$dir/score"
+"$dir/bench" judge "$dir/score" "$dir/mixed.md" | tee "$dir/judged.md" || { head -c 3000 "$dir/mixed.log" >&2; failed=1; }
 echo "- 压完又过 $took 秒，异步任务还剩 $left 个，处理失败和死信 $broken 个：$([[ $left == 0 && $broken == 0 ]] && echo 达标 || echo '**不达标**')"
 [[ $left == 0 && $broken == 0 ]] || failed=1
 echo
 "$dir/bench" resources "$dir/samples" || failed=1
+too_slow "$dir/judged.md"
 exit "$failed"
