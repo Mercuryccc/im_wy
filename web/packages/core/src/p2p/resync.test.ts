@@ -11,16 +11,27 @@ const run = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const text = (t: string) => ({ text: t })
 const NOW = Date.UTC(2027, 0, 11, 6, 5)
 
-async function office() {
+async function office(skew: Record<number, number> = {}) {
   const server = new FakeServer([
     { id: DIRECT, type: 'direct', members: [{ id: 9 }, { id: 17 }] },
     { id: GROUP, type: 'group', members: [{ id: 9, role: 'owner' }, { id: 17 }, { id: 21 }] },
   ])
-  const [wang, zhang, chen] = [new Terminal(server, 9), new Terminal(server, 17), new Terminal(server, 21)]
+  const pc = (id: number) => new Terminal(server, id, undefined, undefined, skew[id])
+  const [wang, zhang, chen] = [pc(9), pc(17), pc(21)]
   const all = [wang, zhang, chen]
   for (const t of all) await t.login()
   await run()
   return { server, wang, zhang, chen, all }
+}
+
+/** 从现在起，服务端的响应晚 net 毫秒，本机库读写各晚 db 毫秒；返回的函数恢复原样。 */
+function slow(server: FakeServer, t: Terminal, net: number, db: number): () => void {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  const handle = server.handle.bind(server)
+  const store = { ...t.store }
+  server.handle = async (u, name, d) => (await wait(net), handle(u, name, d))
+  for (const [k, fn] of Object.entries(t.store)) if (typeof fn === 'function') Object.assign(t.store, { [k]: async (...a: unknown[]) => (await wait(db), (fn as (...x: unknown[]) => unknown)(...a)) })
+  return () => void Object.assign(t.store, store)
 }
 
 beforeEach(() => {
@@ -579,14 +590,11 @@ describe('消息编号被占用', () => {
   })
 
   it('内容不一样的、别人发的不当成同一条；晚于服务端时钟的改早了也认得', async () => {
-    const { server, wang, zhang } = await office()
+    const { server, wang, zhang } = await office({ 9: 60_000 }) // 发送者的时钟快了一分钟
     for (const t of [wang, zhang]) t.down()
     await wang.sync.sendMessage(GROUP, 'text', text('周五前交付'))
     await run(300)
-    // 发送者的时钟快了一分钟
-    const hlc = encodeHlc({ millis: Date.now() + 60_000, counter: 0 })
-    const sent = await zhang.last(GROUP)
-    await zhang.store.putMessage({ ...sent, hlc })
+    const { hlc } = await wang.last(GROUP)
     const add = (sender_id: number, words: string, at = hlc) => server.add({ conv_id: GROUP, id: uuid7(), sender_kind: 'user', sender_id, kind: 'text', content: text(words), hlc: at, origin: 'p2p' })
     add(9, '周六前交付')
     add(21, '周五前交付')
@@ -597,6 +605,77 @@ describe('消息编号被占用', () => {
     await run(2_000)
     const list = await zhang.sync.listMessages(GROUP)
     expect([list.length, list.find((m) => m.p2p)?.id, list.some((m) => m.id === early.id)]).toEqual([4, clamped.id, true])
+  })
+
+  it.each([true, false])('收到的人时钟慢 2 秒：发送者换了编号以后照样只有一条，看过的不变成未读，不再提醒（发送者先恢复 %s）', async (first) => {
+    const { server, wang, zhang } = await office({ 17: -2_000 })
+    for (const t of [wang, zhang]) t.down()
+    const id = await wang.sync.sendMessage(DIRECT, 'text', text('周五前交付'))
+    await run(300)
+    expect((await zhang.last(DIRECT)).hlc).not.toBe((await wang.last(DIRECT)).hlc) // 本机存的改早过
+    await zhang.direct.view(DIRECT)
+    occupy(server, id, GROUP)
+    for (const t of first ? [wang, zhang] : [zhang, wang]) {
+      t.back()
+      await run(2_000)
+    }
+    const stored = server.list(DIRECT).at(-1)!
+    expect(await zhang.sync.listMessages(DIRECT)).toMatchObject([{ id: stored.id, seq: 1, p2p: { state: 'archived', was: id } }])
+    expect([await zhang.badge(DIRECT), await zhang.sync.hadDirect(stored)]).toEqual([[0, false], true])
+  })
+
+  it('看过的几条接连并到新编号上：一直报到最后一条，记录清干净', async () => {
+    const { server, wang, zhang } = await office()
+    for (const t of [wang, zhang]) t.down()
+    for (let i = 0; i < 5; i++) {
+      occupy(server, await wang.sync.sendMessage(DIRECT, 'text', text(`第 ${i} 条`)), GROUP)
+      await run(300)
+    }
+    await zhang.direct.view(DIRECT)
+    zhang.back()
+    await run(2_000)
+    const undo = slow(server, zhang, 20, 1)
+    wang.back()
+    await run(5_000)
+    undo()
+    expect(server.reads.filter((r) => r.user === 17 && r.conv_id === DIRECT).at(-1)?.read_seq).toBe(5)
+    expect([await zhang.badge(DIRECT), zhang.direct.viewed.size]).toEqual([[0, false], 0])
+  })
+
+  it('后台还在等别人的额度：看过的那条换编号到了，马上报已读', async () => {
+    const { server, wang, zhang, chen } = await office()
+    for (const t of [wang, zhang, chen]) t.down()
+    const id = await wang.sync.sendMessage(DIRECT, 'text', text('周五前交付'))
+    await run(300)
+    await zhang.direct.view(DIRECT)
+    await chen.sync.sendMessage(GROUP, 'text', text('等额度的'))
+    await run(300)
+    occupy(server, id, GROUP, 9)
+    const until = Date.now() + 600_000
+    const handle = server.handle.bind(server)
+    server.handle = (u, t, d) => {
+      if (t !== 'sync.offline' || Date.now() >= until || !d.items.some((i) => decodeRaw(i.raw)!.sender_id === 21)) return handle(u, t, d)
+      return Promise.reject(new WsRequestError('rate_limited', '', { retry_after: 600, sender_id: 21 }))
+    }
+    zhang.back()
+    await run(5_000)
+    expect([zhang.state, zhang.direct.resync.pending]).toEqual(['online', true])
+    wang.back()
+    await run(5_000)
+    expect(server.reads).toContainEqual({ user: 17, conv_id: DIRECT, read_seq: 1 })
+    expect(await zhang.badge(DIRECT)).toEqual([0, false])
+  })
+
+  it('看过的那条过了保留期、本机删掉了：不一直记着', async () => {
+    const { server, wang, zhang } = await office()
+    for (const t of [wang, zhang]) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('很久以前的'))
+    await run(300)
+    await zhang.direct.view(DIRECT)
+    server.judge = () => ({ reason: 'retention_expired' })
+    zhang.back()
+    await run(2_000)
+    expect([await zhang.texts(DIRECT), zhang.direct.viewed.size]).toEqual([[], 0])
   })
 
   it('翻历史取回占了编号的那条，和已经标成未能存档的：都不盖掉本机的', async () => {

@@ -207,18 +207,24 @@ function lacksFile(msg: StoredMessage): boolean {
 
 interface ReceivedKey {
   sender?: number
+  /** 签名原文里的。 */
   hlc: string
   /** 服务端说过编号被占用。 */
   taken: boolean
 }
-const receivedKey = (m: StoredMessage): ReceivedKey => ({ sender: m.sender_id, hlc: m.hlc, taken: m.p2p?.reason === OfflineRejectIDConflict })
+/** 发送者签的时间：收到时晚于本机时钟的，本机存的 hlc 改早过（displayHlc），服务端存的是原来的。 */
+const sentHlc = (m: StoredMessage): string => decodeRaw(m.p2p?.raw)?.hlc ?? m.hlc
+const receivedKey = (m: StoredMessage): ReceivedKey => ({ sender: m.sender_id, hlc: sentHlc(m), taken: m.p2p?.reason === OfflineRejectIDConflict })
 
-/** 编号不同的是不是同一条：发送者、内容、发出时间都一样。时间晚于服务端时钟的，入库时改成服务端当时的：loose 时这样的也算。 */
-function sameMessage(direct: StoredMessage, stored: StoredMessage, loose: boolean): boolean {
+/** 晚于服务端时钟的，入库时改成服务端当时的。改过的正好是入库的时间；比入库早的是原来的时间，那是说过同样的话的另一条。 */
+const clamped = (sent: string, stored: StoredMessage): boolean =>
+  BigInt(stored.hlc) < BigInt(sent) && Number(BigInt(stored.hlc) >> 16n) >= Date.parse(stored.created_at ?? '')
+const sameTime = (sent: string, stored: StoredMessage, loose: boolean): boolean => stored.hlc === sent || (loose && clamped(sent, stored))
+
+/** 编号不同的是不是同一条：发送者、内容、发出时间（sent 是 direct 的 sentHlc）都一样。loose 时入库时改早了的也算。 */
+function sameMessage(direct: StoredMessage, sent: string, stored: StoredMessage, loose: boolean): boolean {
   if (stored.origin !== 'p2p' || stored.seq === undefined || stored.sender_kind !== 'user' || stored.sender_id !== direct.sender_id || stored.kind !== direct.kind) return false
-  // 改过的正好是入库的时间；比入库早的是原来的时间，那是说过同样的话的另一条
-  const clamped = () => BigInt(stored.hlc) < BigInt(direct.hlc) && Number(BigInt(stored.hlc) >> 16n) >= Date.parse(stored.created_at ?? '')
-  if (stored.hlc !== direct.hlc && !(loose && clamped())) return false
+  if (!sameTime(sent, stored, loose)) return false
   const [a, b] = [direct, stored].map((m) => (m.content ?? {}) as { text?: string; file?: { name: string; size: number } })
   return !!stored.recalled || (a!.text === b!.text && a!.file?.name === b!.file?.name && a!.file?.size === b!.file?.size)
 }
@@ -890,7 +896,7 @@ export class SyncEngine {
         continue
       }
       const direct = await this.unrecalled(known)
-      if (sameMessage(direct, msg, m.taken)) return direct
+      if (sameMessage(direct, m.hlc, msg, m.taken)) return direct
     }
     return undefined
   }
@@ -928,8 +934,9 @@ export class SyncEngine {
     if (!old.p2p?.received_at) return false
     const gen = this.gen
     const direct = await this.unrecalled(old)
+    const sent = sentHlc(old)
     const list = (await this.store.listMessages(old.conv_id)).filter((m) => m.id !== old.id && (!m.p2p || m.p2p.was === old.id))
-    const twin = list.find((m) => sameMessage(direct, m, false)) ?? list.find((m) => sameMessage(direct, m, true))
+    const twin = list.find((m) => sameMessage(direct, sent, m, false)) ?? list.find((m) => sameMessage(direct, sent, m, true))
     if (!twin || gen !== this.gen) return false
     await this.store.putMessage({ ...twin, p2p: twinP2P(old) })
     if (gen !== this.gen) return true
@@ -1032,6 +1039,15 @@ export class SyncEngine {
       if (left.p2p!.received_at) await this.noteReceived(convId, msgId, left)
       this.notify.msgs(convId)
     })
+  }
+
+  /** 这几条里本机已经没有的。排在正在写的后面，还没写完的不会算成没有。 */
+  async gone(convId: number, msgIds: string[]): Promise<string[]> {
+    const out: string[] = []
+    await this.exclusive(async () => {
+      for (const id of msgIds) if (!(await this.store.getMessage(convId, id))) out.push(id)
+    })
+    return out
   }
 
   /**

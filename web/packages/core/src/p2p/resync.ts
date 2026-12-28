@@ -93,6 +93,8 @@ export class Resync {
   private soonTimer?: ReturnType<typeof setTimeout>
   private againTimer?: ReturnType<typeof setTimeout>
   private againMs = AGAIN_MS
+  private reporting?: Promise<void>
+  private reportAgain = false
 
   constructor(private readonly opts: ResyncOptions) {}
 
@@ -352,8 +354,25 @@ export class Resync {
   /**
    * 上报降级期间看过的消息：从原来的已读位置往后数，遇到第一条没看过的就停，
    * 不会把别人刚补传、本人没看过的消息标成已读。报成了才忘掉，断线时没报成的下次上线再报。
+   * 同时只跑一个，正在跑时再来的合并成跑完以后的一遍。
    */
-  async reportRead(): Promise<void> {
+  reportRead(): Promise<void> {
+    this.reportAgain = true
+    return (this.reporting ??= this.reportAll())
+  }
+
+  private async reportAll(): Promise<void> {
+    try {
+      while (this.reportAgain) {
+        this.reportAgain = false
+        await this.reportOnce()
+      }
+    } finally {
+      this.reporting = undefined
+    }
+  }
+
+  private async reportOnce(): Promise<void> {
     const { sync, viewed } = this.opts
     const left = new Set((await sync.store.listPending()).map((m) => m.conv_id))
     for (const [convId, seen] of viewed) {
@@ -364,10 +383,12 @@ export class Resync {
       for (let m = bySeq.get(read + 1); m && (seen.has(m.id) || m.sender_kind === 'system' || m.sender_id === sync.myId); m = bySeq.get(upTo + 1)) upTo += 1
       if (upTo > read && !(await sync.markReadNow(convId, upTo))) continue
       // 还有没补成的、看过的里有还没取回序号的：等它们有了序号再往后报。不给存档的不会有序号，不等
-      if (!left.has(convId) && !list.some((m) => m.seq === undefined && m.p2p?.state !== 'rejected' && seen.has(m.id))) {
-        viewed.delete(convId)
-        await this.opts.saveViewed()
-      }
+      if (left.has(convId) || list.some((m) => m.seq === undefined && m.p2p?.state !== 'rejected' && seen.has(m.id))) continue
+      // 只忘掉这一遍读到的：等响应时又并过来的留着，下一遍再报。本机已经删掉的也忘掉
+      for (const m of list) seen.delete(m.id)
+      if (seen.size) for (const id of await sync.gone(convId, [...seen])) seen.delete(id)
+      if (!viewed.get(convId)?.size) viewed.delete(convId)
+      await this.opts.saveViewed()
     }
   }
 }

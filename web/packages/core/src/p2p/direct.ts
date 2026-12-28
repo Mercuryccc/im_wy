@@ -235,8 +235,8 @@ export class DirectEngine implements DirectSender {
       this.viewed.set(msg.conv_id, seen)
     }
     void this.saveViewed()
-    // 补传中的由补传来报；这时 msg 还没写进本机，排在它后面
-    if (!this.resync.pending) void this.sync.hadDirect(msg).then(() => this.resync.reportRead())
+    // 这时 msg 还没写进本机，等它写完再报
+    void this.sync.gone(msg.conv_id, []).then(() => this.resync.reportRead())
   }
 
   /** 端口监听的结果有变化；降级中才接上网线的，把排队的消息改走直连。 */
