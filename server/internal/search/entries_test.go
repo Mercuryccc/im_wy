@@ -100,7 +100,7 @@ func TestEntryDocuments(t *testing.T) {
 				s = d.id + " 删除"
 			}
 			if d.load != nil {
-				more, _, err := d.load()
+				more, err := d.load()
 				s += fmt.Sprint(" ", more["text"], err)
 			}
 			out = append(out, s)

@@ -2,7 +2,9 @@ package search
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +31,8 @@ type fakeES struct {
 	writes  map[string]int             // 每份文档写了几次
 	lag     time.Duration              // 每次批量写入要这么久
 	fresh   map[string]int             // 刷新时知识库每天有几份文档，比较时看到的是这个
+	limit   int                        // 批量写入的请求超过这么多字节时返回 413
+	batches []int                      // 收下的每次批量写入有几项
 }
 
 type fdoc struct {
@@ -57,7 +61,14 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/")
 	switch {
 	case name == "_bulk":
-		out = obj{"items": f.bulk(r)}
+		body, _ := io.ReadAll(r.Body)
+		if f.limit > 0 && len(body) > f.limit {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		items := f.bulk(body)
+		f.batches = append(f.batches, len(items))
+		out = obj{"items": items}
 	case name == "_aliases":
 		var req struct {
 			Actions []map[string]struct{ Index, Alias string }
@@ -108,13 +119,13 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func (f *fakeES) bulk(r *http.Request) (items []obj) {
+func (f *fakeES) bulk(body []byte) (items []obj) {
 	if f.during != nil {
 		f.during()
 		f.during = nil
 	}
 	time.Sleep(f.lag)
-	in := bufio.NewScanner(r.Body)
+	in := bufio.NewScanner(bytes.NewReader(body))
 	in.Buffer(nil, 64<<20)
 	for in.Scan() {
 		var meta map[string]struct {
