@@ -57,10 +57,15 @@ func (s *Service) RegisterTasks(reg *task.Registry) {
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobBlobGC, Label: "回收没有引用的文件", At: gcAt, Run: s.collect})
 	reg.AddQueue(task.QueueConfig{Name: KindThumbnail.Queue, Label: "缩略图", Concurrency: 2, Timeout: 2 * time.Minute})
 	reg.AddQueue(task.QueueConfig{Name: KindExtractText.Queue, Label: "正文抽取", Concurrency: 1, Timeout: 2 * time.Minute})
-	// 技术设计写的是同时最多 2 个；Gotenberg 里的 LibreOffice 一次只转一个，第 2 个的等待时间会算进它的 120 秒，所以只用 1 个。
-	reg.AddQueue(task.QueueConfig{Name: KindPreview.Queue, Label: "文件预览转换", Concurrency: 1, Timeout: 4 * time.Minute})
-	reg.Handle(KindPreview, s.handleOffice)
+	reg.AddQueue(task.QueueConfig{Name: KindExtractTextSlow.Queue, Label: "正文抽取（大批）", Concurrency: 1, Timeout: 2 * time.Minute})
+	// 技术设计写的是同时最多 2 个；Gotenberg 里的 LibreOffice 一次只转一个，第 2 个的等待时间会算进它的 120 秒，所以两条队列
+	// 合起来一次也只转 1 个（officeSlot）。时限里包括等另一条队列正在转的那一个。
+	reg.AddQueue(task.QueueConfig{Name: KindPreview.Queue, Label: "文件预览转换", Concurrency: 1, Timeout: 6 * time.Minute})
+	reg.AddQueue(task.QueueConfig{Name: KindPreviewSlow.Queue, Label: "文件预览转换（大批）", Concurrency: 1, Timeout: 6 * time.Minute})
+	reg.Handle(KindPreview, func(ctx context.Context, t *task.Task) error { return s.handleOffice(ctx, t, false) })
+	reg.Handle(KindPreviewSlow, func(ctx context.Context, t *task.Task) error { return s.handleOffice(ctx, t, true) })
 	reg.Handle(KindExtractText, s.handleText)
+	reg.Handle(KindExtractTextSlow, s.handleText)
 	reg.Handle(KindThumbnail, func(ctx context.Context, t *task.Task) error {
 		var job thumbJob
 		if err := t.Decode(&job); err != nil {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,16 +30,21 @@ import (
 // 加密存成派生 blob，记在 blobs.text_blob_id。Office 文件在转成 PDF 后（见 office.go）从那份 PDF 里抽取。
 //
 // PDF 用 github.com/ledongthuc/pdf 解析。它是个人维护的库，解析放在子进程里（本程序的 extract-pdf 子命令）：
-// 只给它 64 MB 以内的文件，30 秒没完成就杀掉，崩溃也只影响子进程；这些情况都只记为抽取失败。
+// 只给它 64 MB 以内的文件，占用内存太多就自己退出，10 秒没完成就杀掉，崩溃也只影响子进程；这些情况都只记为抽取失败。
 //
 // PDF 每页的文字后面有一个换页符 PageEnd，AI 知识库按它算页码；纯文本文件没有页。
 
 // KindExtractText 是抽取正文的任务。
-var KindExtractText = task.Kind{Name: "file.extract_text", Queue: "file.text", Summary: func(p []byte) string {
+var KindExtractText = task.Kind{Name: "file.extract_text", Queue: "file.text", Summary: textSummary}
+
+// KindExtractTextSlow 同 KindExtractText，排在慢队列里（derive.go）。
+var KindExtractTextSlow = task.Kind{Name: "file.extract_text_slow", Queue: "file.text_slow", Summary: textSummary}
+
+func textSummary(p []byte) string {
 	var job textJob
 	_ = json.Unmarshal(p, &job)
 	return "blob " + job.Blob
-}}
+}
 
 // 正文抽取的状态（blobs.text_status），none 是没安排过。Office 文件转换不了时也记在这里。
 const (
@@ -55,14 +61,20 @@ const PageEnd = '\f'
 // exitLocked 是 extract-pdf 子命令遇到有密码的 PDF 时的退出码。
 const exitLocked = 3
 
+// exitMemory 是 extract-pdf 子命令占用内存超过 pdfHeapMax 时的退出码。
+const exitMemory = 4
+
 var errLocked = errors.New("文件有密码")
 
 const (
 	textMax     = 1 << 20 // 只取前 1 MB 文字
 	pdfMaxBytes = 64 << 20
-	pdfMemLimit = 512 << 20 // 子进程的内存软上限
-	pdfTimeout  = 30 * time.Second
+	pdfMemLimit = 512 << 20 // 子进程的内存软上限：接近时垃圾回收更勤快，拦不住确实在用的
+	pdfTimeout  = 10 * time.Second
 )
+
+// pdfHeapMax 是子进程在用的堆内存上限，超过就退出。切片扩容时新旧两份同时在，实际峰值会高出不少。用例里改小。
+var pdfHeapMax uint64 = 768 << 20
 
 type textJob struct {
 	Blob string `json:"blob"` // blob ID，32 位十六进制
@@ -77,22 +89,26 @@ type badText struct{ error }
 func (e badText) Unwrap() error { return e.error }
 
 // queueText 在事务 tx 里给 blob 安排正文抽取：名称是 PDF 或纯文本、blob 还是 none 时改为 pending 并写任务。
-func (s *Service) queueText(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
+func (s *Service) queueText(ctx context.Context, tx *sql.Tx, blob BlobID, name string, slow func() bool) error {
 	isPDF := Ext(name) == "pdf"
 	if !isPDF && !textExts[Ext(name)] {
 		return nil
 	}
-	return s.enqueueText(ctx, tx, blob, textJob{PDF: isPDF})
+	return s.enqueueText(ctx, tx, blob, textJob{PDF: isPDF}, slow)
 }
 
-// enqueueText 给还没安排过正文抽取的、以前按不对的扩展名处理而没抽出来的 blob 写任务。
-func (s *Service) enqueueText(ctx context.Context, tx *sql.Tx, blob BlobID, job textJob) error {
+// enqueueText 给还没安排过正文抽取的、以前按不对的扩展名处理而没抽出来的 blob 写任务，slow 决定进哪条队列。
+func (s *Service) enqueueText(ctx context.Context, tx *sql.Tx, blob BlobID, job textJob, slow func() bool) error {
 	n, err := s.q.WithTx(tx).MarkTextPending(ctx, blob[:])
 	if err != nil || n == 0 {
 		return err
 	}
 	job.Blob = hex.EncodeToString(blob[:])
-	_, err = task.Enqueue(ctx, tx, KindExtractText, job, s.now())
+	kind := KindExtractText
+	if slow() {
+		kind = KindExtractTextSlow
+	}
+	_, err = task.Enqueue(ctx, tx, kind, job, s.now())
 	return err
 }
 
@@ -188,7 +204,7 @@ func HasText(name string) bool {
 }
 
 // QueueText 给还没安排过正文抽取的 blob 补排（Office 文件先排转换，转好了的从转出来的 PDF 抽取），返回以后会不会有结果：
-// 没有可排的、Office 文件以前转换失败或超时的返回 false。
+// 没有可排的、Office 文件以前转换失败或超时的返回 false。知识库成批调用，都进慢队列。
 func (s *Service) QueueText(ctx context.Context, blob BlobID, name string) (coming bool, err error) {
 	err = s.inTxWith(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		b, err := q.GetBlob(ctx, blob[:])
@@ -197,11 +213,11 @@ func (s *Service) QueueText(ctx context.Context, blob BlobID, name string) (comi
 		}
 		switch {
 		case !officeExts[Ext(name)]:
-			err = s.queueText(ctx, tx, blob, name)
+			err = s.queueText(ctx, tx, blob, name, always(true))
 		case b.PreviewBlobID.Valid:
-			err = s.enqueueText(ctx, tx, blob, textJob{PDF: true, Preview: true})
+			err = s.enqueueText(ctx, tx, blob, textJob{PDF: true, Preview: true}, always(true))
 		default:
-			err = s.queueOffice(ctx, tx, blob, name)
+			err = s.queueOffice(ctx, tx, blob, name, always(true))
 		}
 		if err != nil {
 			return err
@@ -288,6 +304,8 @@ func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size i
 			err = fmt.Errorf("超过 %s 没完成：%w", s.pdfTimeout, err)
 		} else if errors.As(err, &exit) && exit.ExitCode() == exitLocked {
 			err = errLocked
+		} else if exit != nil && exit.ExitCode() == exitMemory {
+			err = errors.New("解析时占用内存太多")
 		}
 		return nil, badText{err}
 	}
@@ -295,7 +313,7 @@ func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size i
 }
 
 // ExtractPDF 是 extract-pdf 子命令（只由 im-worker 在子进程里调用），返回退出码：从 in 读 PDF（最多 64 MB），
-// 把前 1 MB 正文写到 out。
+// 把前 1 MB 正文写到 out。占用内存太多时直接结束进程（exitMemory），所以只能在单独的进程里调用。
 func ExtractPDF(in io.Reader, out io.Writer) int {
 	switch err := extractPDF(in, out); {
 	case err == nil:
@@ -311,6 +329,9 @@ func ExtractPDF(in io.Reader, out io.Writer) int {
 // extractPDF 在 PDF 格式不对时返回错误；库内部崩溃转成错误。
 func extractPDF(in io.Reader, out io.Writer) (err error) {
 	debug.SetMemoryLimit(pdfMemLimit)
+	stop := make(chan struct{})
+	defer close(stop)
+	go watchHeap(stop)
 	data, err := io.ReadAll(io.LimitReader(in, pdfMaxBytes+1))
 	if err != nil {
 		return err
@@ -338,6 +359,23 @@ func extractPDF(in io.Reader, out io.Writer) (err error) {
 	}
 	_, err = out.Write(cutUTF8([]byte(b.String()), textMax))
 	return err
+}
+
+// watchHeap 每 20 毫秒看一次在用的堆内存，超过 pdfHeapMax 就结束进程：解析库对没有结尾的字符串、数组不设上限。
+func watchHeap(stop <-chan struct{}) {
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	m := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			if metrics.Read(m); m[0].Value.Uint64() > pdfHeapMax {
+				os.Exit(exitMemory)
+			}
+		}
+	}
 }
 
 // defaultPDFCmd 是抽 PDF 正文的子进程：本程序的 extract-pdf 子命令。

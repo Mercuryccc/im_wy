@@ -289,7 +289,7 @@ func TestKBSkips(t *testing.T) {
 			t.Errorf("%d = %q，应为 %q", id, got, job)
 		}
 	}
-	if n := len(e.take(t, "file.text")); n != 2 {
+	if n := len(e.take(t, "file.text_slow")); n != 2 {
 		t.Errorf("补排了 %d 个抽取任务，应只有 转好没抽.docx 和 还没排.txt 的", n)
 	}
 	// 抽取有了结果，不管有没有文字都通知；聊天文件不进知识库

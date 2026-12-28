@@ -2,6 +2,7 @@ package file
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
 	"database/sql"
 	"errors"
@@ -23,6 +24,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "extract-pdf":
+			os.Exit(ExtractPDF(os.Stdin, os.Stdout))
+		case "extract-pdf-tight": // 内存上限改小，免得用例占用太多
+			pdfHeapMax = 64 << 20
 			os.Exit(ExtractPDF(os.Stdin, os.Stdout))
 		case "hang":
 			time.Sleep(time.Hour)
@@ -47,6 +51,11 @@ func buildPDF(trailer string, pages ...string) []byte {
 			fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content))
 	}
 	objs[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids, len(pages))
+	return joinPDF(trailer, objs)
+}
+
+// joinPDF 把编号从 1 开始的各个对象拼成 PDF。
+func joinPDF(trailer string, objs []string) []byte {
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")
 	offsets := make([]int, len(objs))
@@ -61,6 +70,21 @@ func buildPDF(trailer string, pages ...string) []byte {
 	}
 	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, trailer, xref)
 	return b.Bytes()
+}
+
+// bombPDF 的页面内容压缩过，解开以后是 start 加上 mb 个 1 MB 的 fill，没有结尾。
+func bombPDF(start, fill string, mb int) []byte {
+	pack := func(s string) []byte {
+		var b bytes.Buffer
+		w, _ := flate.NewWriter(&b, flate.BestSpeed)
+		_, _ = w.Write([]byte(s))
+		_ = w.Flush()
+		return b.Bytes()
+	}
+	z := slices.Concat([]byte{0x78, 0x9c}, pack(start), bytes.Repeat(pack(strings.Repeat(fill, 1<<20/len(fill))), mb), []byte{1, 0, 0, 0xff, 0xff, 0, 0, 0, 1})
+	return joinPDF("", []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
+		fmt.Sprintf("<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", len(z), z)})
 }
 
 func TestCutUTF8(t *testing.T) {
@@ -125,6 +149,18 @@ func TestExtract(t *testing.T) {
 	bid, bw, bs := put([]byte("%PDF-1.4 坏的"))
 	_, err = s.pdfText(ctx, bid, bw, bs)
 	broken("坏的", err)
+	// 很小的文件解开以后占用很多内存的，子进程自己退出，不等超时。
+	s.pdfCmd, s.pdfTimeout = []string{os.Args[0], "extract-pdf-tight"}, time.Minute
+	for name, data := range map[string][]byte{"没有结尾的字符串": bombPDF("(", "a", 300), "没有结尾的数组": bombPDF("[", "1 ", 100)} {
+		bid, bw, bs := put(data)
+		_, err = s.pdfText(ctx, bid, bw, bs)
+		if broken(name, err); err == nil || !strings.Contains(err.Error(), "占用内存太多") || len(data) > pdfMaxBytes {
+			t.Errorf("%s（%d 字节）= %v", name, len(data), err)
+		}
+	}
+	if got, err := s.pdfText(ctx, id, wrapped, size); err != nil || !strings.Contains(string(got), "Hello PDF text") {
+		t.Errorf("正常的 PDF = %q, %v", got, err)
+	}
 	s.pdfTimeout = 300 * time.Millisecond
 	for _, mode := range []string{"hang", "crash"} {
 		s.pdfCmd = []string{os.Args[0], mode}
