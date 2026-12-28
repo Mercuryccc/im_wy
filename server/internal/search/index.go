@@ -168,6 +168,8 @@ type document struct {
 	body    any // nil 表示删除
 	// load 在写之前才调用，返回要补进 body（此时是 obj）的内容，写完就不再占着内存；可空。
 	load func() (obj, error)
+	// bare 表示文件有正文，但这次没带，写好以后要补（见 batch.fillBare）。
+	bare bool
 	// after 在写完以后调用，err 是写这份文档的结果；它返回的错误也算这份文档的。可空。
 	after func(ctx context.Context, err error) error
 }

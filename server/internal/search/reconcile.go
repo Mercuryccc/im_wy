@@ -372,10 +372,11 @@ func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map
 		return s.repairEntries(ctx, b, entries, s.kbEntries(ctx, b))
 	case files:
 		msgs, entries := splitKeys(keys)
-		if err := s.loadFiles(ctx, b, byKey, msgs); err != nil || len(entries) == 0 {
+		texts := &textCache{texts: s.texts}
+		if err := s.msgFiles(ctx, b, byKey, msgs, texts); err != nil || len(entries) == 0 {
 			return err
 		}
-		return s.repairEntries(ctx, b, entries, fileEntries(b, &textCache{texts: s.texts}))
+		return s.repairEntries(ctx, b, entries, fileEntries(b, texts))
 	case notices:
 		ids := make([]int64, len(keys))
 		for i, k := range keys {

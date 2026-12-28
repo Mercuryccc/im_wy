@@ -225,8 +225,8 @@ func (s *Service) queues(ctx context.Context, v *protocol.MonitorOverview, now t
 		stats, err := s.Meter.Queues(ctx, s.Registry.Queues(), now)
 		for i, q := range stats {
 			v.Queues[i] = q.MonitorQueue
-			if q.Name == s.Topology.Queue(search.QueueIndex) {
-				v.Search.LagSeconds = int64(q.Unfinished / time.Second)
+			if q.Name == s.Topology.Queue(search.QueueIndex) || q.Name == s.Topology.Queue(search.QueueText) {
+				v.Search.LagSeconds = max(v.Search.LagSeconds, int64(q.Unfinished/time.Second))
 			}
 		}
 		return err
