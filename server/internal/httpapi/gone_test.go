@@ -1,17 +1,24 @@
 package httpapi
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"im/server/internal/protocol"
 )
 
 // logLines 收日志，一条一项。
@@ -55,6 +62,11 @@ func TestClientGone(t *testing.T) {
 			}
 			fail(c, err)
 		})
+		r.POST("/lost", func(c *gin.Context) {
+			started <- struct{}{}
+			_, _ = io.Copy(io.Discard, c.Request.Body)
+			fail(c, errors.New("查询被取消")) // 收请求体的错误没有带出来
+		})
 		r.GET("/wait", func(c *gin.Context) {
 			gone(c)
 			fail(c, errors.New("查询被取消"))
@@ -86,6 +98,7 @@ func TestClientGone(t *testing.T) {
 			_ = conn.Close()
 		}, StatusClientGone, ""},
 		{"传到一半不动", half, func(*net.TCPConn) { <-started }, http.StatusInternalServerError, ""},
+		{"传到一半不动，报的是别的错", strings.Replace(half, "/read", "/lost", 1), func(*net.TCPConn) { <-started }, http.StatusInternalServerError, ""},
 		{"传完了，是我们出错", whole, func(*net.TCPConn) { <-started }, http.StatusInternalServerError, ""},
 		{"没等到响应", "GET /wait HTTP/1.1\r\nHost: x\r\n\r\n", func(conn *net.TCPConn) { _ = conn.Close() }, StatusClientGone, "查询被取消"},
 		{"响应收到一半", "GET /send HTTP/1.1\r\nHost: x\r\n\r\n", func(conn *net.TCPConn) {
@@ -121,6 +134,57 @@ func TestClientGone(t *testing.T) {
 		}
 		if v.Msg != "请求" || v.Level != level || v.Status != x.want || (v.Err != "") != (x.want == StatusClientGone) || x.err != "" && v.Err != x.err {
 			t.Errorf("%s = %+v，状态应为 %v，原因应为 %q", x.name, v, x.want, x.err)
+		}
+		_ = conn.Close()
+	}
+}
+
+// 我们自己先超时、对方等不下去才断开的，照旧算我们出错。
+func TestClientGoneAfterTimeout(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for err, want := range map[error]bool{
+		errors.New("查询被取消"):      true,
+		context.Canceled:         true,
+		context.DeadlineExceeded: false,
+		os.ErrDeadlineExceeded:   false,
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+		if got := ClientGone(c, fmt.Errorf("查询：%w", err)); got != want {
+			t.Errorf("%v = %v，应为 %v", err, got, want)
+		}
+	}
+}
+
+// 说了先等答复（Expect: 100-continue）的，不等它发内容就答复。CI 用的 Go 1.25 按 Request.Body 的类型决定等不等，换了类型就要等到期限；
+// 新的 Go 不看类型，所以另外核对中间件没有换掉它。
+func TestExpectContinue(t *testing.T) {
+	var original io.ReadCloser
+	r := NewRouter(func(r *gin.Engine) {
+		r.POST("/refuse", func(c *gin.Context) {
+			if c.Request.Body != original {
+				t.Errorf("请求体换成了 %T", c.Request.Body)
+			}
+			WriteError(c, http.StatusForbidden, protocol.Error{Code: protocol.CodeForbidden})
+		})
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		original = req.Body
+		r.ServeHTTP(w, req)
+	}))
+	t.Cleanup(srv.Close)
+	for path, want := range map[string]int{"/refuse": http.StatusForbidden, "/nope": http.StatusNotFound} {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second)) // 比 bodyTimeout 短得多
+		_, _ = io.WriteString(conn, "POST "+path+" HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\nExpect: 100-continue\r\n\r\n")
+		if resp, err := http.ReadResponse(bufio.NewReader(conn), nil); err != nil {
+			t.Errorf("%s 没有答复：%v", path, err)
+		} else if _ = resp.Body.Close(); resp.StatusCode != want {
+			t.Errorf("%s = %d，应为 %d", path, resp.StatusCode, want)
 		}
 		_ = conn.Close()
 	}

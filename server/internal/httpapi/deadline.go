@@ -31,7 +31,9 @@ func NewServer(h http.Handler) *http.Server {
 func BodyWithin(limit time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Request.ContentLength != 0 {
-			_ = http.NewResponseController(c.Writer).SetReadDeadline(time.Now().Add(limit)) // 只有测试用的 ResponseWriter 不支持
+			until := time.Now().Add(limit)
+			_ = http.NewResponseController(c.Writer).SetReadDeadline(until) // 只有测试用的 ResponseWriter 不支持
+			c.Set(ctxBodyUntil, until)
 		}
 	}
 }
