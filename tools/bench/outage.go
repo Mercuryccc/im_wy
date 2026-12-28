@@ -20,6 +20,8 @@ const (
 	recoverMax = 30 * time.Second
 	sendMax    = time.Second // 停别的服务时，发消息的 P95
 	slowMax    = time.Second // 停着时能用的功能，P95 比停之前最多慢这么多
+	// early 是每一段从记下的停掉时刻往前多算的，毫秒。虚拟机的时钟偶尔往回调，正在处理的请求失败的时刻会比记下的还早。
+	early = 1000
 )
 
 // functions 是要试的功能，少了哪一种都不算测过。
@@ -33,6 +35,7 @@ type cut struct {
 	// may 是停着时应当不能用的功能，和应有的错误：第一个必须出现过，其余的发出启动命令以后才可以有，不能是别的。没写的功能应当照常。
 	may                    map[string][]string
 	stopped, start, up, to int64
+	from                   int64 // 这一段从什么时候算起，比 stopped 早一点；前一段到这里为止
 }
 
 // try 是把一种功能试一次。
@@ -145,7 +148,7 @@ func (r *outageReport) read(k6Log string) error {
 
 // quiet 看一个时刻是不是在停服务的各段以外：第一次停之前，最后一段之后。
 func (r *outageReport) quiet(at int64) bool {
-	return !slices.ContainsFunc(r.cuts, func(c cut) bool { return at >= c.stopped && at < c.to })
+	return !slices.ContainsFunc(r.cuts, func(c cut) bool { return at >= c.from && at < c.to })
 }
 
 // quietFailures 报没停服务的时候没成的，按做完的时刻算。最后停的那个一直没起来时，它后面的不算。
@@ -191,7 +194,7 @@ func (r *outageReport) cut(c cut) {
 			r.fail("%s 能用以后只看了 %.0f 秒，没有测到恢复", c.name, left.Seconds())
 		}
 	}
-	lines, times := r.down(func(at int64) bool { return at >= c.stopped && at < c.to })
+	lines, times := r.down(func(at int64) bool { return at >= c.from && at < c.to })
 	r.print("这段时间有 %d 个终端断线，共 %d 次。\n\n", lines, times)
 	if times > 0 {
 		r.fail("停 %s 时不该断线，有 %d 个终端断了 %d 次", c.name, lines, times)
@@ -215,10 +218,10 @@ func (r *outageReport) function(c cut, name string) {
 	n, back := 0, time.Duration(0)
 	for _, t := range r.tries[name] {
 		used := time.Duration(t.to-t.from) * time.Millisecond
-		if t.to < r.cuts[0].stopped && t.why == "" {
+		if t.to < r.cuts[0].from && t.why == "" {
 			before = append(before, used)
 		}
-		if t.to < c.stopped || t.to >= c.to {
+		if t.to < c.from || t.to >= c.to || t.to < c.stopped && t.why == "" { // 记下的停掉时刻以前成了的，不能算停着时试过
 			continue
 		}
 		if t.from >= last.from {
@@ -412,7 +415,7 @@ func (r *outageReport) where(id string) string {
 
 func (r *outageReport) when(at int64) string {
 	for _, c := range slices.Backward(r.cuts) {
-		if at >= c.stopped {
+		if at >= c.from {
 			return fmt.Sprintf("停 %s 后 %.1f 秒", c.name, float64(at-c.stopped)/1000)
 		}
 	}
@@ -444,6 +447,10 @@ func readCuts(path string) ([]cut, error) {
 			if *to, err = strconv.ParseInt(f[i+2], 10, 64); err != nil {
 				return nil, fmt.Errorf("停服务的记录 %q：%w", line, err)
 			}
+		}
+		c.from = c.stopped - early
+		if n := len(out); n > 0 {
+			out[n-1].to = min(out[n-1].to, c.from)
 		}
 		out = append(out, c)
 	}

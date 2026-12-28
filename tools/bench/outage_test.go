@@ -91,7 +91,8 @@ func (c *outageCase) run(t *testing.T) (string, error) {
 
 func TestOutageReport(t *testing.T) {
 	fine := fineOutage(redisCut)
-	// 第 85 秒开始，做到一半停了下一个服务：算下一段的
+	// 记下的停掉时刻前半秒失败的，和第 85 秒开始、做到一半停了下一个服务的：都算下一段的
+	fine.probes.Events = append(fine.probes.Events, [4]any{"登录", int64(89500), 20, "HTTP 500"})
 	fine.cuts += "MySQL\t全部\t90000\t120000\t121000\t170000\n"
 	for _, name := range functions {
 		fine.at(name, 90, 170, "")
@@ -123,6 +124,7 @@ func TestOutageReport(t *testing.T) {
 		"没试过":       {func(c *outageCase) { c.drop("登录", 0, 90) }, "停 Redis 时“登录”一次也没有试到"},
 		"该报错的没报":    {func(c *outageCase) { c.replace("就绪检查", 0, 90, "") }, "停 Redis 时“就绪检查”应当返回“HTTP 503”，没有出现"},
 		"报的错不对":     {func(c *outageCase) { c.replace("就绪检查", 20, 21, "HTTP 500") }, "停 Redis 时“就绪检查”应当返回“HTTP 503”，还出现了“HTTP 500”"},
+		"停之前 5 秒坏":  {func(c *outageCase) { c.at("登录", 5, 6, "HTTP 500") }, "没停服务的时候“登录”失败过 1 次，如停服务之前的“HTTP 500”"},
 		"起来以前就查不到":  {func(c *outageCase) { c.replace("AI查结果", 20, 21, "HTTP 404") }, "停 Redis 时“AI查结果”应当返回“HTTP 500”，还出现了“HTTP 404”"},
 		"很久才恢复":     {func(c *outageCase) { c.at("就绪检查", 80, 81, "HTTP 503") }, "Redis 恢复后，“就绪检查”没有在 30 秒内好"},
 		"最后还没好": {func(c *outageCase) {
@@ -228,6 +230,10 @@ func TestOutageMySQL(t *testing.T) {
 			c.chats[1].Pushed = 2
 			c.chats = append(c.chats, terminal{Chat: true, User: 8, Nth: 1, Pushed: 1, Tops: map[int64]int64{12: 102}, Holes: [][3]int64{{12, 101, 50000}}})
 		}, "", []string{"没有收到的推送有 1 个，前几个：用户 8 的第 1 个终端，会话 12 序号 101", "推送的次数对不上：应收到 4 次，实际 3 次"}},
+		"记下的停掉时刻前半秒失败": {func(c *outageCase) {
+			c.probes.Events = append(c.probes.Events, [4]any{"发消息", int64(9500), 20, "internal"})
+			c.chats[0].Expected = 4
+		}, "internal ×31，第 -0.5–30.0 秒", nil},
 		"断线": {func(c *outageCase) { c.chats[1].Down, c.chats[0].Expected = []int64{15000}, 4 }, "",
 			[]string{"停 MySQL 时不该断线，有 1 个终端断了 1 次"}},
 		"就绪检查一直是好的": {func(c *outageCase) { c.replace("就绪检查", 0, 90, ""); c.chats[0].Expected = 4 }, "",
