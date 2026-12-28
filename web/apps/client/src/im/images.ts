@@ -83,6 +83,28 @@ function measure(url: string): Promise<ImageSize | undefined> {
   })
 }
 
+/** 认得的格式开头几个字节：PNG、JPEG、GIF、WebP、BMP。别的（例如 AVIF）浏览器量出的不一定是画面的大小。 */
+const MAGIC = [/^\x89PNG\r\n\x1a\n/, /^\xff\xd8\xff/, /^GIF8[79]a/, /^RIFF[^]{4}WEBP/, /^BM/]
+const EXIF = [0x45, 0x78, 0x69, 0x66, 0]
+
+/**
+ * 量取回的图片；不认识的格式算读不出。JPEG 里写了 EXIF 分辨率时浏览器给的是换算过的宽高，
+ * 所以去掉 EXIF 的标记再量，显示的仍是原文件。只比前 5 个字节：浏览器不看第 6 个。
+ */
+async function sizeOf(blob: Blob, url: string): Promise<ImageSize | undefined> {
+  const head = String.fromCharCode(...new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
+  const kind = MAGIC.findIndex((m) => m.test(head))
+  if (kind !== 1) return kind < 0 ? undefined : imageFetchers.measure(url)
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  for (let i = bytes.indexOf(EXIF[0]!); i >= 0; i = bytes.indexOf(EXIF[0]!, i + 1)) if (EXIF.every((b, k) => bytes[i + k] === b)) bytes[i] = 0
+  const copy = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
+  try {
+    return await imageFetchers.measure(copy)
+  } finally {
+    URL.revokeObjectURL(copy)
+  }
+}
+
 /** 缓存里的状态（响应式）；没取过为 undefined。 */
 export function imageEntry(kind: Kind, fileId: number): ImageEntry | undefined {
   return caches[kind].get(fileId)
@@ -161,7 +183,7 @@ async function fetchOne(kind: Kind, fileId: number, key: string): Promise<void> 
     const blob = await (fileId < 0 ? readLocal(fileId) : imageFetchers[kind](fileId))
     if (gen !== generation) return
     const url = URL.createObjectURL(blob)
-    const size = kind === 'original' || fileId < 0 ? await imageFetchers.measure(url) : undefined
+    const size = kind === 'original' || fileId < 0 ? await sizeOf(blob, url).catch(() => undefined) : undefined
     if (gen !== generation) return URL.revokeObjectURL(url)
     tries.delete(key)
     drop(kind, fileId)

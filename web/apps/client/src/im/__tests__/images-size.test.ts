@@ -1,3 +1,5 @@
+// @vitest-environment node
+// jsdom 的 Blob 读不出内容，认不了格式
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../client', () => ({ im: {} }))
@@ -5,8 +7,11 @@ const { clearImages, imageEntry, imageFetchers, loadImage, localImageId, localIm
 
 const { measure } = imageFetchers
 let made = 0
+const blobs = new Map<string, Blob>()
 const revoked = vi.fn()
-URL.createObjectURL = () => `blob:${++made}`
+URL.createObjectURL = (blob) => (blobs.set(`blob:${++made}`, blob as Blob), `blob:${made}`)
+const GIF = 'GIF89a'
+const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0))
 URL.revokeObjectURL = revoked
 
 afterEach(() => {
@@ -25,7 +30,7 @@ const load = async (kind: 'thumb' | 'original', id: number) => {
 describe('取回的图片太大', () => {
   it('表情：边长超过 2048、读不出宽高的算太大；缩略图不查', async () => {
     const sizes = [[2048, 2048], [2049, 1], [10, 8000], undefined]
-    imageFetchers.original = imageFetchers.thumb = async () => new Blob(['x'])
+    imageFetchers.original = imageFetchers.thumb = async () => new Blob([GIF])
     const seen = vi.fn()
     let n = 0
     imageFetchers.measure = async (url) => {
@@ -43,12 +48,37 @@ describe('取回的图片太大', () => {
 
   it('直连收到的图片：超过约 6700 万像素、读不出宽高的算太大', async () => {
     const sizes: Record<string, number | undefined> = { a: 8192, b: 8193, c: undefined }
-    localImages.read = async (path) => new Blob([path])
+    localImages.read = async (path) => new Blob([GIF, path])
     const large = async (path: string) => {
       imageFetchers.measure = async () => (sizes[path] ? { width: sizes[path], height: 8192 } : undefined)
       return localTooLarge(localImageId(path), await load('thumb', localImageId(path)))
     }
     expect([await large('a'), await large('b'), await large('c')]).toEqual([false, true, true])
+  })
+
+  it('JPEG 量的是去掉 EXIF 标记的副本，量完就释放；显示的仍是原文件', async () => {
+    const jpeg = '\xff\xd8\xff\xe1\0\x10Exif\0\0MM' + '\xff\xe1\0\x10Exif\0\xffMM' + 'EExif\0Z' + 'Exif 不是标记'.slice(0, 5)
+    const file = new Blob([bytes(jpeg)])
+    imageFetchers.original = async () => file
+    let measured = ''
+    imageFetchers.measure = async (url) => ((measured = url), { width: 8000, height: 8000 })
+    const entry = await load('original', 5)
+    const copy = String.fromCharCode(...new Uint8Array(await blobs.get(measured)!.arrayBuffer()))
+    expect(copy).toBe(jpeg.replaceAll('Exif\0', '\0xif\0'))
+    expect([measured === entry.url, blobs.get(entry.url!) === file, revoked.mock.calls]).toEqual([false, true, [[measured]]])
+    expect(stickerTooLarge(entry)).toBe(true)
+  })
+
+  it('认得的格式才量；别的（例如 AVIF）、空文件算读不出', async () => {
+    imageFetchers.measure = vi.fn(async () => ({ width: 240, height: 240 }))
+    const heads = ['\x89PNG\r\n\x1a\n', 'GIF87a', 'GIF89a', 'RIFF\n\r\0\0WEBPVP8 ', 'BM', '\xff\xd8\xff\xe0', '\0\0\0 ftypavif', 'RIFF\0\0\0\0WAVE', '']
+    const got = []
+    for (const [i, head] of heads.entries()) {
+      imageFetchers.original = async () => new Blob([bytes(head)])
+      got.push(!(await load('original', 20 + i)).size)
+    }
+    expect(got).toEqual([false, false, false, false, false, false, true, true, true])
+    expect(imageFetchers.measure).toHaveBeenCalledTimes(6)
   })
 
   it('宽高由浏览器来读，Image 不放进页面；打不开的读不出来', async () => {
@@ -61,7 +91,7 @@ describe('取回的图片太大', () => {
   })
 
   it('量到一半退出登录：地址释放掉，不进缓存', async () => {
-    imageFetchers.original = async () => new Blob(['x'])
+    imageFetchers.original = async () => new Blob([GIF])
     let done: ((size: undefined) => void) | undefined
     imageFetchers.measure = () => new Promise((resolve) => (done = resolve))
     loadImage('original', 9)
