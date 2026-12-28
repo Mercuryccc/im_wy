@@ -28,7 +28,7 @@ columns='秒 im-server内存MB im-server堆MB im-server协程 im-server打开的
 sample() {
   local s w cpu busy
   cpu=$(awk '/^cpu / { print $2 + $3 + $4 + $7 + $8 + $9, $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9 }' /proc/stat)
-  busy=$(awk '{ d = $4 - $2; printf "%.0f", d > 0 ? ($3 - $1) * 100 / d : 0 }' <<< "${last_cpu:-$cpu} $cpu")
+  busy=$(awk '{ d = $4 - $2; printf "%.0f", (d > 0 ? ($3 - $1) * 100 / d : 0) }' <<< "${last_cpu:-$cpu} $cpu")
   last_cpu=$cpu
   s=$(curl -fsS "http://$SERVE_STATS") w=$(curl -fsS "http://$WORKER_STATS")
   echo "$((SECONDS - began))" "$(rss "$serve_pid")" "$((${s#* } >> 20))" "${s% *}" "$(ls "/proc/$serve_pid/fd" | wc -l)" \
