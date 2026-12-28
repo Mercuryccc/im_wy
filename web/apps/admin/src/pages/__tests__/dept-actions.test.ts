@@ -40,6 +40,14 @@ describe('部门维护', () => {
     expect(current()).toBe('应用开发组0')
   })
 
+  it('部门管理员写上部门和职务；没有填的只写姓名', async () => {
+    const who = [{ id: 21, display_name: '李娜', dept_name: '信息技术部', title: '部门副主任' }, { id: 17, display_name: '张伟', dept_name: '运维组', title: '' }, { id: 9, display_name: '王强', dept_name: '', title: '' }]
+    on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: who } : d)) }))
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    expect([...document.querySelectorAll('.admin > span:last-child')].map((e) => [e.firstChild!.textContent, e.querySelector('small')?.textContent])).toEqual([['李娜', '信息技术部 · 部门副主任'], ['张伟', '运维组'], ['王强', undefined]])
+  })
+
   it('编辑只提交改过的字段', async () => {
     const locked: boolean[] = []
     on('PATCH /admin/depts/3', () => {

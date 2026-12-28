@@ -38,7 +38,7 @@ describe('通讯录可见性规则', () => {
 
   it('列出规则：对象、效果和状态', async () => {
     await open(VisibilityPage)
-    for (const part of ['2 条，1 条启用', '信息技术部 ↔ 综合办公室', '两个部门互相看不到、搜不到，不能发起单聊', '赵磊', '只对信息技术部、周敏可见；其他人看不到，也不能主动发起单聊', '已停用']) expect(pageText()).toContain(part)
+    for (const part of ['2 条，1 条启用', '信息技术部 ↔ 综合办公室', '赵磊（信息技术部 · 部门主任）', '两个部门互相看不到、搜不到，不能发起单聊', '赵磊', '只对信息技术部、周敏可见；其他人看不到，也不能主动发起单聊', '已停用']) expect(pageText()).toContain(part)
     on('GET /admin/visibility/rules', () => ({ items: [] }))
     await open(VisibilityPage)
     expect(pageText()).toContain('没有例外规则，所有人互相可见')
@@ -61,7 +61,7 @@ describe('通讯录可见性规则', () => {
     on('GET /admin/visibility/fields', () => fields())
     await click('.el-button', '重新加载')
     await click('.el-button', '重新加载')
-    for (const part of ['2 条，1 条启用', '命中规则人员隐藏：赵磊', '赵磊：不公开']) expect(pageText()).toContain(part)
+    for (const part of ['2 条，1 条启用', '命中规则人员隐藏：赵磊（信息技术部 · 部门主任）', '赵磊：不公开']) expect(pageText()).toContain(part)
   })
 
   it('新增部门隔离：另一边不能选同一个部门、它的上级和下级', async () => {
@@ -257,7 +257,7 @@ describe('通讯录可见性规则', () => {
     await vi.waitFor(() => click('.el-message-box button', '删除规则'))
     await shows('规则不存在')
     await vi.waitFor(() => inRow('人员隐藏', '删除'))
-    await shows('人员隐藏 · 赵磊 已停用，删除后可见范围不变。')
+    await shows('人员隐藏 · 赵磊（信息技术部 · 部门主任） 已停用，删除后可见范围不变。')
   })
 
   it('停用以后部门移到了一起：不能再启用，说明原因', async () => {
@@ -277,7 +277,7 @@ describe('通讯录可见性规则', () => {
     on('PATCH /admin/visibility/rules/2', () => hiding)
     await open(VisibilityPage)
     await choose('预览的人员', '张', '张伟')
-    for (const part of ['能看到184 人', '看不到赵磊', '不能主动单聊同上；同在一个群里时可以在群里交流', '命中规则人员隐藏：赵磊']) expect(pageText()).toContain(part)
+    for (const part of ['能看到184 人', '看不到赵磊', '不能主动单聊同上；同在一个群里时可以在群里交流', '命中规则人员隐藏：赵磊（信息技术部 · 部门主任）']) expect(pageText()).toContain(part)
     on('GET /admin/visibility/preview', () => ({ user: { id: 17, display_name: '张伟' }, visible_count: 185, hidden_users: [], no_chat_users: [], matched_rule_ids: [] }))
     await inRow('人员隐藏', '启用')
     expect(sent('GET /admin/visibility/preview')).toEqual([{ user_id: 17 }, { user_id: 17 }])

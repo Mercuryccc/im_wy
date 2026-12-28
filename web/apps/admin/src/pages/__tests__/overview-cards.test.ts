@@ -23,7 +23,7 @@ describe('概览页的卡片', () => {
   it('集群：两台服务器、仲裁机和虚拟 IP 的状态', async () => {
     await open(ClusterCard, { cluster: cluster() })
     expect(pageText()).toContain('双机热备 · 仲裁在线')
-    expect(rows()).toEqual(['server-a主机192.0.2.11 · 运行 46 天运行中', 'server-b备机192.0.2.12 · DRBD 实时同步同步正常', '仲裁机192.0.2.13 · qdevice在线', '虚拟 IP192.0.2.10 → server-a已绑定'])
+    expect(rows()).toEqual(['server-a主机192.0.2.11 · 运行 46 天运行中', 'server-b备机192.0.2.12 · DRBD 实时同步同步正常', '仲裁机192.0.2.13在线', '虚拟 IP192.0.2.10 → server-a已绑定'])
     expect(kinds()).toEqual(['ok', 'ok', 'ok', 'ok'])
   })
 
@@ -32,7 +32,7 @@ describe('概览页的卡片', () => {
     c.quorum!.reachable = false
     await open(ClusterCard, { cluster: c })
     expect(pageText()).toContain('没有冗余')
-    expect(rows().slice(1, 3)).toEqual(['server-b备机192.0.2.12 · 数据同步没有连上等待解锁', '仲裁机192.0.2.13 · qdevice连不上'])
+    expect(rows().slice(1, 3)).toEqual(['server-b备机192.0.2.12 · 数据同步没有连上等待解锁', '仲裁机192.0.2.13连不上'])
     expect(kinds()).toEqual(['ok', 'warn', 'bad', 'ok'])
     await open(ClusterCard, { cluster: { ...c, stale: true } })
     expect(pageText()).toContain('超过 3 分钟没有更新')

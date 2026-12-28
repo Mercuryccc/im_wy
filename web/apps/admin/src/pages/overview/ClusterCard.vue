@@ -19,7 +19,7 @@ const list = computed<(Row & { state: State })[]>(() => {
   const primary = c.nodes.find((n) => n.role === 'primary')
   return [
     ...c.nodes.map((n) => ({ key: n.name, icon: 'server' as const, name: n.name, tag: ROLES[n.role], note: [n.addr, n.role === 'standby' ? syncState(c).text : uptime(n)].filter(Boolean).join(' · '), state: nodeState(c, n) })),
-    { key: '仲裁机', icon: 'scale' as const, name: '仲裁机', note: [c.quorum?.addr, c.quorum?.name].filter(Boolean).join(' · '), state: quorumState(c) },
+    { key: '仲裁机', icon: 'scale' as const, name: '仲裁机', note: c.quorum?.addr ?? '', state: quorumState(c) },
     { key: '虚拟 IP', icon: 'link' as const, name: '虚拟 IP', note: [c.vip, primary?.name].filter(Boolean).join(' → '), state: { kind: c.stale ? ('neutral' as const) : primary?.status === 'running' ? ('ok' as const) : ('bad' as const), text: primary?.status === 'running' ? '已绑定' : '没有主机' } },
   ]
 })

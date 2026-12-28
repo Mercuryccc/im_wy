@@ -3,6 +3,7 @@
 import { ImAvatar } from '@im/ui'
 import { computed, ref, watch } from 'vue'
 import MenuIcon from '../../components/MenuIcon.vue'
+import { postOf } from './rules'
 import type { DeptNode, DeptStore } from './useDepts'
 
 const props = defineProps<{ store: DeptStore }>()
@@ -146,7 +147,7 @@ function toggle(node: DeptNode, force?: boolean): void {
           :name="a.display_name"
           :size="28"
         />
-        <span>{{ a.display_name }}</span>
+        <span :title="postOf(a) || undefined">{{ a.display_name }}<small v-if="postOf(a)">{{ postOf(a) }}</small></span>
       </div>
       <p>{{ selected.admins.length ? '' : '还没有设置。' }}部门管理员可维护本部门及下级部门的人员、审核注册申请、向本部门发布公告。</p>
     </footer>
@@ -179,6 +180,8 @@ footer p { margin: 0; font-size: 12px; line-height: 18px; color: var(--ink3); }
 .dept-info dd { margin: 0; }
 .admins-head { min-height: 28px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: .08em; color: var(--ink3); }
 .admin { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; }
+.admin > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--ink3); }
 @media (min-width: 2400px) {
   .dept-card { flex-basis: 280px; }
   .dept-info { display: grid; }
