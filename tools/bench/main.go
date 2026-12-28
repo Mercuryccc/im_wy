@@ -102,6 +102,13 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("用法：bench timing [-api …] [-es …] <停下时把用时写到哪个文件>")
 		}
 		return timing(ctx, apiListen, apiURL, esListen, esURL, fs.Arg(0))
+	case "score":
+		n, err := score(10 * time.Second)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%.0f\n", n)
+		return nil
 	case "chat-report":
 		restarts := fs.String("restarts", "", "server.sh 记下的重启时刻")
 		_ = fs.Parse(args[1:])
