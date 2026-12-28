@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode"
 
 	"im/server/internal/db"
 	"im/server/internal/org"
@@ -21,6 +22,7 @@ type catalog struct {
 	settings  protocol.AISettingsUpdateRequest
 	public    bool     // 公网总开关
 	words     []string // 公网敏感词，换成小写和半角
+	joined    []string // words 再去掉汉字之间的间隔
 	in        taint    // 这次的内容里有什么
 	providers map[int64]*provider
 	routes    map[string]route
@@ -199,6 +201,7 @@ func (c *catalog) addWords(words []string) {
 	for _, w := range words {
 		if w = foldWord(w); w != "" { // 以前存进去的可能只有零宽字符和空白
 			c.words = append(c.words, w)
+			c.joined = append(c.joined, tight(w))
 		}
 	}
 }
@@ -209,13 +212,43 @@ func foldWord(s string) string {
 	return strings.TrimSpace(strings.NewReplacer("\x01", "-", "。", ".").Replace(strings.ToLower(string(plain))))
 }
 
-// hit 报告内容有没有命中敏感词：不分大小写、全角半角，不管中间夹没夹零宽字符，含有就算。
+// 公文里的密级、标题常写成“机 密”，抽出来的正文和提示词里换行又会加上竖线。
+const (
+	gaps   = " \t\r\n|-·•・‧_*" // foldWord 以后的写法
+	gapMax = 4
+)
+
+// tight 去掉两个汉字之间连续不超过 gapMax 个的 gaps，内容是 foldWord 换过的。逗号、顿号、句号隔开的不去；不在两个汉字之间的不动。
+func tight(s string) string {
+	in := []rune(s)
+	out := make([]rune, 0, len(in))
+	for i := 0; i < len(in); i++ {
+		out = append(out, in[i])
+		if !unicode.Is(unicode.Han, in[i]) {
+			continue
+		}
+		j := i + 1
+		for j < len(in) && j-i <= gapMax && strings.ContainsRune(gaps, in[j]) {
+			j++
+		}
+		if j < len(in) && unicode.Is(unicode.Han, in[j]) {
+			i = j - 1
+		}
+	}
+	return string(out)
+}
+
+// hit 报告内容有没有命中敏感词：不分大小写、全角半角，不管中间夹没夹零宽字符、汉字之间有没有间隔，含有就算。
 func (c *catalog) hit(s string) bool {
 	if len(c.words) == 0 {
 		return false
 	}
 	s = foldWord(s)
-	return slices.ContainsFunc(c.words, func(w string) bool { return strings.Contains(s, w) })
+	if slices.ContainsFunc(c.words, func(w string) bool { return strings.Contains(s, w) }) {
+		return true
+	}
+	s = tight(s)
+	return slices.ContainsFunc(c.joined, func(w string) bool { return strings.Contains(s, w) })
 }
 
 // wordsKey 认得出词表有没有改过。
