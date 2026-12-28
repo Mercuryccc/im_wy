@@ -243,7 +243,7 @@ describe('恢复后的补传', () => {
     expect([wang.state, server.list(DIRECT).length]).toEqual(['online', 1])
   })
 
-  it('有个发送者的额度用完：别人的照样存档；引用了他的等他的先存；额度恢复后全部存完，引用还在', async () => {
+  it('有个发送者的额度用完：别人的（含带文件的）照样存档；引用了他的等他的先存；额度恢复后全部存完，引用还在', async () => {
     const { server, all, wang, zhang, chen } = await office()
     for (const t of all) t.down()
     const quoted = await zhang.sync.sendMessage(GROUP, 'text', text('张一'))
@@ -251,6 +251,8 @@ describe('恢复后的补传', () => {
     for (const words of ['张二', '张三']) await zhang.sync.sendMessage(GROUP, 'text', text(words))
     await run(100)
     for (let i = 0; i < 20; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`我的 ${i}`))
+    await wang.sync.sendMessage(DIRECT, 'file', { file: { id: 0, name: '现场照片.zip', size: 10, mime: 'application/zip', sha256: 'c0'.repeat(32), path: 'C:\\x.zip' } })
+    ;(wang.direct.resync as unknown as { opts: { upload: unknown } }).opts.upload = async () => 88
     await wang.sync.sendMessage(GROUP, 'text', { ...text('引用'), quote: { msg_id: quoted, sender_id: 17, kind: 'text', summary: '张一' } })
     await chen.sync.sendMessage(GROUP, 'text', text('陈一'))
     await run(300)
@@ -268,7 +270,7 @@ describe('恢复后的补传', () => {
     }
     wang.back()
     await run(2_000)
-    expect([server.list(DIRECT).length, server.list(GROUP).map((m) => (m.content as { text: string }).text)]).toEqual([20, ['陈一']])
+    expect([server.list(DIRECT).length, server.list(GROUP).map((m) => (m.content as { text: string }).text)]).toEqual([21, ['陈一']])
     await run(10_000)
     expect(refused).toBeLessThan(5)
     await run(55_000)
