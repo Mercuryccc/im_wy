@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 文件库的弹窗：放在工作区（.sheet）里，同时只显示一个。 */
 import { computed, ref, watch } from 'vue'
-import { spaceTitle } from '@im/core'
+import { plainName, spaceTitle } from '@im/core'
 import ImDialog from '../components/ImDialog.vue'
 import MembersDialog from './MembersDialog.vue'
 import MoveDialog from './MoveDialog.vue'
@@ -30,7 +30,7 @@ const confirm = computed<Confirm | undefined>(() => {
         : ''
       return {
         title: dir ? '删除文件夹' : '删除文件',
-        text: `“${d.entry.name}”${dir ? '和里面的全部内容' : '和它的全部历史版本'}会移到回收站，到期前可以恢复。${shares}`,
+        text: `“${plainName(d.entry.name)}”${dir ? '和里面的全部内容' : '和它的全部历史版本'}会移到回收站，到期前可以恢复。${shares}`,
         action: '删除',
         danger: true,
         run: () => remove(d.entry),
@@ -39,7 +39,7 @@ const confirm = computed<Confirm | undefined>(() => {
     case 'purge':
       return {
         title: '彻底删除',
-        text: `“${d.entry.name}”${d.entry.kind === 'dir' ? '和里面的全部内容' : '和它的全部历史版本'}会从服务器上删掉，不能恢复。`,
+        text: `“${plainName(d.entry.name)}”${d.entry.kind === 'dir' ? '和里面的全部内容' : '和它的全部历史版本'}会从服务器上删掉，不能恢复。`,
         action: '彻底删除',
         danger: true,
         run: () => purge(d.entry),
@@ -55,10 +55,10 @@ const confirm = computed<Confirm | undefined>(() => {
     case 'restore':
       return {
         title: '换个名称恢复',
-        text: `原来的位置已经有“${d.entry.name}”，恢复为“${d.suggested}”？`,
+        text: `原来的位置已经有“${plainName(d.entry.name)}”，恢复为“${plainName(d.suggested)}”？`,
         action: '恢复',
         danger: false,
-        run: () => restoreEntry(d.entry, d.suggested),
+        run: () => restoreEntry(d.entry, plainName(d.suggested)),
       }
     default:
       return undefined
