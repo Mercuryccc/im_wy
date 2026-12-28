@@ -2,6 +2,8 @@
 # 混合压测：500 人各两个终端，同时聊天、上报已读、搜索、传文件、用 AI，im-worker 同时做缩略图、抽正文、建索引（mixed.js），
 # 每隔一阵记一次 im-server、im-worker 的内存和协程数、数据库连接、Redis 键、队列积压。
 # 用法：bash tools/bench/mixed.sh <数据目录> [秒数，默认 600] [搜索用的消息条数，默认 1000000]。前提和 server.sh 一样，也会清空开发环境的数据。
+# 压多重用环境变量调：mixed.js 开头的 SEND_EVERY 等几个，和 WORK_EVERY（多少秒给 im-worker 一张图片，默认 2）。
+# 一小时以上的另外看各项用量有没有一直涨（.github/workflows/soak.yml）。
 set -euo pipefail
 seconds=${2:-600}
 [[ $seconds =~ ^[1-9][0-9]*$ ]] || { echo "用法：mixed.sh <数据目录> [秒数] [消息条数]" >&2; exit 1; }
@@ -77,11 +79,16 @@ quiet_sample
 sampler "$((seconds >= 3600 ? 60 : 10))" &
 sampler_pid=$!
 # 给 im-worker 的活：图片做缩略图，文本文件抽正文、进搜索和知识库
-"$dir/bench" upload -kind image -n "$((seconds / 2))" -every 2s "$dir" > "$dir/upload.log" 2>&1 &
+every=${WORK_EVERY:-2}
+"$dir/bench" upload -kind image -n "$((seconds / every))" -every "${every}s" "$dir" > "$dir/upload.log" 2>&1 &
 upload_pid=$!
-"$dir/bench" upload -kind text -n "$((seconds / 5))" -every 5s "$dir" > "$dir/notes.log" 2>&1 &
+"$dir/bench" upload -kind text -n "$((seconds / every / 3))" -every "$((every * 3))s" "$dir" > "$dir/notes.log" 2>&1 &
 notes_pid=$!
-docker run --rm --network host --ulimit nofile=65536:65536 -v "$bench/mixed.js:/mixed.js:ro" -v "$dir:/data:ro" -e ADDR="$ADDR" -e SECONDS="$seconds" \
+load=()
+for v in SEND_EVERY SEARCH_EVERY FILE_EVERY FILE_KB NOTICE_EVERY AI_USERS AI_PAUSE; do
+  [[ -z ${!v:-} ]] || load+=(-e "$v=${!v}")
+done
+docker run --rm --network host --ulimit nofile=65536:65536 "${load[@]}" -v "$bench/mixed.js:/mixed.js:ro" -v "$dir:/data:ro" -e ADDR="$ADDR" -e SECONDS="$seconds" \
   "$K6_IMAGE" run --quiet --log-format raw /mixed.js 2> "$dir/mixed.log" | tee "$dir/mixed.md" || true
 grep -q '合起来：达标' "$dir/mixed.md" || { head -c 3000 "$dir/mixed.log" >&2; failed=1; }
 wait "$upload_pid" || { cat "$dir/upload.log"; failed=1; }
@@ -100,5 +107,5 @@ dead=$(scalar "SELECT COUNT(*) FROM dead_tasks")
 echo "- 压完又过 $((($(now) - begin) / 1000)) 秒，异步任务还剩 $left 个，死信 $dead 个：$([[ $left == 0 && $dead == 0 ]] && echo 达标 || echo '**不达标**')"
 [[ $left == 0 && $dead == 0 ]] || failed=1
 echo
-"$dir/bench" resources "$dir/samples"
+"$dir/bench" resources "$dir/samples" || failed=1
 exit "$failed"

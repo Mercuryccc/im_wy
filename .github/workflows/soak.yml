@@ -1,0 +1,58 @@
+# 长时间挂机：和 bench 的混合压测同样的规模，消息少一些，挂几个小时，看内存、协程、连接、Redis 键、队列会不会一直涨，会不会掉线。
+# 只能在 Actions 页面手动运行。不放进 bench.yml：那边同一个分支新的一次会取消旧的，每晚也要跑。
+name: soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: '挂几个小时，1 到 5（GitHub 一次最多 6 小时，造数还要一点时间）'
+        default: '4'
+
+concurrency:
+  group: soak-${{ github.ref }}
+
+# 指定 bash 才会带 pipefail：脚本后面接着 tee，不带的话脚本失败也算通过
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: 挂机
+        env:
+          IM_BENCH_WIPE: "1"
+          HOURS: ${{ inputs.hours }}
+          # 每秒 10 条消息、1 次搜索，10 秒一份文件，10 个人每分钟用一次 AI；im-worker 每 20 秒一张图片
+          SEND_EVERY: "100"
+          SEARCH_EVERY: "1000"
+          FILE_EVERY: "10000"
+          NOTICE_EVERY: "60"
+          AI_USERS: "10"
+          AI_PAUSE: "60"
+          WORK_EVERY: "20"
+        run: |
+          [[ $HOURS =~ ^[1-5]$ ]] || { echo "小时数只能是 1 到 5" >&2; exit 1; }
+          bash tools/bench/mixed.sh "$RUNNER_TEMP/bench" "$((HOURS * 3600))" | tee "$RUNNER_TEMP/result.md" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 结果另写成注释
+        if: always()
+        run: bash tools/bench/annotate.sh "$RUNNER_TEMP/result.md"
+
+      - name: 失败时显示服务端日志
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP"/bench/*.log | cut -c1-1000
+
+      - name: 每分钟的用量，要看细的时候用
+        if: always()
+        run: cat "$RUNNER_TEMP/bench/samples"
