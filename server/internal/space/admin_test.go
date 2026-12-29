@@ -216,9 +216,9 @@ func TestNames(t *testing.T) {
 	dept, mine := e.spaceID(t, wang, dept3), e.spaceID(t, wang, personal)
 	got, err := e.svc.Names(context.Background(), []int64{sp.ID, dept, mine, 99999})
 	if err != nil || len(got) != 3 || got[sp.ID] != "项目周会群空间" || !strings.HasSuffix(got[dept], "空间") || !strings.HasSuffix(got[mine], "的个人空间") {
-		t.Errorf("空间名称 = %q，%v", got, err)
+		t.Errorf("空间名称 = %v，%v", got, err)
 	}
 	if got, err := e.svc.Names(context.Background(), nil); err != nil || len(got) != 0 {
-		t.Errorf("没有空间时 = %q，%v", got, err)
+		t.Errorf("没有空间时 = %v，%v", got, err)
 	}
 }

@@ -37,7 +37,7 @@ func TestSplit(t *testing.T) {
 		{"空的", " \n\f \f", false, nil},
 	} {
 		if got := split(c.text, c.sheet); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s = %q", c.name, got)
+			t.Errorf("%s = %+v", c.name, got)
 		}
 	}
 	// 表格、英文、句号后面的重叠：每段首尾的数字和单词都是完整的，不过长，也不漏
@@ -85,7 +85,7 @@ func TestSplit(t *testing.T) {
 	english.Reset()
 	english.WriteString(strings.Repeat("word ", 90) + "end. " + strings.Repeat("next ", 60))
 	if got := split(english.String(), false); len(got) != 2 || !strings.HasSuffix(got[0].Text, "end.") {
-		t.Errorf("英文句子 = %q", got)
+		t.Errorf("英文句子 = %+v", got)
 	}
 	start := time.Now()
 	if n := len(split(strings.Repeat(",", 1<<20), false)); n < 2000 || time.Since(start) > 10*time.Second {
