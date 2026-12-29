@@ -28,11 +28,11 @@ describe('登录页', () => {
     w.unmount()
   })
 
-  it('介绍不说“不出内网”“不连公网”：管理员可以开公网模型', () => {
+  it('介绍不说“留在内网”“不出内网”“不连公网”：管理员可以开公网模型', () => {
     const w = mount(LoginPage, { props: { client: fakeClient() } })
     const text = w.get('aside').text()
     expect(text).toContain('数据存在单位内网')
-    expect(text).not.toMatch(/不出内网|公网/)
+    expect(text).not.toMatch(/留在内网|不出内网|公网|只存在/)
     w.unmount()
   })
 

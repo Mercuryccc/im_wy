@@ -230,8 +230,8 @@ onMounted(() => {
 <template>
   <AuthFrame
     :client="client"
-    title="沟通和协同，全部留在内网"
-    desc="单聊、群聊、文件、公告和工作台应用在一个地方完成。聊天记录和文件只存在单位自己的服务器上。"
+    title="单位自己的沟通和协同平台"
+    desc="单聊、群聊、文件、公告和工作台应用在一个地方完成。聊天记录和文件都存在单位自己的服务器上。"
   >
     <template #hero>
       <ul class="feat">

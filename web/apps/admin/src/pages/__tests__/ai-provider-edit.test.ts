@@ -37,6 +37,8 @@ describe('添加', () => {
     on(`POST ${LIST}`, (req: AIProviderCreateRequest) => provider(req))
     await open(ModelsPage)
     await click('button', '添加提供方')
+    expect(form().querySelectorAll('.is-required')).toHaveLength(3)
+    expect(form().querySelectorAll('.is-required:not(.asterisk-right)')).toHaveLength(0) // 必填星号和别的表单一样在右边
     await click('.el-drawer button', '添加')
     for (const text of ['请填写名称', '请填写接口地址', '请填写可用模型']) await shows(text)
     expect(sent(`POST ${LIST}`)).toHaveLength(0)

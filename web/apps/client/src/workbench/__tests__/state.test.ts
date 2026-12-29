@@ -89,6 +89,16 @@ describe('工作台的数据', () => {
     expect(state.apps.value.status).toBe('ready')
   })
 
+  it('降级时才第一次打开：取不到；恢复以后自动取一次', async () => {
+    for (const f of [h.apps, h.notices, h.spaces, h.recent]) f.mockRejectedValueOnce(new Error('连不上'))
+    await enter('degraded')
+    const status = () => [state.apps, state.notices, state.files].map((c) => c.value.status)
+    expect(status()).toEqual(['failed', 'failed', 'failed'])
+    session.connection.value = 'online'
+    await settle()
+    expect([status(), calls()]).toEqual([['ready', 'ready', 'ready'], [2, 2, 2, 2]])
+  })
+
   it('刷新失败时保留已经显示的内容', async () => {
     await enter()
     h.apps.mockRejectedValue(new Error('500'))

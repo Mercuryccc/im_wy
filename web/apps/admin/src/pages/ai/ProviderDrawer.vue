@@ -138,6 +138,7 @@ async function save(): Promise<void> {
     <el-form
       v-loading="loading"
       label-position="top"
+      require-asterisk-position="right"
       :inert="loading || saving || undefined"
       @submit.prevent
     >
