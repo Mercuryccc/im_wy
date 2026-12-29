@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/file"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 const maxBodyBytes = 1 << 20 // 请求体上限
@@ -22,6 +24,7 @@ type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
 	actor        func(*gin.Context) Actor
+	rl           *ratelimit.Limiter
 }
 
 // Actor 是发起操作的人、他用的终端、来源 IP 和他连的服务器地址（写进卡片的“查看全文”）。
@@ -41,26 +44,32 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, principal func(*gin.
 	}}
 }
 
+// SetLimiter 接上按 Redis 计数的并发限制；不设时不限制。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
+const writeConcurrency = 6 // 每人同时进行的写请求：每个占一条数据库连接，同一条公告、同一人的草稿还要排队
+
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/notices", h.requireLogin)
+	w := g.Group("", h.rl.ConcurrentBy("notice.write", writeConcurrency, time.Minute, func(c *gin.Context) string { return strconv.FormatInt(h.actor(c).UserID, 10) }))
 	g.GET("/compose-options", h.do(h.composeOptions))
 	g.POST("/scope-count", h.do(h.scopeCount))
 	g.GET("", h.do(h.list))
-	g.POST("", h.do(h.publish))
+	w.POST("", h.do(h.publish))
 	g.GET("/published", h.do(h.published))
 	g.GET("/:notice_id", h.do(h.notice))
 	g.GET("/:notice_id/stats", h.do(h.stats))
 	g.GET("/:notice_id/recipients", h.do(h.recipients))
-	g.POST("/:notice_id/remind", h.do(h.remind))
-	g.POST("/:notice_id/recall", h.do(h.recall))
-	g.POST("/:notice_id/read", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, false) }))
-	g.POST("/:notice_id/ack", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, true) }))
+	w.POST("/:notice_id/remind", h.do(h.remind))
+	w.POST("/:notice_id/recall", h.do(h.recall))
+	w.POST("/:notice_id/read", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, false) }))
+	w.POST("/:notice_id/ack", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, true) }))
 	g.GET("/drafts", h.do(h.drafts))
-	g.POST("/drafts", h.do(h.createDraft))
+	w.POST("/drafts", h.do(h.createDraft))
 	g.GET("/drafts/:draft_id", h.do(h.draft))
-	g.PUT("/drafts/:draft_id", h.do(h.updateDraft))
-	g.DELETE("/drafts/:draft_id", h.do(h.deleteDraft))
+	w.PUT("/drafts/:draft_id", h.do(h.updateDraft))
+	w.DELETE("/drafts/:draft_id", h.do(h.deleteDraft))
 }
 
 // do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。

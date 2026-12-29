@@ -164,9 +164,12 @@ func TestIntegrationAdminWipeOffline(t *testing.T) {
 	if f := other.request(protocol.FrameAuth, protocol.WSAuthRequest{Token: "at_x", DeviceID: l.DeviceID, ClientVersion: "1.0.0"}); errCode(f) != protocol.CodeUnauthorized {
 		t.Errorf("别的令牌 = %+v", f)
 	}
+	req := loginReq("IT0002", samplePassword, protocol.PlatformWindows) // 别人带着这个设备 ID 登录
+	req.Device.ID = l.DeviceID
+	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/login", "", "", req), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 	adminLocked(s, func() {
 		if w := s.adminDB().wiped[l.DeviceID]; w.status != protocol.AdminWipePending {
-			t.Errorf("别的令牌以后 = %+v", w)
+			t.Errorf("别的令牌、别的账号以后 = %+v", w)
 		}
 	})
 
@@ -187,7 +190,7 @@ func TestIntegrationAdminWipeOffline(t *testing.T) {
 	}
 	c.expectClose(websocket.StatusCode(protocol.WSCloseKicked))
 
-	req := loginReq("IT0019", samplePassword, protocol.PlatformWindows)
+	req = loginReq("IT0019", samplePassword, protocol.PlatformWindows)
 	req.Device.ID = l.DeviceID
 	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/login", "", "", req), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 	if again := login(t, srv, "IT0019", protocol.PlatformWindows); again.DeviceID == l.DeviceID { // 不带设备 ID 登录得到新的

@@ -465,6 +465,10 @@ func TestFileDownloadTicket(t *testing.T) {
 		http.StatusForbidden, protocol.CodeFileDownloadTicketInvalid)
 	fileErr(t, fileRaw(t, srv, http.MethodGet, "/api/v1/files/5202/download", "", nil, nil), http.StatusUnauthorized, protocol.CodeUnauthorized)
 
+	tk = ticket(5202)
+	call(t, srv, http.MethodPost, "/api/v1/auth/logout", wq, "", nil)
+	fileErr(t, fileRaw(t, srv, http.MethodGet, tk.URL, "", nil, nil), http.StatusForbidden, protocol.CodeFileDownloadTicketInvalid)
+
 	ln := login(t, srv, "IT0002", protocol.PlatformWeb).AccessToken
 	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/files/5202/download-ticket", ln, "", nil), http.StatusNotFound, protocol.CodeNotFound)
 	ly := login(t, srv, "IT0031", protocol.PlatformWeb).AccessToken // 必须先改密

@@ -17,7 +17,7 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
-	"im/server/internal/ratelimit"
+	"im/server/internal/ratelimit/ratelimittest"
 )
 
 // mkdir 经接口新建目录，返回 ID。
@@ -220,37 +220,13 @@ func TestAccessors(t *testing.T) {
 	}
 }
 
-// slots 按 name 和 subject 数同时进行的，和 kv 里的一样，只是在内存里。
-type slots struct {
-	mu   sync.Mutex
-	held map[string]int
-}
-
-func (s *slots) Acquire(_ context.Context, name, subject string, limit int, _ time.Duration, _ time.Time) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := name + " " + subject
-	if s.held[k] >= limit {
-		return "", false, nil
-	}
-	s.held[k]++
-	return k, true, nil
-}
-
-func (s *slots) Release(_ context.Context, _, _, token string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.held[token]--
-	return nil
-}
-
 // 一个人同时发很多写请求：只有 6 个在等空间的锁，其余马上拒绝，占不满数据库连接，别人照常用。
 func TestWriteConcurrency(t *testing.T) {
 	e := newEnv(t)
 	sp := e.spaceID(t, wang, dept3)
 	r := gin.New()
 	h := NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) int64 { id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64); return id })
-	h.SetLimiter(ratelimit.New(allowed{"space.writes " + strconv.Itoa(wang): 1000, "space.writes " + strconv.Itoa(li): 1000}, &slots{held: map[string]int{}}, nil))
+	h.SetLimiter(ratelimittest.New())
 	h.Register(r)
 	e.h = r
 	e.conn.SetMaxOpenConns(10)

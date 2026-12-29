@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -195,6 +196,7 @@ func TestDownload(t *testing.T) {
 		t.Fatalf("不是成员 = %d", w.Code)
 	}
 
+	e.signIn(t, 1)
 	// 票据：免登录、只能用一次、只能下载签发时的文件
 	var tk protocol.FileDownloadTicketResponse
 	w = do(t, h, "POST", url+"/download-ticket", nil, map[string]string{"X-User": "1"})
@@ -211,6 +213,27 @@ func TestDownload(t *testing.T) {
 	_ = json.Unmarshal(do(t, h, "POST", url+"/download-ticket", nil, nil).Body.Bytes(), &tk)
 	if w = do(t, h, "GET", "/api/v1/files/"+strconv.FormatInt(id+1, 10)+"/download?ticket="+tk.Ticket, nil, noLogin); w.Code != 403 {
 		t.Fatalf("别的文件用这个票据 = %d", w.Code)
+	}
+
+	// 签发以后那次登录结束了、账号停用了，票据作废；恢复了也不能再用
+	for _, c := range []struct{ name, end, back string }{
+		{"下线", "UPDATE sessions SET revoked_at = expires_at", "UPDATE sessions SET revoked_at = NULL"},
+		{"登录过期", "UPDATE sessions SET expires_at = created_at", "UPDATE sessions SET expires_at = '2100-01-01'"},
+		{"账号停用", "UPDATE users SET status = 'disabled'", "UPDATE users SET status = 'active'"},
+	} {
+		_ = json.Unmarshal(do(t, h, "POST", url+"/download-ticket", nil, nil).Body.Bytes(), &tk)
+		e.exec(t, c.end)
+		if w = do(t, h, "GET", tk.URL, nil, noLogin); w.Code != 403 || !strings.Contains(w.Body.String(), "download_ticket_invalid") {
+			t.Errorf("%s以后 = %d %.200s", c.name, w.Code, w.Body)
+		}
+		e.exec(t, c.back)
+		if w = do(t, h, "GET", tk.URL, nil, noLogin); w.Code != 403 {
+			t.Errorf("%s又恢复以后 = %d", c.name, w.Code)
+		}
+	}
+	_ = json.Unmarshal(do(t, h, "POST", url+"/download-ticket", nil, nil).Body.Bytes(), &tk)
+	if w = do(t, h, "GET", tk.URL, nil, noLogin); w.Code != 200 {
+		t.Errorf("还登录着 = %d", w.Code)
 	}
 
 	// 撤回后谁都不能下载，原本有权访问的人得到 410
