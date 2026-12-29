@@ -108,7 +108,7 @@ func TestNoticeDocuments(t *testing.T) {
 	if err := e.in.loadNotices(ctx, bt, want, ids); err != nil {
 		t.Fatal(err)
 	}
-	if len(bt.errs) != 5 || bt.errs[4] == nil || !slices.Equal(ids, []int64{a, b, half}) || len(bt.docs) != 3 { // b 有两个任务
+	if len(bt.errs) != 5 || bt.errs[4] == nil || !slices.Equal(ids, []int64{a, b, half}) || len(bt.docs) != 2 || !slices.Equal(bt.owner[1], []int{1, 2}) { // b 有两个任务，只写一次
 		t.Fatalf("错误 %v，公告 %v，%d 份文档", bt.errs, ids, len(bt.docs))
 	}
 	body := bt.docs[0].body.(obj)

@@ -218,7 +218,7 @@ func TestScanCursor(t *testing.T) {
 	step("恢复了", 0, again, 1)
 
 	down.Store(true)
-	s.sawAt, s.scanTime = time.Time{}, time.Nanosecond
+	s.sawAt, s.scanTime = time.Time{}, -1 // 一开始就到了时间
 	step("扫描太久", 0, "search_too_broadmap[suggest:[sender_id time]]", 1)
 	s.scanTime = scanTime
 	leave := s.scans.enter(t.Context(), 1, 0)

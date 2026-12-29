@@ -309,6 +309,26 @@ describe('搜索页', () => {
     expect(wrapper.find('[role="option"]').exists()).toBe(false)
   })
 
+  it('搜索出错：点“重试”、在关键词框里按回车都再搜一次；输入法选字按的回车不算', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(snap({ messages: bucket<SearchMessageHit>([], { status: 'failed', error: '网络开小差了' }) }))
+    await flushPromises()
+    const calls = () => fake.searcher.search.mock.calls.length
+    const before = calls()
+    await wrapper.findAll('.note .btn').find((b) => b.text() === '重试')!.trigger('click')
+    expect([calls(), fake.searcher.search.mock.lastCall![0]]).toEqual([before + 1, expect.objectContaining({ keyword: KW })])
+    const input = wrapper.get('.sqi input')
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(calls()).toBe(before + 1)
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(calls()).toBe(before + 2)
+    // 再搜也一样的不给重试
+    emit(snap({ messages: bucket<SearchMessageHit>([], { status: 'too-broad' }) }))
+    await flushPromises()
+    expect(wrapper.find('.note .btn').exists()).toBe(false)
+  })
+
   it('文件页签：聊天文件、文件库文件分组显示，带正文里的命中片段', async () => {
     searchKeyword.value = KW
     const wrapper = mountPane()
@@ -464,6 +484,13 @@ describe('搜索页', () => {
     const wrapper = mountPane()
     await wrapper.find('select').setValue('custom')
     const dates = wrapper.findAll('input[type="date"]')
+    // 没填的显示名称，说明和日期框在一起；点进去、填好以后照浏览器的显示
+    const names = () => wrapper.findAll('.sqr .ph').map((p) => p.text())
+    expect([names(), wrapper.get('.sqr .sq-dh').text()]).toEqual([['起始日期', '截止日期'], '两个日期都不填就是全部时间'])
+    await dates[0]!.trigger('focus')
+    expect(names()).toEqual(['截止日期'])
+    await dates[0]!.trigger('blur')
+    expect(names()).toEqual(['起始日期', '截止日期'])
     await dates[0]!.setValue('2026-12-20')
     await dates[1]!.setValue('2026-12-01')
     // 只填了起始日期时搜了一次；截止日期一填变成起始晚于截止，就不再搜
@@ -471,6 +498,7 @@ describe('搜索页', () => {
     const calls = fake.searcher.search.mock.calls.length
     expect(fake.searcher.cancel).toHaveBeenCalled()
     expect(wrapper.find('.sqb').text()).toContain('时间范围不对')
+    expect(names()).toEqual([])
     expect(wrapper.find('.sq-dh').text()).toBe('日期不对，或者起始日期晚于截止日期')
     expect(fake.searcher.search.mock.calls.length).toBe(calls)
 

@@ -227,8 +227,12 @@ describe('通讯录', () => {
     expect(titles()).toContainEqual(['赵磊', '部门主任'])
     expect(team('钱进')).toEqual(['副主任', '信息技术部'])
     deptId.value = 32
+    const heads = () => wrapper.findAll('.ct thead th').map((h) => h.text())
+    expect(heads()).toContain('小组')
     query.value = '赵磊'
     await flushPromises()
+    // 搜索时这一列是所在部门
+    expect([heads().includes('部门'), heads().includes('小组')]).toEqual([true, false])
     expect(titles()).toEqual([['赵磊', '部门主任']])
   })
 
@@ -279,6 +283,12 @@ describe('通讯录', () => {
     await pick(wrapper, '王强')
     expect(wrapper.get('.info.pf h3 .tg').text()).toBe('我')
     expect(wrapper.findAll('.hact .btn').map((b) => b.text().trim())).toEqual(['我的资料'])
+    // 自己的群不叫共同群组，也不用说明字段为什么看不到
+    const card = () => ['我的群组', '共同群组', '看不到的字段'].filter((t) => wrapper.get('.info.pf').text().includes(t))
+    expect(card()).toEqual(['我的群组'])
+    await pick(wrapper, '李娜')
+    expect(card()).toEqual(['共同群组', '看不到的字段'])
+    await pick(wrapper, '王强')
     await wrapper.get('.hact .btn').trigger('click')
     expect(view.value).toBe('settings')
   })

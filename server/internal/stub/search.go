@@ -257,9 +257,12 @@ func (t searchText) spans(terms [][]rune) ([][2]int, int) {
 	return merged, len(all)
 }
 
-// mark 返回 raw[from:to]，命中处用 SearchHighlightStart、SearchHighlightEnd 标出。
+// mark 返回 raw[from:to]，命中处用 SearchHighlightStart、SearchHighlightEnd 标出，前后截掉了的加“…”。
 func (t searchText) mark(spans [][2]int, from, to int) string {
 	var b strings.Builder
+	if from > 0 {
+		b.WriteString("…")
+	}
 	pos := from
 	for _, sp := range spans {
 		s, e := max(sp[0], pos), min(sp[1], to)
@@ -273,6 +276,9 @@ func (t searchText) mark(spans [][2]int, from, to int) string {
 		pos = e
 	}
 	b.WriteString(string(t.raw[pos:to]))
+	if to < len(t.raw) {
+		b.WriteString("…")
+	}
 	return b.String()
 }
 

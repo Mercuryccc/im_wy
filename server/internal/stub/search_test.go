@@ -213,8 +213,8 @@ func TestSearchHighlightFragments(t *testing.T) {
 		t.Fatalf("spans = %v", spans)
 	}
 	frags := text.fragments(spans, searchMaxFrags)
-	if len(frags) != 2 || !strings.HasPrefix(frags[0], strings.Repeat("甲", searchSnippetLead)+searchMark("关键")) ||
-		!strings.HasSuffix(frags[1], searchMark("关键")+"丙") || len([]rune(frags[0])) != searchSnippetLen+2 {
+	if len(frags) != 2 || !strings.HasPrefix(frags[0], "…"+strings.Repeat("甲", searchSnippetLead)+searchMark("关键")) ||
+		!strings.HasSuffix(frags[1], searchMark("关键")+"丙") || len([]rune(frags[0])) != searchSnippetLen+4 || !strings.HasSuffix(frags[0], "乙…") {
 		t.Fatalf("fragments = %q", frags)
 	}
 	// 原文里的标记字符已去掉；大小写不敏感。

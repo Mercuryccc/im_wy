@@ -315,6 +315,7 @@ export async function downloadFile(file: { id: number; name: string; size: numbe
     toast('文件还没有上传，不能下载', 'warn')
     return false
   }
+  file = { ...file, name: plainName(file.name) }
   try {
     const { downloads, pickSave } = desktopHooks
     if (downloads && pickSave) {

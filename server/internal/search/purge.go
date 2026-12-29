@@ -123,7 +123,7 @@ func loadGone(b *batch) {
 			continue
 		}
 		for _, id := range j.IDs {
-			b.add(i, document{family: files, id: strconv.FormatInt(id, 10), version: deleteVersion})
+			b.add(document{family: files, id: strconv.FormatInt(id, 10), version: deleteVersion}, i)
 		}
 	}
 }

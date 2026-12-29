@@ -96,7 +96,7 @@ func TestDisableUserSSO(t *testing.T) {
 	e.exec(t, `INSERT INTO sso_sessions (id, token_hash, user_id, via, created_at, auth_at, expires_at, last_seen_at, apps)
 		VALUES (REPEAT('a', 16), REPEAT('b', 32), ?, 'password', ?, ?, ?, ?, JSON_ARRAY(JSON_OBJECT('app_id', ?)))`, li, t0, t0, t0.Add(time.Hour), t0, app)
 	want(t, "禁用", e.call(t, root, "POST", fmt.Sprint("/users/", li, "/disable"), nil, nil), "200")
-	if got := e.row(t, "SELECT GROUP_CONCAT(kind) FROM outbox"); got != "sso.logout_notify" {
+	if got := e.row(t, "SELECT GROUP_CONCAT(kind) FROM outbox"); got != sso.NoticeKind(app).Name {
 		t.Errorf("退出通知 = %s", got)
 	}
 	i := slices.IndexFunc(e.audits, func(a auth.AuditEntry) bool { return a.Action == "sso.logout" })

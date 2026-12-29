@@ -951,7 +951,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
           :src="avatarDraft.url"
           alt="新头像预览"
         >
-        <p>图片已从中间裁成正方形，缩放到 256 × 256 像素。所有人看到的头像都会更新。</p>
+        <p>图片已从中间裁成正方形。所有人看到的头像都会更新。</p>
       </div>
     </ImDialog>
   </main>

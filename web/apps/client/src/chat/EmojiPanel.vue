@@ -303,10 +303,12 @@ function onFiles(e: Event): void {
 </template>
 
 <style scoped>
-/* 宽 320：表情页 8 列，收藏页 5 列；两页内容区同高，切换时面板不跳 */
+/* 宽 320：表情页 8 列，收藏页 5 列；两页一样高，切换时面板不跳（浮层不会因为内容变高重新定位） */
 .emoji-panel {
   position: relative;
   width: 320px;
+  height: 256px;
+  box-sizing: border-box;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -316,7 +318,8 @@ function onFiles(e: Event): void {
   align-self: flex-start;
 }
 .ep-body {
-  height: 200px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 .emo-grid {
