@@ -21,8 +21,7 @@ const StatusClientGone = 499
 // 不用再写响应，也不用记 ERROR。处理请求出了错、准备回 500 时先调它；有状态和错误码的业务错误照常回，不用调。
 //
 // 请求体到时间没收完，是我们断开的，net/http 一样会取消请求，所以过了期限的都不算。请求体早就收完、处理到期限以后对方才断开的分不出来，
-// 也不算，很少见。不能为了分清这两种去包装 c.Request.Body：net/http 写响应头时按它的类型决定要不要先收剩下的内容（Go 1.25），
-// 换了类型，带 Expect: 100-continue 的客户端就等不到答复。
+// 也不算，很少见，不值得为它包装 c.Request.Body。
 func ClientGone(c *gin.Context, err error) bool {
 	if !errors.Is(c.Request.Context().Err(), context.Canceled) {
 		return false
