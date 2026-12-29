@@ -1333,19 +1333,23 @@ const messagesByIDs = `-- name: MessagesByIDs :many
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
        recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
-WHERE conv_id = ? AND id IN (/*SLICE:ids*/?)
+WHERE conv_id = ? AND seq > ? AND seq <= ? AND id IN (/*SLICE:ids*/?)
 ORDER BY seq
 `
 
 type MessagesByIDsParams struct {
-	ConvID int64
-	Ids    [][]byte
+	ConvID  int64
+	FromSeq int64
+	UptoSeq int64
+	Ids     [][]byte
 }
 
 func (q *Queries) MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([]Message, error) {
 	query := messagesByIDs
 	var queryParams []interface{}
 	queryParams = append(queryParams, arg.ConvID)
+	queryParams = append(queryParams, arg.FromSeq)
+	queryParams = append(queryParams, arg.UptoSeq)
 	if len(arg.Ids) > 0 {
 		for _, v := range arg.Ids {
 			queryParams = append(queryParams, v)

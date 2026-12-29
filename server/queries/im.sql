@@ -90,7 +90,7 @@ LIMIT ?;
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
        recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
-WHERE conv_id = sqlc.arg(conv_id) AND id IN (sqlc.slice(ids))
+WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(from_seq) AND seq <= sqlc.arg(upto_seq) AND id IN (sqlc.slice(ids))
 ORDER BY seq;
 
 -- name: TextsBefore :many
