@@ -56,16 +56,19 @@ describe('取回的图片太大', () => {
     expect([await large('a'), await large('b'), await large('c')]).toEqual([false, true, true])
   })
 
-  it('JPEG 量的是去掉 EXIF 标记的副本，量完就释放；显示的仍是原文件', async () => {
-    const jpeg = '\xff\xd8\xff\xe1\0\x10Exif\0\0MM' + '\xff\xe1\0\x10Exif\0\xffMM' + 'EExif\0Z' + 'Exif 不是标记'.slice(0, 5)
+  it('JPEG：显示的不带附加的图、留着 EXIF；量的两样都去掉，量完就释放；原文件不动', async () => {
+    const mpf = '\xff\xe2\0\x10MPF\0MM'
+    const jpeg = '\xff\xd8\xff\xe1\0\x10Exif\0\0MM' + mpf + '\xff\xff\xe2\0\x10MPF\0II' + '\xff\xe1\0\x10Exif\0\xffMM' + 'EExif\0Z' + 'MPF\0' + 'Exif 不是标记'.slice(0, 5)
     const file = new Blob([bytes(jpeg)])
     imageFetchers.original = async () => file
     let measured = ''
     imageFetchers.measure = async (url) => ((measured = url), { width: 8000, height: 8000 })
     const entry = await load('original', 5)
-    const copy = String.fromCharCode(...new Uint8Array(await blobs.get(measured)!.arrayBuffer()))
-    expect(copy).toBe(jpeg.replaceAll('Exif\0', '\0xif\0'))
-    expect([measured === entry.url, blobs.get(entry.url!) === file, revoked.mock.calls]).toEqual([false, true, [[measured]]])
+    const read = async (blob: Blob) => String.fromCharCode(...new Uint8Array(await blob.arrayBuffer()))
+    const shown = jpeg.replaceAll('\x10MPF\0', '\x10\0PF\0')
+    expect(await read(blobs.get(entry.url!)!)).toBe(shown)
+    expect(await read(blobs.get(measured)!)).toBe(shown.replaceAll('Exif\0', '\0xif\0'))
+    expect([await read(file), measured === entry.url, revoked.mock.calls]).toEqual([jpeg, false, [[measured]]])
     expect(stickerTooLarge(entry)).toBe(true)
   })
 
@@ -79,6 +82,14 @@ describe('取回的图片太大', () => {
     }
     expect(got).toEqual([false, false, false, false, false, false, true, true, true])
     expect(imageFetchers.measure).toHaveBeenCalledTimes(6)
+  })
+
+  it('不是 JPEG 的，显示的就是原文件；宽高读到一半出错算读不出', async () => {
+    const file = new Blob([bytes(GIF + '\xff\xe2\0\x10MPF\0')])
+    imageFetchers.original = async () => file
+    imageFetchers.measure = () => Promise.reject(new Error('出错'))
+    const entry = await load('original', 6)
+    expect([blobs.get(entry.url!) === file, entry.size]).toEqual([true, undefined])
   })
 
   it('宽高由浏览器来读，Image 不放进页面；打不开的读不出来', async () => {

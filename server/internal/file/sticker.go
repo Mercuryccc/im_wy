@@ -74,7 +74,7 @@ func (s *Service) AddSticker(ctx context.Context, userID, fileID int64) (_ *prot
 		return nil, false, fail(http.StatusRequestEntityTooLarge, protocol.CodeFileTooLarge, "表情图片不能超过 1 MB",
 			map[string]any{"max_size": protocol.StickerMaxBytes})
 	}
-	w, h, err := s.imageSize(f)
+	w, h, err := s.stickerSize(f, "file_id")
 	if err != nil {
 		return nil, false, err
 	}
@@ -128,6 +128,19 @@ func (s *Service) AddSticker(ctx context.Context, userID, fileID int64) (_ *prot
 	return nil, false, errors.New("file: 刚加入的收藏表情不见了") // 同时被另一个终端删了
 }
 
+// stickerSize 读出表情图片的宽高，读不出来、太大时返回错误，field 是请求里的字段名。
+func (s *Service) stickerSize(f db.GetFileRow, field string) (w, h int, err error) {
+	w, h, err = s.imageSize(f)
+	var e *Error
+	switch {
+	case errors.As(err, &e):
+		return 0, 0, invalid(field, "not_image")
+	case err == nil && max(w, h) > protocol.StickerMaxEdge:
+		return 0, 0, invalid(field, "too_large_dimensions")
+	}
+	return w, h, err
+}
+
 // imageSize 从图片开头的 1 MB 里读出宽高，JPEG 按 EXIF 方向转正（和缩略图、显示的方向一致）；读不出来时按格式不对处理。
 func (s *Service) imageSize(f db.GetFileRow) (int, int, error) {
 	r, err := s.disk.OpenBlob(BlobID(f.BlobID), f.DekWrapped, f.Size)
@@ -142,6 +155,13 @@ func (s *Service) imageSize(f db.GetFileRow) (int, int, error) {
 	if w, h, ok := webpSize(buf.Bytes()); ok {
 		return w, h, nil
 	}
+	if bytes.HasPrefix(buf.Bytes(), []byte("GIF8")) {
+		w, h, ok := gifSize(buf.Bytes())
+		if !ok {
+			return 0, 0, invalid("file_id", "not_image")
+		}
+		return w, h, nil
+	}
 	turned := orientation(buf.Bytes()) >= 5
 	cfg, _, err := image.DecodeConfig(&buf)
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
@@ -151,6 +171,44 @@ func (s *Service) imageSize(f db.GetFileRow) (int, int, error) {
 		return cfg.Height, cfg.Width, nil
 	}
 	return cfg.Width, cfg.Height, nil
+}
+
+// gifLoops 是写循环次数的扩展。浏览器把名称后面的第一段一律当成次数跳过，长度为 0 也不算扩展结束。
+var gifLoops = []string{"NETSCAPE2.0", "ANIMEXTS1.0"}
+
+// gifSize 读 GIF 的宽高：第一帧伸到画布外面时浏览器会把画布撑大，标准库只给画布的大小，所以取两者里大的。
+// 块和块之间多出来的字节跳过，和浏览器一样。没有图像时返回 false。
+func gifSize(b []byte) (w, h int, ok bool) {
+	if len(b) < 13 {
+		return 0, 0, false
+	}
+	at := func(i int) int { return int(binary.LittleEndian.Uint16(b[i:])) }
+	w, h = at(6), at(8)
+	i := 13
+	if b[10]&0x80 != 0 { // 全局颜色表
+		i += 3 << (b[10]&7 + 1)
+	}
+	for i < len(b) {
+		switch b[i] {
+		case 0x21: // 扩展：标签，然后是各段“长度加内容”，长度为 0 时结束
+			if i += 2; i+12 < len(b) && b[i-1] == 0xFF && b[i] == 11 && slices.Contains(gifLoops, string(b[i+1:i+12])) {
+				i += 12
+				i += int(b[i]) + 1
+			}
+			for ; i < len(b) && b[i] != 0; i += int(b[i]) + 1 {
+			}
+		case 0x2C: // 图像：左、上、宽、高
+			if i+9 > len(b) {
+				return 0, 0, false
+			}
+			w, h = max(w, at(i+1)+at(i+5)), max(h, at(i+3)+at(i+7))
+			return w, h, w > 0 && h > 0
+		case 0x3B: // 结束
+			return 0, 0, false
+		}
+		i++
+	}
+	return 0, 0, false
 }
 
 // webpSize 从 WebP 文件头读出宽高（RIFF 容器里的 VP8X、VP8 或 VP8L 块），标准库没有 WebP 解码器。

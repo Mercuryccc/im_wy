@@ -51,7 +51,7 @@ func TestSysadminCannotReadMessages(t *testing.T) {
 	login, who := func(*gin.Context) {}, func(*gin.Context) int64 { return user }
 	r := gin.New()
 	im.NewHandler(e.im, login, who).Register(r)
-	file.NewHandler(file.New(file.Config{DB: e.conn, Disk: disk, Settings: settings.New(e.conn)}), login, func(*gin.Context) (int64, string) { return user, "dv" }).Register(r)
+	file.NewHandler(file.New(file.Config{DB: e.conn, Disk: disk, Settings: settings.New(e.conn)}), login, func(*gin.Context) (int64, string, []byte) { return user, "dv", nil }).Register(r)
 	search.NewHandler(search.NewService(e.conn, nil, im.NewStore(e.conn), nil), login, who).Register(r)
 	do := func(u int64, method, path string, body any) (int, string) {
 		t.Helper()

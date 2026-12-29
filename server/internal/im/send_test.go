@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/file"
 	"im/server/internal/gateway"
 	"im/server/internal/kv"
 	"im/server/internal/mysql/mysqltest"
@@ -97,6 +98,7 @@ type sendEnv struct {
 	svc  *Service
 	push *fakePusher
 	dir  fakeDir
+	disk *file.Disk // withFiles 填
 }
 
 func newSendEnv(t *testing.T) *sendEnv {
