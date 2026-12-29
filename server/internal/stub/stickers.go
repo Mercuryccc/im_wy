@@ -74,7 +74,7 @@ func stickerImageSize(name string, data []byte) (int, int, bool) {
 		return stickerWebPSize(data)
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 { // GIF 第一帧比画布大的看不出来，正式服务端会看
 		return 0, 0, false
 	}
 	return cfg.Width, cfg.Height, true
@@ -160,6 +160,9 @@ func (s *Server) stickerAdd(u *user, fileID int64) (*stickerItem, bool, *apiErro
 	if f.info.Size > protocol.StickerMaxBytes {
 		return nil, false, fail(http.StatusRequestEntityTooLarge, protocol.CodeFileTooLarge, "表情图片不能超过 1 MB",
 			map[string]any{"max_size": protocol.StickerMaxBytes})
+	}
+	if max(w, h) > protocol.StickerMaxEdge {
+		return nil, false, badField("file_id", "too_large_dimensions")
 	}
 	st := s.stickerSt()
 	list := st.lists[u.id]

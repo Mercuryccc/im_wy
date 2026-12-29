@@ -12,6 +12,7 @@ vi.mock('../../im/transfers', async () => {
   const { ref } = await import('vue')
   return {
     uploadSnapshots: ref([]),
+    unfinished: {},
     cancelUpload: h.cancel,
     uploads: { check: h.check, add: h.add, get: h.get, onChange: (fn: Listener) => (h.listener = fn) },
   }

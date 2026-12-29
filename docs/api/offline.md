@@ -186,12 +186,9 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `serial` | string | 证书序列号 |
-| `user_id` | number | 证书所属用户 |
-| `device_id` | string | 证书所属设备 |
-| `revoked_at` | string | 吊销时间 |
-| `reason` | string | 见「吊销」 |
+| `serial` | string | 证书序列号；终端只按它判断，查到就拒绝对方 |
 
+- 只给序列号，按序列号排序：这份列表发给所有参与降级的终端，不受通讯录可见性限制，所以不能看出是谁、什么时候、为什么被吊销。原因和时间留在服务端的 `device_certs` 表里。
 - 列表只含还没过期（含 3 天宽限）的证书，过期的自动移出，所以列表很小，每次都给全量。
 - 用 JSON 而不是 X.509 CRL：经 HTTPS 和 WebSocket 下发，来源可信，不另外签发标准 CRL。
 
@@ -203,7 +200,7 @@
 
 ```json
 {"t": "event.push", "d": {"kind": "ca_crl", "crl_number": 42, "updated_at": "2027-01-11T03:12:00.000Z",
-  "revoked": [{"serial": "7c1e0a9b3d5f2e4c6a8b0d1f3e5a7c9b", "user_id": 233, "device_id": "dv_3MZ8…", "revoked_at": "2027-01-11T03:12:00.000Z", "reason": "account_disabled"}]}}
+  "revoked": [{"serial": "7c1e0a9b3d5f2e4c6a8b0d1f3e5a7c9b"}]}}
 ```
 
 ### event.push · ca_renew
@@ -321,7 +318,7 @@
 
 | kind | 内容 |
 | --- | --- |
-| `text` | 同 [messages.md](messages.md) 的 `text`：`text`、`mentions`、`mention_all`，可选 `quote` |
+| `text` | 同 [messages.md](messages.md) 的 `text`：`text`、`mentions`、`mention_all`，可选 `quote`。`mentions` 里的人不重复，只有群聊能带 |
 | `image` | `file`（降级文件描述）、`width`、`height`，可选 `quote` |
 | `file` | `file`（降级文件描述），可选 `quote` |
 

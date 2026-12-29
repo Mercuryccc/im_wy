@@ -159,6 +159,7 @@ func TestTextPreview(t *testing.T) {
 func TestWebPageOnlyDownloads(t *testing.T) {
 	e := newEnv(t)
 	e.svc.kv = memKV{}
+	e.signIn(t, 1)
 	h := e.router()
 	conv := e.group(t, map[int64]string{1: "active"})
 	page := []byte(`<!DOCTYPE html><script>document.title = "执行了"</script>`)

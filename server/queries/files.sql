@@ -280,3 +280,8 @@ SELECT CAST(COALESCE(SUM(size), 0) AS SIGNED) FROM blobs WHERE id IN (sqlc.slice
 
 -- name: DeleteBlobs :exec
 DELETE FROM blobs WHERE id IN (sqlc.slice(ids));
+
+-- name: SessionLive :one
+-- 会话还登录着、账号没有停用：取用下载票据时核对。
+SELECT EXISTS (SELECT 1 FROM sessions JOIN users ON users.id = sessions.user_id
+  WHERE sessions.id = ? AND sessions.revoked_at IS NULL AND sessions.expires_at > ? AND users.status = 'active') AS live;

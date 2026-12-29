@@ -553,7 +553,7 @@ Content-Type: application/json
 | 事件 | 动作 | 记录 |
 | --- | --- | --- |
 | 登录成功 | `auth.login` | `platform`、`device_id` |
-| 登录失败（含工号不存在） | `auth.login_failed` | `username`（尝试的工号）、`code`（失败原因的错误码）；不记密码 |
+| 登录失败（含工号不存在） | `auth.login_failed` | `username`（尝试的工号）、`code`（失败原因的错误码），`device_wiped` 时加 `device_id`；不记密码 |
 | 账号被锁定 | `auth.locked` | `locked_until`；还没有账号的工号另有 `username` |
 | 退出登录 | `auth.logout` | `platform`、`device_id` |
 | 修改密码 | `auth.password_changed` | `device_id` |
@@ -609,7 +609,7 @@ Content-Type: application/json
 2. **工号的大小写**：文档没写。实现：登录按原样比对，`IT0002` 与 `it0002` 是两个不同的写法，只差大小写的按工号不存在处理；建账号和注册时不区分大小写查重，所以不会出现只差大小写的两个工号（注册时返回 `username_taken`）。
 3. **内置管理员 `admin` 怎么建**：技术设计写了内置管理员只能本人改密或用 `imctl admin reset-password` 重置，没写初始账号怎么来。实现：装好后在服务器上执行 `imctl admin create`，见「内置管理员」。要定的是：初始密码要不要设有效期（现在不设）；`imctl install` 要不要在安装的最后自动执行这一步。
 4. **退出登录时访问令牌已过期**：实现：只要会话还有效（刷新令牌未过期、未吊销），也吊销这个会话，刷新令牌随之作废；接口桩只认未过期的访问令牌。
-5. **带着已被远程擦除的设备 ID 登录**：实现与接口桩相同，不论这台设备属于哪个账号都返回 `device_wiped`。
+5. **带着已被远程擦除的设备 ID 登录**：实现与接口桩相同，不论这台设备属于哪个账号都返回 `device_wiped`；只有它所属的账号登录时擦除进度才改为已送达。
 6. **部门管理员的部门已被删除**：实现：`GET /api/v1/auth/me` 不列这条角色。部门删除时是否同时撤销任命，由「组织、通讯录与可见性」定。
 7. **接口桩的待确认 1–4**（[stub.md](../stub.md#待确认)：刷新后旧访问令牌立即失效；第 5 次直接返回 `account_locked`；退出用关闭码 1000；盗用时以 4001 断开、不推 `kicked`）：实现与接口桩相同，确认后写进本文和 [ws.md](../ws.md)。
 8. **新密码能否与当前密码相同**：文档没写。实现：允许（没有对应的 `failed_rules` 规则名，不自行增加）。

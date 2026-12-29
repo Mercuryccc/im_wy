@@ -403,7 +403,8 @@ type Querier interface {
 	ListPendingUsernames(ctx context.Context) ([]string, error)
 	// 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
 	ListRegistrations(ctx context.Context, arg ListRegistrationsParams) ([]ListRegistrationsRow, error)
-	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error)
+	// 只取序列号，也不按吊销时间排：吊销列表发给所有参与降级的终端，看不出是谁、什么时候、为什么。
+	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]string, error)
 	// 群机器人（server/internal/open/robots.go）。
 	// 没删除的机器人，按添加的先后。conv_id、id 为 0 时不限。
 	ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListRobotsRow, error)
@@ -492,7 +493,8 @@ type Querier interface {
 	MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error)
 	// 今天和最近几分钟写入的消息数，不含系统消息。
 	MessageCounts(ctx context.Context, arg MessageCountsParams) (MessageCountsRow, error)
-	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
+	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。有没有文字按字节数看，和建索引时一样：
+	// 用 <> '' 比较时，只有零宽字符、控制字符的会被排序规则当成空的。
 	MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error)
 	// 这些 ID 里还在的，和各自的撤回时间；过了保留期删掉的不在里面。
 	MessageRecalls(ctx context.Context, ids [][]byte) ([]MessageRecallsRow, error)
@@ -564,6 +566,8 @@ type Querier interface {
 	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
 	// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
 	OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error)
+	// ids 是这个人的全部收藏，按新顺序以逗号分隔。
+	OrderStickers(ctx context.Context, arg OrderStickersParams) error
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
@@ -666,6 +670,8 @@ type Querier interface {
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
+	// 会话还登录着、账号没有停用：取用下载票据时核对。
+	SessionLive(ctx context.Context, arg SessionLiveParams) (bool, error)
 	SetAIProviderKey(ctx context.Context, arg SetAIProviderKeyParams) error
 	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
 	// icon 为空是删除；每次换上新的，版本号加 1。
@@ -704,7 +710,6 @@ type Querier interface {
 	SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error
 	SetSpaceQuota(ctx context.Context, arg SetSpaceQuotaParams) error
 	SetSpaceReadonly(ctx context.Context, arg SetSpaceReadonlyParams) error
-	SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error
 	SetText(ctx context.Context, arg SetTextParams) error
 	SetThumb(ctx context.Context, arg SetThumbParams) error
 	// 秒传应答过（不论对错）或直接传块后挑战作废，challenge_* 清空。
