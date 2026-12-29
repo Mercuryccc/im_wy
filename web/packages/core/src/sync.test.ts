@@ -927,6 +927,53 @@ describe('发送队列', () => {
       expect(await last()).toEqual(['mine', 'failed'])
     })
 
+    it.each([true, false])('本机时钟快，发出去了但响应丢了，断线时别人又发了：重发成功后最后一条是别人的（取得到会话对象：%s）', async (fetchable) => {
+      vi.useFakeTimers()
+      try {
+        // 服务端的时间比本机慢 60 秒
+        const list: StoredMessage[] = [msg({ conv_id: 1024, seq: 1, id: 'before', hlc: at(-120_000) })]
+        const add = (id: string, offset: number, over: Partial<StoredMessage> = {}) => (list.push(msg({ conv_id: 1024, seq: list.length + 1, id, hlc: at(offset - 60_000), ...over })), list.at(-1)!)
+        const object = () => conv({ max_seq: list.length, read_seq: 1, last_msg: list.at(-1) })
+        let lost = true
+        const { engine, fake } = makeEngine(
+          (t, d) => {
+            if (t === 'sync.convs') return { items: [object()] }
+            if (t === 'sync.msgs') return { items: list.filter((m) => m.seq! > (d!.after_seq as number)), has_more: false }
+            if (t !== 'msg.send') return {}
+            const known = list.find((m) => m.id === d!.id) ?? add(d!.id as string, 0, { sender_id: 9, content: d!.content })
+            if (lost) throw new Error('连接已关闭')
+            return known
+          },
+          { fetchConversation: async () => (fetchable ? object() : Promise.reject(new Error('取不到'))) },
+        )
+        const last = async () => {
+          const m = (await engine.getConversation(1024))?.last_msg as StoredMessage
+          return [m.id, m.seq, m.local]
+        }
+        fake.setOnline()
+        engine.start()
+        await engine.reconcile()
+        await engine.openConversation(1024) // 本机拉到了序号 1
+        const id = await engine.sendMessage(1024, 'text', { text: '我发的' })
+        await vi.advanceTimersByTimeAsync(100)
+        await engine.closeConversation()
+        add('b', 5_000)
+        await engine.reconcile()
+        expect((await last())[0]).toBe(id)
+        lost = false
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect((await engine.store.getMessage(1024, id))?.seq).toBe(2)
+        expect(await last()).toEqual(fetchable ? ['b', 3, undefined] : [id, 2, undefined])
+        const c = add('c', 10_000)
+        for (const cb of fake.pushListeners) cb({ t: 'msg.push', d: c })
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(await last()).toEqual(['c', 4, undefined])
+        engine.stop()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('上一条失败时正好又发了一条：最后一条是后发的', async () => {
       const slow = createMemorySyncStore(compareMessageOrder)
       const wait = async () => {
