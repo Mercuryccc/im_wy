@@ -321,7 +321,7 @@
 
 | kind | 内容 |
 | --- | --- |
-| `text` | 同 [messages.md](messages.md) 的 `text`：`text`、`mentions`、`mention_all`，可选 `quote` |
+| `text` | 同 [messages.md](messages.md) 的 `text`：`text`、`mentions`、`mention_all`，可选 `quote`。`mentions` 里的人不重复，只有群聊能带 |
 | `image` | `file`（降级文件描述）、`width`、`height`，可选 `quote` |
 | `file` | `file`（降级文件描述），可选 `quote` |
 
