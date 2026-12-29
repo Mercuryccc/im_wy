@@ -575,6 +575,7 @@
 | 文件 · 缩略图与正文抽取，开放平台 · 应用管理，管理后台 · 运行监控 | http/files.md、http/apps.md、offline.md | 接口不变。有分量重复扫描的普通 JPEG、各次扫描的分量数合计 × 像素太多的渐进式 JPEG、帧和画布大小不同的带透明 WebP 的缩略图记为 `failed`；同一个人 10 分钟里超过 60 张的缩略图进新的慢队列 `file.thumbnail_slow`（缩略图（大批）），`queues` 里多出这一条；应用图标扫描超过 100 次返回 `invalid_image`；名称是文本、内容是 PDF 或 Office 文件的，不再按文本抽取；占内存多的图一次只解一张，快队列里没有轮到的转到慢队列；im-worker 加内存软上限 `IM_WORKER_MEMORY_MB`，默认 4096 |
 | 收藏表情，即时通讯 · 消息内容，公告 · 正文 | http/stickers.md、messages.md、http/notices.md、stub.md | 表情图片的宽、高最大 2048 像素，加收藏、发送时超过返回 `invalid_request`（`too_large_dimensions`）；表情消息的 `width`、`height` 由服务端按图片改写。公告正文里一张表格算上跨列、跨行后超过 100 列的，去掉这张表的全部跨列、跨行 |
 | 降级模式 · 补传 | offline.md、http/files.md | 字段不变。补传的文件改成签名里的名称以后，按新的扩展名补排缩略图、预览转换和正文抽取；图片消息上传时和签名里的文件名都要是图片，接口桩改成一致 |
+| 文件上传、加密存储与下载，公告与文件库 · 文件库，账号、组织与登录，即时通讯 · 会话 | http/files.md、http/spaces.md、http/auth.md、http/convs.md | 只改说明，接口和字段不变：去掉“等其他交付项接上”这类过时的话；公告附件按能不能看公告判断；部门空间在第一次用到时建立 |
 | 降级模式 · 签名格式 | offline.md、stub.md | 签名原文的 `content.quote` 加可选的 `sender_id`（`v` 仍是 1），客户端一律要带，补传时和查到的消息不是同一个发送者就去掉引用。写明 `cert_serial` 最长 32、`mime` 最长 127 个字符、`quote.msg_id` 是 UUIDv7；原文用紧凑写法，直连接收方不收超过 2 倍长的；`rate_limited` 没有给 `retry_after` 时等 1 秒 |
 | 即时通讯 · 消息内容 | messages.md | 接口不变。写明 AI 写的内容里只有本服务器的文件库和公告地址能点（和 http/ai.md 一致） |
 | 搜索 · 消息 | http/search.md | 字段不变。结果里的 `message` 除文字外只带摘要（聊天记录、卡片、链接只有标题，Markdown 只有前 200 字，没有引用），不能当作消息存下来；接口桩一样 |

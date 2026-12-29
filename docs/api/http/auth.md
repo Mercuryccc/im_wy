@@ -1,6 +1,6 @@
 # 登录与账号接口（/api/v1/auth）
 
-**状态**：已实现（`server/internal/auth`），几处要等其他交付项接上，见「实现说明」；接口桩（`IM_STUBS=on`）仍保留，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」，使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「管理后台与审计 · 后台框架与公共组件」（后台登录与角色）、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」。
+**状态**：已实现（`server/internal/auth`），和其他模块怎么配合见「实现说明」；接口桩（`IM_STUBS=on`）仍保留，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」，使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「管理后台与审计 · 后台框架与公共组件」（后台登录与角色）、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」。
 
 - 依据：技术设计「数据模型」（users、user\_roles、devices、sessions）「通信协议 · 连接生命周期」「安全设计 · 身份认证」「安全设计 · 权限」，需求「账号来源」「即时通讯 · 多端同步」「终端特性」「管理后台规则 · 登录与终端管控」「安全 · 账号安全」，原型 Login、Register、Settings（登录设备）、MobileLogin、MobileMe、AdminDevices（登录限制与密码策略的设置项）。
 - Go 协议结构见 `server/internal/protocol/auth.go`；实现见 `server/internal/auth`，表结构见 `server/migrations`（users、user\_roles、devices、sessions、registrations）。

@@ -1,6 +1,6 @@
 # 局域网 IM 工作台
 
-单位内网专用的聊天与协同系统：单聊、群聊、文件、公告、文件库、管理后台、审计、开放平台与统一认证、AI 助手；服务器都连不上时，桌面端和手机端自动切到局域网直连。
+单位内网专用的聊天与协同系统：单聊、群聊、文件、公告、文件库、管理后台、操作日志、开放平台与统一认证、AI 助手；服务器都连不上时，桌面端和手机端自动切到局域网直连。
 
 ## 资料
 
@@ -33,15 +33,8 @@ docs/        接口文档（需求、计划、原型等内部资料不在仓库�
 首次准备：
 
 - 装 Go：版本不低于 `server/go.mod` 的 `go` 行，从 go.dev 下载；ARM64 处理器的 Windows 电脑装 `windows-arm64` 版。
-- Go 依赖和生成 TypeScript 用的 tygo 已登记在 `server/go.mod`、`server/go.sum`，在 `server/` 下运行 `go mod download` 即可。
+- Go 依赖，包括生成 TypeScript 用的 tygo、生成 SQL 代码用的 sqlc 和迁移用的 golang-migrate，都已登记在 `server/go.mod`、`server/go.sum`，在 `server/` 下运行 `go mod download` 即可。
 - 代码检查用 golangci-lint，版本和 `.github/workflows/ci.yml` 里的一致（必须是用不低于 go.mod 里 Go 版本编译的发行版）。
-- sqlc 和 golang-migrate 在第一个建表的交付项里登记，版本号按技术验证锁定的填写，提交 go.mod 和 go.sum：
-
-```bash
-go get -tool github.com/sqlc-dev/sqlc/cmd/sqlc@<版本>
-go get -tool github.com/golang-migrate/migrate/v4/cmd/migrate@<版本>
-go mod tidy
-```
 
 常用命令：
 
