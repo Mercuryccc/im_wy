@@ -467,7 +467,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 
 | 文件类型（扩展名） | kind | 处理 |
 | --- | --- | --- |
-| 图片：jpg、jpeg、png、gif、webp、bmp | `image` | 返回原图，客户端直接显示 |
+| 图片：jpg、jpeg、png、gif、webp、bmp | `image` | 返回原图，客户端直接显示。JPEG 里可能附加了别的图（例如 HDR 增益图），显示时只用主图 |
 | PDF：pdf | `pdf` | 返回原文件，客户端用 PDF.js 显示 |
 | Word、Excel、PowerPoint、WPS 文字/表格/演示：doc、docx、xls、xlsx、ppt、pptx、wps、et、dps | `office` | im-worker 经 Gotenberg 转成 PDF 后用 PDF.js 显示；超过 100 MB 不转换 |
 | 文本与代码：txt、log、md、csv、json、xml、yaml、yml、ini、conf、sql、sh、bat、ps1、py、go、java、js、ts、c、h、cpp、cs 等 | `text` | 返回前 1 MB，按纯文本显示 |
