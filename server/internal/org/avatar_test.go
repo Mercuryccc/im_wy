@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io/fs"
 	"net/http"
@@ -144,6 +145,35 @@ func TestAvatar(t *testing.T) {
 }
 
 func errOf(_, _ any, err error) error { return err }
+
+// 存下来的 JPEG 只剩主图：APP2 段开头的 MPF 标记去掉，长度、EXIF 和画面都不变；PNG 原样。
+func TestAvatarMainImage(t *testing.T) {
+	e, _ := newHTTP(t)
+	av := e.svc.avatars.(*fakeAvatars)
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, 64, 64)), nil); err != nil {
+		t.Fatal(err)
+	}
+	seg := func(marker byte, body string) string {
+		return string([]byte{0xff, marker, 0, byte(len(body) + 2)}) + body //nolint:gosec // 用例里的都很短
+	}
+	pic := func(mpf string) []byte {
+		return []byte(b.String()[:2] + seg(0xe1, "Exif\x00\x00MPF\x00") + seg(0xe2, "ICC_PROFILE\x00") + seg(0xe2, mpf+"\x00一") + seg(0xe1, "MPF\x00") + seg(0xe2, mpf+"\x00二") + b.String()[2:])
+	}
+	other := append(squarePNG(t, 64, 64), seg(0xe2, "MPF\x00")...)
+	for _, c := range []struct {
+		mime       string
+		data, want []byte
+	}{{"image/jpeg", pic("MPF"), pic("\x00PF")}, {"image/jpeg", b.Bytes(), b.Bytes()}, {"image/png", other, other}} {
+		in := bytes.Clone(c.data)
+		if _, err := e.svc.PutAvatar(t.Context(), 21, c.mime, in); err != nil {
+			t.Fatal(err)
+		}
+		if got := av.files[av.next].data; !bytes.Equal(got, c.want) || !bytes.Equal(in, c.data) {
+			t.Errorf("%s 存下来的不对：%q", c.mime, got[:min(len(got), 120)])
+		}
+	}
+}
 
 func TestAvatarHTTP(t *testing.T) {
 	_, r := newHTTP(t)
