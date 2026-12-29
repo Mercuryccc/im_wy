@@ -96,8 +96,7 @@ func (s *Service) quota(ctx context.Context, kind string) (int64, error) {
 	return st.PersonalSpaceQuota, err
 }
 
-// ensure 返回 refs 的 kind 空间，还没有的当场建立。部门空间由新建部门的操作自动建立；没赶上的（导入的部门、
-// 本模块上线前就有的）在这里补。
+// ensure 返回 refs 的 kind 空间，还没有的当场建立。新建、导入部门时不建部门空间，都在这里补。
 func (s *Service) ensure(ctx context.Context, kind string, refs []int64) ([]db.Space, error) {
 	if len(refs) == 0 {
 		return nil, nil
