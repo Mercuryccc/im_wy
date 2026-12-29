@@ -403,7 +403,8 @@ type Querier interface {
 	ListPendingUsernames(ctx context.Context) ([]string, error)
 	// 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
 	ListRegistrations(ctx context.Context, arg ListRegistrationsParams) ([]ListRegistrationsRow, error)
-	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error)
+	// 只取序列号，也不按吊销时间排：吊销列表发给所有参与降级的终端，看不出是谁、什么时候、为什么。
+	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]string, error)
 	// 群机器人（server/internal/open/robots.go）。
 	// 没删除的机器人，按添加的先后。conv_id、id 为 0 时不限。
 	ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListRobotsRow, error)
@@ -492,7 +493,8 @@ type Querier interface {
 	MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error)
 	// 今天和最近几分钟写入的消息数，不含系统消息。
 	MessageCounts(ctx context.Context, arg MessageCountsParams) (MessageCountsRow, error)
-	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
+	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。有没有文字按字节数看，和建索引时一样：
+	// 用 <> '' 比较时，只有零宽字符、控制字符的会被排序规则当成空的。
 	MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error)
 	// 这些 ID 里还在的，和各自的撤回时间；过了保留期删掉的不在里面。
 	MessageRecalls(ctx context.Context, ids [][]byte) ([]MessageRecallsRow, error)

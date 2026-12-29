@@ -43,10 +43,11 @@ FROM ca_state
 WHERE id = 1;
 
 -- name: ListRevokedCerts :many
-SELECT serial, user_id, device_id, revoked_at, revoke_reason
+-- 只取序列号，也不按吊销时间排：吊销列表发给所有参与降级的终端，看不出是谁、什么时候、为什么。
+SELECT serial
 FROM device_certs
 WHERE not_after > ? AND revoked_at IS NOT NULL
-ORDER BY revoked_at, serial;
+ORDER BY serial;
 
 -- name: SetDeviceP2P :exec
 -- 终端建连时上报的局域网地址（没有时为 NULL）和直连端口。

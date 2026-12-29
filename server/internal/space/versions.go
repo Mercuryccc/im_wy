@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"im/server/internal/db"
 	"im/server/internal/file"
@@ -37,7 +38,8 @@ func (s *Service) AddFile(ctx context.Context, a Actor, spaceID int64, req proto
 			return err
 		}
 		if name == "" {
-			if name, err = cleanName(src.Name); err != nil {
+			// 以前收下的文件名里可能有改变文字方向的字符，现在不收了：用户改不了源文件名，替他去掉。
+			if name, err = cleanName(strings.Map(dropBidi, src.Name)); err != nil {
 				return err
 			}
 		}
