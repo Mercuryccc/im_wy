@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
@@ -554,6 +555,9 @@ func office(cfg config.Config) file.Converter {
 // worker 运行 im-worker：消费各任务队列和死信队列、投递 outbox、按时投递定时任务。
 // 收到退出信号后不再取新任务，正在处理的做完再退出。
 func worker(ctx context.Context, cfg config.Config) error {
+	if cfg.WorkerMemory > 0 {
+		debug.SetMemoryLimit(cfg.WorkerMemory)
+	}
 	db, err := openDB(ctx, cfg)
 	if err != nil {
 		return err

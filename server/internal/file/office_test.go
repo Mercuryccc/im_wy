@@ -364,9 +364,20 @@ func TestSlowLane(t *testing.T) {
 	if _, err := e.svc.Preview(ctx, 1, old); err != nil || lanes() != "20 2 3 1" || used["file.derived 1"] != 1 {
 		t.Errorf("预览时补排 = %s，%v，计数 %v", lanes(), err, used)
 	}
+	// 缩略图另外算：前 60 张走快队列，别人的不受影响。
+	for i := range limitThumbs.Count {
+		queue(fmt.Sprintf("%d.png", i), byUser(1))
+	}
+	if a, b := e.tasks("file.thumbnail"), e.tasks("file.thumbnail_slow"); a != limitThumbs.Count || b != 1 {
+		t.Errorf("加上前面的共 61 张图 = 快 %d、慢 %d", a, b)
+	}
+	queue("别人的.png", byUser(2))
+	if a, b := e.tasks("file.thumbnail"), e.tasks("file.thumbnail_slow"); a != limitThumbs.Count+1 || b != 1 {
+		t.Errorf("别人的图 = 快 %d、慢 %d", a, b)
+	}
 	reg := task.NewRegistry()
 	e.svc.RegisterTasks(reg)
-	for _, k := range []task.Kind{KindExtractTextSlow, KindPreviewSlow} {
+	for _, k := range []task.Kind{KindExtractTextSlow, KindPreviewSlow, KindThumbnailSlow} {
 		if s := k.Summary([]byte(`{"blob":"ab"}`)); s != "blob ab" || k.Name == KindExtractText.Name || k.Name == KindPreview.Name {
 			t.Errorf("任务 %s 的说明 = %q", k.Name, s)
 		}

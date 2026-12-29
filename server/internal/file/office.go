@@ -208,14 +208,17 @@ func officeExt(ext string, r *Reader, size int64) (string, error) {
 	if _, err := r.Copy(&head, 0, min(size, 4)); err != nil {
 		return "", err
 	}
-	if string(head) == "PK\x03\x04" {
+	if string(head) == zipMagic {
 		return old + "x", nil
 	}
 	return old, nil
 }
 
 // oleMagic 是 OLE 文件的文件头。docx、xlsx、pptx 本来是 ZIP，加了密码以后外面是一个 OLE 文件，里面有名为 lockedName 的流。
-const oleMagic = "\xD0\xCF\x11\xE0"
+const (
+	oleMagic = "\xD0\xCF\x11\xE0"
+	zipMagic = "PK\x03\x04"
+)
 
 var lockedName = func() (b []byte) {
 	for _, c := range []byte("EncryptedPackage") {
@@ -286,6 +289,6 @@ func (s *Service) ensureOffice(ctx context.Context, userID int64, f db.GetFileRo
 		return nil
 	}
 	return s.inTxWith(ctx, func(_ *sql.Tx, q *db.Queries) error {
-		return s.queueOffice(ctx, q, BlobID(f.BlobID), f.Name, s.laneOf(ctx, byUser(userID)))
+		return s.queueOffice(ctx, q, BlobID(f.BlobID), f.Name, s.laneOf(ctx, byUser(userID)).derived)
 	})
 }

@@ -75,6 +75,16 @@ func TestIcon(t *testing.T) {
 	put("image/jpeg", wide.Bytes(), 400, `"body":"invalid_image"`)
 	put("image/png", wide.Bytes()[:60], 400, `"body":"invalid_image"`)
 	put("image/png", huge.Bytes(), 400, `"body":"size_out_of_range"`)
+	scans := func(n int) []byte { // 8×8 的灰度渐进式 JPEG，每次扫描都没有内容
+		b := append([]byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}, bytes.Repeat([]byte{1}, 64)...)
+		b = append(b, 0xff, 0xc2, 0, 11, 8, 0, 8, 0, 8, 1, 1, 0x11, 0, 0xff, 0xc4, 0, 20, 0x10, 1)
+		b = append(append(b, make([]byte, 15)...), 0)
+		return append(append(b, bytes.Repeat([]byte{0xff, 0xda, 0, 8, 1, 1, 0, 1, 63, 0, 0x7f}, n)...), 0xff, 0xd9)
+	}
+	if _, err := makeIcon("image/jpeg", scans(100)); err != nil {
+		t.Errorf("扫描 100 次 = %v", err)
+	}
+	put("image/jpeg", scans(101), 400, `"body":"invalid_image"`)
 	put("image/png", make([]byte, iconMaxSize+1), 413, "payload_too_large")
 
 	for range 2 { // 再删一次什么也不做
