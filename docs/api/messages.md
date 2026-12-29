@@ -100,7 +100,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `file` | object | 是 | 表情图片，见「文件引用」。发送时填本人收藏表情的 `file.id`（[http/stickers.md](http/stickers.md)），或收到的表情消息里的 `file.id`（转发表情） |
-| `width`、`height` | number | 是 | 图片像素尺寸，取自收藏表情，用于加载前占位 |
+| `width`、`height` | number | 是 | 图片像素尺寸，用于加载前占位。发送时填收藏表情里的；服务端按图片自己的改写，都不超过 2048，超过的发不出去（`content.file.id` 为 `too_large_dimensions`） |
 
 ```json
 {"file": {"id": 90211, "name": "收到.gif", "size": 48213, "mime": "image/gif"}, "width": 240, "height": 240}

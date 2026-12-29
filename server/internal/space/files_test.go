@@ -54,9 +54,9 @@ func (e *env) readers(t *testing.T, fileID int64) []int64 {
 	for _, u := range []int64{wang, zhang, wu, li, qian, chen, zhao, admin} {
 		_, err := e.files.Info(context.Background(), u, fileID)
 		// “发到会话”用同一个判断
-		_, bind, useErr := e.files.Use(context.Background(), u, 1, protocol.MsgKindFile, fileID)
-		if c := code(t, useErr); c != code(t, err) || bind {
-			t.Errorf("%d 发到会话 = %s、%v", u, c, bind)
+		used, useErr := e.files.Use(context.Background(), u, 1, protocol.MsgKindFile, fileID)
+		if c := code(t, useErr); c != code(t, err) || used.Bind {
+			t.Errorf("%d 发到会话 = %s、%v", u, c, used.Bind)
 		}
 		switch c := code(t, err); c {
 		case "":

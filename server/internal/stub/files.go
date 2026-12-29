@@ -121,7 +121,7 @@ func (up *fileUpload) parent() int64 {
 
 type fileTicket struct {
 	fileID    int64
-	userID    int64
+	sess      *session
 	expiresAt time.Time
 }
 
@@ -722,11 +722,11 @@ func (s *Server) fileHandleDownload(c *gin.Context) {
 		st := s.fileSt()
 		t := st.tickets[ticket]
 		delete(st.tickets, ticket) // 第一次下载请求到达时即作废
-		if t == nil || strconv.FormatInt(t.fileID, 10) != c.Param("file_id") || s.now().After(t.expiresAt) {
+		if t == nil || strconv.FormatInt(t.fileID, 10) != c.Param("file_id") || s.now().After(t.expiresAt) || t.sess.revoked {
 			reply(c, 0, nil, fail(http.StatusForbidden, protocol.CodeFileDownloadTicketInvalid, "下载链接已失效，请重新点下载", nil))
 			return
 		}
-		u = s.users[t.userID] // 按签发人的身份重新校验权限
+		u = s.users[t.sess.userID] // 按签发人的身份重新校验权限
 	} else {
 		sess, e := s.sessionFor(bearer(c))
 		if e == nil && s.users[sess.userID].mustChange {
@@ -755,7 +755,7 @@ func (s *Server) fileHandleTicket(c *gin.Context) {
 	}
 	t := "dt_" + rand.Text()
 	exp := s.now().UTC().Truncate(time.Millisecond).Add(fileTicketTTL)
-	s.fileSt().tickets[t] = &fileTicket{fileID: f.info.ID, userID: u.id, expiresAt: exp}
+	s.fileSt().tickets[t] = &fileTicket{fileID: f.info.ID, sess: curSession(c), expiresAt: exp}
 	reply(c, http.StatusOK, protocol.FileDownloadTicketResponse{
 		Ticket:    t,
 		URL:       fmt.Sprintf("/api/v1/files/%d/download?ticket=%s", f.info.ID, t),

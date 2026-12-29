@@ -32,6 +32,10 @@ func (s *Server) adminCheckWiped(deviceID string) *apiError {
 		return nil
 	}
 	w.status = protocol.AdminWipeDelivered
+	return adminWipedErr(deviceID)
+}
+
+func adminWipedErr(deviceID string) *apiError {
 	return fail(http.StatusForbidden, protocol.CodeAdminDeviceWiped, "本设备的数据已被管理员清除，请重新登录",
 		details(protocol.AdminDeviceWipedDetails{DeviceID: deviceID}))
 }

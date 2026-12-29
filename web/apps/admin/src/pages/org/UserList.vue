@@ -154,6 +154,7 @@ defineExpose({ load, filters, rows })
         class="search"
         placeholder="姓名、工号、手机号"
         aria-label="搜索人员"
+        maxlength="100"
         clearable
         @clear="query.q = ''"
       >

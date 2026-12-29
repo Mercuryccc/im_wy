@@ -36,6 +36,14 @@ func TestResetPassword(t *testing.T) {
 		t.Errorf("日志 = %+v", e.audits)
 	}
 	e.wantLogs(t, "重置", fmt.Sprint("admin.user.reset_password user:", wang))
+	// 上一次已经提交、却没有返回成功：登录已经失效，长连接还在。再重置一次会断开，别人的不动。
+	e.connect(wang, "dv_x1", "dv_x2")
+	e.connect(li, "dv_l1")
+	e.kicks = nil
+	want(t, "还连着时再重置", e.call(t, li, "POST", path, nil, &resp), "200")
+	if fmt.Sprint(e.kicks) != "[dv_x1 admin dv_x2 admin]" || !e.Online("dv_l1") {
+		t.Errorf("还连着时再重置，踢下线 %v", e.kicks)
+	}
 	want(t, "旧密码", e.login(t, "T0009", "Passw0rd"), "wrong_password")
 	want(t, "新密码，锁定已解除", e.login(t, "T0009", resp.InitialPassword), "ok change")
 

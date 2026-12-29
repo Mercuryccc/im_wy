@@ -30,13 +30,13 @@ const (
 type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
-	who          func(*gin.Context) (userID int64, deviceID string)
+	who          func(*gin.Context) (userID int64, deviceID string, sessionID []byte)
 	rl           *ratelimit.Limiter
 	log          *slog.Logger
 }
 
-// NewHandler 返回 Handler：requireLogin 是登录校验中间件，who 从请求上下文取当前用户和终端（都由 auth 提供）。
-func NewHandler(svc *Service, requireLogin gin.HandlerFunc, who func(*gin.Context) (int64, string)) *Handler {
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，who 从请求上下文取当前用户、终端和会话（都由 auth 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, who func(*gin.Context) (int64, string, []byte)) *Handler {
 	return &Handler{svc: svc, requireLogin: requireLogin, who: who, log: svc.log}
 }
 
