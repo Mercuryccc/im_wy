@@ -33,6 +33,7 @@ var KindEntry = task.Kind{Name: "search.index_entry", Queue: QueueIndex, Summary
 
 type entryJob struct {
 	Entries []int64 `json:"entries"`
+	After   int64   `json:"after,omitempty"` // 只有一个目录时：上一段做到这个文件
 }
 
 const entryBatch = 500 // 一个任务最多几个目录项
@@ -54,6 +55,12 @@ func EntriesChanged(ctx context.Context, q *db.Queries, entries []int64) error {
 	return nil
 }
 
+// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，不用动。
+func DirMoved(ctx context.Context, q *db.Queries, dir int64) error {
+	_, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: []int64{dir}}, time.Now())
+	return err
+}
+
 // entryPrefix 加目录项 ID 是文件库文件的文档 ID，不和聊天文件的（文件记录 ID）重复。
 const entryPrefix = "space-"
 
@@ -61,7 +68,7 @@ func entryKey(id int64) string { return entryPrefix + strconv.FormatInt(id, 10) 
 
 // loadEntries 加上目录项任务涉及的文件。
 func (s *Indexer) loadEntries(ctx context.Context, b *batch) error {
-	texts := &textCache{texts: s.texts}
+	n := newNeed()
 	for i, t := range b.tasks {
 		if t.Kind != KindEntry.Name {
 			continue
@@ -74,85 +81,17 @@ func (s *Indexer) loadEntries(ctx context.Context, b *batch) error {
 			b.errs[i] = task.Permanent(errors.New("search: 没有目录项 ID"))
 			continue
 		}
-		if err := s.addEntries(ctx, b, i, j.Entries, texts); err != nil {
-			return err
-		}
+		n.add(i, j.Entries, j.After)
 	}
-	return nil
+	return s.addEntries(ctx, b, n, s.quota, fileEntries(b, &textCache{texts: s.texts}))
 }
 
-// addEntries 把这些目录项里的文件加给第 i 个任务；已经彻底删除的加一条删除。
-func (s *Indexer) addEntries(ctx context.Context, b *batch, i int, ids []int64, texts *textCache) error {
-	gone, err := s.eachFile(ctx, ids, func(r db.EntriesToIndexRow) error { b.add(i, entryDocument(r, texts)); return nil })
-	for _, id := range gone {
-		b.add(i, document{family: files, id: entryKey(id), version: deleteVersion})
-	}
-	return err
-}
-
-// eachFile 把这些目录项里的文件（含目录下各级的）逐个交给 each，返回已经彻底删除的目录项。
-func (s *Indexer) eachFile(ctx context.Context, ids []int64, each func(db.EntriesToIndexRow) error) (gone []int64, err error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	rows, err := s.q.EntriesToIndex(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("读要建索引的目录项：%w", err)
-	}
-	found := map[int64]bool{}
-	for _, r := range rows {
-		found[r.ID] = true
-		if !r.IsDir {
-			if err := each(r); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		under := space.ChildPath(r.Path, r.ID) + "%"
-		if err := pages(func(after int64) ([]db.EntriesToIndexRow, error) {
-			got, err := s.q.EntriesUnder(ctx, db.EntriesUnderParams{SpaceID: r.SpaceID, Under: under, AfterID: after, Limit: filePage})
-			return entryRows(got), err
-		}, each); err != nil {
-			return nil, err
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return found[id] }), nil
-}
-
-// entriesOfBlob 把文件库里当前版本是 blob 的文件逐个交给 each。
-func (s *Indexer) entriesOfBlob(ctx context.Context, blob []byte, each func(db.EntriesToIndexRow) error) error {
-	return pages(func(after int64) ([]db.EntriesToIndexRow, error) {
-		got, err := s.q.EntriesByBlob(ctx, db.EntriesByBlobParams{BlobID: blob, AfterID: after, Limit: filePage})
-		return entryRows(got), err
-	}, each)
-}
-
-// pages 按 ID 一页一页取完，逐条交给 each。
-func pages(next func(after int64) ([]db.EntriesToIndexRow, error), each func(db.EntriesToIndexRow) error) error {
-	for after := int64(0); ; {
-		rows, err := next(after)
-		if err != nil {
-			return fmt.Errorf("读要建索引的目录项：%w", err)
-		}
-		for _, r := range rows {
-			if err := each(r); err != nil {
-				return err
-			}
-			after = r.ID
-		}
-		if len(rows) < filePage {
-			return nil
-		}
-	}
-}
-
-// entryRows 统一几条查询的结果类型，它们的列相同。
-func entryRows[T db.EntriesUnderRow | db.EntriesByBlobRow | db.EntriesToReindexRow](rows []T) []db.EntriesToIndexRow {
-	out := make([]db.EntriesToIndexRow, len(rows))
-	for i, r := range rows {
-		out[i] = db.EntriesToIndexRow(r)
-	}
-	return out
+// fileEntries 写进文件搜索的索引。
+func fileEntries(b *batch, texts *textCache) entryWriter {
+	return entryWriter{KindEntry, func(r db.EntriesToIndexRow, owners []int) error {
+		b.add(entryDocument(r, texts), owners...)
+		return nil
+	}, func(id int64) document { return document{family: files, id: entryKey(id), version: deleteVersion} }}
 }
 
 // entryVersion 是文件库文件的文档版本：修订号变了一定变大，同一修订号里有了正文加 1。

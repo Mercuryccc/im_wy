@@ -220,9 +220,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 			Attempts: kvc.Attempts(), Auditor: auditLog})
 		login.Sessions = authSvc
 		go authSvc.WatchRevoked(ctx)
-		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params}
+		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params, Limiter: kvc.Limiter()}
 		if index != nil {
-			spaceCfg.OnChange = search.EntriesChanged
+			spaceCfg.OnChange, spaceCfg.OnMoveDir = search.EntriesChanged, search.DirMoved
 		}
 		spaceSvc := space.New(spaceCfg)
 		fileSvc.SetSpaces(spaceSvc)
@@ -583,7 +583,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	orgCache := org.NewCache(org.NewMySQLStore(db))
 	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params, Auditor: auditLog}
 	if cfg.ESURL != "" {
-		spaceCfg.OnChange = search.EntriesChanged
+		spaceCfg.OnChange, spaceCfg.OnMoveDir = search.EntriesChanged, search.DirMoved
 	}
 	spaceSvc := space.New(spaceCfg)
 	var indexer *search.Indexer

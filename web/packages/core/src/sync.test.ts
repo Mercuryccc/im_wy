@@ -840,6 +840,166 @@ describe('发送队列', () => {
     resolveSend({ seq: 357, hlc: '117942505439232100', created_at: 'x', content: { text: '排队中' } })
   })
 
+  it('最后一条没发出去：会话上的那一份跟着标失败，重发时改回发送中，发出后去掉；删掉失败的换回前一条', async () => {
+    const { WsRequestError } = await import('./ws')
+    const before = msg({ conv_id: 1024, seq: 356, id: 'before' })
+    let answer: () => unknown = () => { throw new WsRequestError('muted', '群里开了全员禁言') }
+    const { engine } = await onlineEngine((t) => (t === 'msg.send' ? answer() : t === 'sync.msgs' ? { items: [before], has_more: false } : {}), [{ ...seededConv, last_msg: before }])
+    await engine.openConversation(1024)
+    const lists = vi.fn()
+    engine.onConversations(lists)
+    const last = async () => {
+      const m = (await engine.getConversation(1024))?.last_msg as StoredMessage
+      return [m.id, m.local?.status]
+    }
+    const id = await engine.sendMessage(1024, 'text', { text: '在吗' })
+    await vi.waitFor(async () => expect(await last()).toEqual([id, 'failed']))
+    const told = lists.mock.calls.length
+    let done!: (v: unknown) => void
+    answer = () => new Promise((r) => (done = r))
+    engine.resend(1024, id)
+    await vi.waitFor(async () => expect(await last()).toEqual([id, 'sending']))
+    expect(lists.mock.calls.length).toBeGreaterThan(told)
+    await vi.waitFor(() => expect(done).toBeDefined())
+    done({ seq: 357, hlc: '117942505439232100', created_at: 'x', content: { text: '在吗' } })
+    await vi.waitFor(async () => expect(await last()).toEqual([id, undefined]))
+    answer = () => { throw new WsRequestError('muted', '群里开了全员禁言') }
+    const next = await engine.sendMessage(1024, 'text', { text: '再问' })
+    await vi.waitFor(async () => expect(await last()).toEqual([next, 'failed']))
+    await engine.dropMessage(1024, next)
+    expect(await last()).toEqual([id, undefined])
+  })
+
+  describe('没发出去的是最后一条', () => {
+    const at = (offset: number) => encodeHlc({ millis: 1799430012000 + offset, counter: 0 })
+    const before = msg({ conv_id: 1024, seq: 356, id: 'before', hlc: at(-60_000) })
+    const conv = (over: Partial<StoredConversation> = {}) => ({ ...seededConv, max_seq: 356, last_msg: before, ...over })
+    const setup = (options?: Parameters<typeof makeEngine>[1]) => {
+      const e = makeEngine((t, d) => {
+        if (t === 'msg.send') {
+          if ((d!.content as { text: string }).text === '一直没有响应') return new Promise(() => undefined)
+          throw new WsRequestError('muted', '群里开了全员禁言')
+        }
+        return t === 'sync.convs' ? { items: [conv()] } : { items: [], has_more: false }
+      }, options)
+      const last = async () => {
+        const m = (await e.engine.getConversation(1024))?.last_msg as StoredMessage
+        return [m.id, m.local?.status]
+      }
+      return { ...e, last }
+    }
+
+    it('再取一次会话、重新连上：列表上仍是它，标着失败；服务端有更晚的用服务端的', async () => {
+      const { engine, fake, last } = setup()
+      fake.setOnline()
+      engine.start()
+      await engine.reconcile()
+      const id = await engine.sendMessage(1024, 'text', { text: '在吗' })
+      await vi.waitFor(async () => expect(await last()).toEqual([id, 'failed']))
+      await engine.putConversation(conv())
+      expect(await last()).toEqual([id, 'failed'])
+      await engine.reconcile()
+      expect(await last()).toEqual([id, 'failed'])
+      await engine.putConversation(conv({ max_seq: 357, last_msg: msg({ conv_id: 1024, seq: 357, id: 'later', hlc: at(60_000) }) }))
+      expect(await last()).toEqual(['later', undefined])
+    })
+
+    it.each([false, true])('断线时写的，连上以后被拒：标成失败（等着发时最后一条已经换成服务端给的：%s）', async (replaced) => {
+      const { engine, fake, last } = setup()
+      engine.start()
+      await engine.store.putConversation(conv())
+      const id = await engine.sendMessage(1024, 'text', { text: '在吗' })
+      expect(await last()).toEqual([id, 'sending'])
+      if (replaced) await engine.store.putConversation({ id: 1024, last_msg: before })
+      fake.setOnline()
+      await engine.reconcile()
+      await vi.waitFor(async () => expect(await last()).toEqual([id, 'failed']))
+    })
+
+    it('带着失败的那条重新打开客户端：对账以后还在', async () => {
+      const { engine, fake, last } = setup()
+      const failed: StoredMessage = { ...msg({ conv_id: 1024, seq: 1, id: 'mine', hlc: at(0) }), seq: undefined, local: { status: 'failed' } }
+      await engine.store.putMessage(failed)
+      await engine.store.putConversation(conv({ last_msg: failed }))
+      fake.setOnline()
+      engine.start()
+      await engine.reconcile()
+      expect(await last()).toEqual(['mine', 'failed'])
+    })
+
+    it.each([true, false])('本机时钟快，发出去了但响应丢了，断线时别人又发了：重发成功后最后一条是别人的（取得到会话对象：%s）', async (fetchable) => {
+      vi.useFakeTimers()
+      try {
+        // 服务端的时间比本机慢 60 秒
+        const list: StoredMessage[] = [msg({ conv_id: 1024, seq: 1, id: 'before', hlc: at(-120_000) })]
+        const add = (id: string, offset: number, over: Partial<StoredMessage> = {}) => (list.push(msg({ conv_id: 1024, seq: list.length + 1, id, hlc: at(offset - 60_000), ...over })), list.at(-1)!)
+        const object = () => conv({ max_seq: list.length, read_seq: 1, last_msg: list.at(-1) })
+        let lost = true
+        const { engine, fake } = makeEngine(
+          (t, d) => {
+            if (t === 'sync.convs') return { items: [object()] }
+            if (t === 'sync.msgs') return { items: list.filter((m) => m.seq! > (d!.after_seq as number)), has_more: false }
+            if (t !== 'msg.send') return {}
+            const known = list.find((m) => m.id === d!.id) ?? add(d!.id as string, 0, { sender_id: 9, content: d!.content })
+            if (lost) throw new Error('连接已关闭')
+            return known
+          },
+          { fetchConversation: async () => (fetchable ? object() : Promise.reject(new Error('取不到'))) },
+        )
+        const last = async () => {
+          const m = (await engine.getConversation(1024))?.last_msg as StoredMessage
+          return [m.id, m.seq, m.local]
+        }
+        fake.setOnline()
+        engine.start()
+        await engine.reconcile()
+        await engine.openConversation(1024) // 本机拉到了序号 1
+        const id = await engine.sendMessage(1024, 'text', { text: '我发的' })
+        await vi.advanceTimersByTimeAsync(100)
+        await engine.closeConversation()
+        add('b', 5_000)
+        await engine.reconcile()
+        expect((await last())[0]).toBe(id)
+        lost = false
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect((await engine.store.getMessage(1024, id))?.seq).toBe(2)
+        expect(await last()).toEqual(fetchable ? ['b', 3, undefined] : [id, 2, undefined])
+        const c = add('c', 10_000)
+        for (const cb of fake.pushListeners) cb({ t: 'msg.push', d: c })
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(await last()).toEqual(['c', 4, undefined])
+        engine.stop()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('上一条失败时正好又发了一条：最后一条是后发的', async () => {
+      const slow = createMemorySyncStore(compareMessageOrder)
+      const wait = async () => {
+        for (let i = 0; i < 10; i++) await undefined
+      }
+      const store = new Proxy(slow, {
+        get: (t, key) => {
+          const fn = t[key as keyof typeof t] as unknown
+          return typeof fn !== 'function' ? fn : async (...args: unknown[]) => (await wait(), (fn as (...a: unknown[]) => unknown).apply(t, args))
+        },
+      })
+      for (let gap = 0; gap < 40; gap++) {
+        const { engine, fake, last } = setup({ store })
+        fake.setOnline()
+        engine.start()
+        await engine.reconcile()
+        await engine.sendMessage(1024, 'text', { text: '一' })
+        for (let i = 0; i < gap; i++) await wait()
+        const id = await engine.sendMessage(1024, 'text', { text: '一直没有响应' })
+        for (let i = 0; i < 40; i++) await wait()
+        expect([gap, ...(await last())]).toEqual([gap, id, 'sending'])
+        engine.stop()
+      }
+    })
+  })
+
   it('断网时排队，上线对账后按顺序重发且不重复', async () => {
     const sends: Array<{ id: string }> = []
     const { engine, fake } = makeEngine((t, d) => {

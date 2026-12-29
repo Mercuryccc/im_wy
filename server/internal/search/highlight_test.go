@@ -19,15 +19,17 @@ func TestSnippet(t *testing.T) {
 		{"ABC abc", "Abc", "[ABC] [abc]"},
 		{"没有命中的词", "评审", "没有命中的词"},
 		{"原文\uE000自带\uE001标记", "自带", "原文[自带]标记"},
-		{long, "meeting", strings.Repeat("前", 20) + "[Meeting] 会议室" + strings.Repeat("后", 69)},
-		{strings.Repeat("前", 200) + "末尾", "末尾", strings.Repeat("前", 98) + "[末尾]"},
+		{long, "meeting", "…" + strings.Repeat("前", 20) + "[Meeting] 会议室" + strings.Repeat("后", 69) + "…"},
+		{strings.Repeat("前", 200) + "末尾", "末尾", "…" + strings.Repeat("前", 98) + "[末尾]"},
+		{strings.Repeat("前", 200), "末尾", strings.Repeat("前", 100) + "…"},
+		{strings.Repeat("前", 100), "末尾", strings.Repeat("前", 100)},
 		{"", "评审", ""},
 	} {
 		got := snippet(c.text, c.q)
 		if show(got) != c.want {
 			t.Errorf("snippet(%.20q, %q) = %s，应为 %s", c.text, c.q, show(got), c.want)
 		}
-		if n := utf8.RuneCountInString(unmark.Replace(got)); n > snippetLen {
+		if n := utf8.RuneCountInString(strings.Trim(unmark.Replace(got), "…")); n > snippetLen {
 			t.Errorf("片段有 %d 字", n)
 		}
 	}

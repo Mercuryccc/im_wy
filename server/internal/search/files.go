@@ -27,7 +27,9 @@ var KindFile = task.Kind{Name: "search.index_file", Queue: QueueIndex, Summary: 
 }}
 
 type fileJob struct {
-	Blob string `json:"blob"` // blob ID，32 位十六进制
+	Blob  string `json:"blob"`            // blob ID，32 位十六进制
+	After int64  `json:"after,omitempty"` // 上一段做到这一个
+	Space bool   `json:"space,omitempty"` // 聊天文件做完了，After 是文件库的
 }
 
 // TextReady 在记下抽取结果的事务里安排更新文件索引和知识库，接在 file.Config.OnText 上。没有正文的，知识库也要记下原因。
@@ -68,11 +70,15 @@ func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][
 			return fmt.Errorf("读要建索引的文件：%w", err)
 		}
 		for _, r := range rows {
-			for _, i := range msgTasks[string(r.MsgID)] {
-				b.add(i, fileDocument(db.FilesToIndexByBlobRow(r), texts))
-			}
+			b.add(fileDocument(db.FilesToIndexByBlobRow(r), texts), msgTasks[string(r.MsgID)]...)
 		}
 	}
+	type blobJob struct {
+		fileJob
+		id    []byte
+		owner int
+	}
+	var jobs []blobJob
 	for i, t := range b.tasks {
 		if t.Kind != KindFile.Name {
 			continue
@@ -86,24 +92,32 @@ func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][
 			b.errs[i] = task.Permanent(errors.New("search: blob ID 不对"))
 			continue
 		}
-		for after := int64(0); ; {
-			rows, err := s.q.FilesToIndexByBlob(ctx, db.FilesToIndexByBlobParams{BlobID: blob, AfterID: after, Limit: filePage})
-			if err != nil {
-				return fmt.Errorf("读要建索引的文件：%w", err)
-			}
-			for _, r := range rows {
-				b.add(i, fileDocument(r, texts))
-				after = r.ID
-			}
-			if len(rows) < filePage {
-				break
-			}
-		}
-		if err := s.entriesOfBlob(ctx, blob, func(r db.EntriesToIndexRow) error { b.add(i, entryDocument(r, texts)); return nil }); err != nil {
-			return err
-		}
+		jobs = append(jobs, blobJob{fileJob: j, id: blob, owner: i})
 	}
-	return nil
+	return s.quota.split(len(jobs), func(k int, left *quota) error {
+		j := jobs[k]
+		if !j.Space {
+			after, done, err := pages(j.After, left, func(after int64) ([]db.FilesToIndexByBlobRow, error) {
+				return s.q.FilesToIndexByBlob(ctx, db.FilesToIndexByBlobParams{BlobID: j.id, AfterID: after, Limit: filePage})
+			}, func(r db.FilesToIndexByBlobRow) (int64, int64, error) {
+				b.add(fileDocument(r, texts), j.owner)
+				return r.ID, r.TextSize.Int64, nil
+			})
+			if err != nil {
+				return err
+			}
+			if !done {
+				b.later(KindFile, fileJob{Blob: j.Blob, After: after}, []int{j.owner})
+				return nil
+			}
+			j.After = 0
+		}
+		after, done, err := s.entriesOfBlob(ctx, j.id, j.After, left, fileEntries(b, texts), j.owner)
+		if err == nil && !done {
+			b.later(KindFile, fileJob{Blob: j.Blob, After: after, Space: true}, []int{j.owner})
+		}
+		return err
+	})
 }
 
 // fileVersion 是文件文档的版本，随内容只增：只有文件名是 1，有了正文加 1，撤回后加 2。

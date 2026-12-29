@@ -105,7 +105,7 @@ describe('在线预览', () => {
     expect(state.value).toMatchObject({ reason: '这份 PDF 加了密码，不能在线预览' })
     await open()
     pdfFailed('broken')
-    expect(state.value).toEqual({ at: 'none', reason: '文件是空的或已损坏，打不开' })
+    expect(state.value).toEqual({ at: 'none', reason: '文件是空的或已损坏，打不开', tip: '可以下载后用其他软件试试，或请上传的人重新上传' })
     await open()
     pdfFailed('network', new TypeError('offline'))
     expect(state.value.at).toBe('failed')
@@ -114,7 +114,7 @@ describe('在线预览', () => {
     expect(state.value.at).toBe('gone')
     h.range.mockRejectedValueOnce(fail(416, 'range_not_satisfiable'))
     await open()
-    expect(state.value).toMatchObject({ at: 'none', reason: '文件是空的或已损坏，打不开' })
+    expect(state.value).toMatchObject({ at: 'none', reason: '文件是空的或已损坏，打不开', tip: expect.stringContaining('重新上传') })
   })
 
   it('预览的脚本加载不到：连得上服务器时提示刷新，连不上、服务器没就绪和桌面端按网络失败', async () => {
