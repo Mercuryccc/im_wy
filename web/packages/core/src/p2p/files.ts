@@ -186,11 +186,25 @@ export class DirectFiles {
 
   /** 消息换了编号（原来的被别人占用）：正在收的收完记到新的上，还在等的不再收。 */
   moved(from: string, msg: StoredMessage): void {
+    this.rekey(from, msg, msg.p2p)
+    void this.rejected(msg.conv_id, msg.id)
+  }
+
+  /** 发送者换了编号的那条已经存档，本机原来那条并了过去：和存档一样，没收完的用不上了；正在收的收完记到新的上。 */
+  merged(old: StoredMessage, msg: StoredMessage): void {
+    const job = this.rekey(old.id, msg, old.p2p)
+    if (job) job.archived = true
+  }
+
+  /** 没收完的部分在磁盘上带着原来的编号：按原来的删。正在收的只换到新的编号上，返回它。 */
+  private rekey(from: string, msg: StoredMessage, p2p: StoredMessage['p2p']): Job | undefined {
     const old = keyOf(msg.conv_id, from)
     const job = this.jobs.get(old)
     this.jobs.delete(old)
-    if (job?.state === 'running') this.jobs.set(keyOf(msg.conv_id, msg.id), Object.assign(job, { msg }))
-    void this.rejected(msg.conv_id, msg.id)
+    const running = job?.state === 'running' ? job : undefined
+    if (running) this.jobs.set(keyOf(msg.conv_id, msg.id), Object.assign(running, { msg }))
+    for (const part of [running ? undefined : p2p?.saving, p2p?.stale]) if (part) this.discard(part, from)
+    return running
   }
 
   /** 服务端不给存档：自动收下的图片删掉，没收完的不再收；只是编号被占用的，收下的留着。用户自己选位置保存的不动；正在收的收完再处理。 */
@@ -298,18 +312,20 @@ export class DirectFiles {
   /** 别的终端来取：只给自己发的、本机还有的文件，而且对方得是这个会话里的人。 */
   private async serve(from: DirectIdentity, convId: number, msgId: string): Promise<{ path: string; size: number; sha256: string }> {
     const { sync, members } = this.opts
-    const found = await sync.store.getMessage(convId, msgId)
-    // 换过编号的，对方手里还是原来的编号
-    const msg = found?.p2p ? found : ((await sync.store.listMessages(convId)).find((m) => m.p2p?.was === msgId) ?? found)
-    const file = (msg?.content as FileContent | undefined)?.file
-    const { path } = msg?.p2p ?? {}
-    const sha256 = msg?.p2p?.sha256 ?? file?.sha256
-    if (!msg || msg.sender_id !== sync.myId || !path || !file || !sha256) throw new DirectError('not_found')
+    // 先看是不是会话里的人：不是的不去查
     if (from.user_id !== sync.myId) {
       const conv = await sync.getConversation(convId)
       const allowed = conv?.type === 'group' ? (await members(convId))?.some((m) => m.id === from.user_id) : conv?.type === 'direct' && conv.peer_user?.id === from.user_id
       if (!allowed) throw new DirectError('not_found')
     }
+    const found = await sync.store.getMessage(convId, msgId)
+    // 换过编号的，对方手里还是原来的编号
+    const now = found?.p2p ? undefined : await sync.renumberedTo(convId, msgId)
+    const msg = now ? await sync.store.getMessage(convId, now) : found
+    const file = (msg?.content as FileContent | undefined)?.file
+    const { path } = msg?.p2p ?? {}
+    const sha256 = msg?.p2p?.sha256 ?? file?.sha256
+    if (!msg || msg.sender_id !== sync.myId || !path || !file || !sha256) throw new DirectError('not_found')
     return { path, size: file.size, sha256 }
   }
 }

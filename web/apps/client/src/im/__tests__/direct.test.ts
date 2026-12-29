@@ -84,9 +84,38 @@ describe('降级直连的界面接线', () => {
   it('直连时提醒过的消息，补传后服务端再推来不重复提醒；没直连收到过的照常提醒', async () => {
     await session.engine.store.putMessage(message('m-direct', { seq: undefined, p2p: { state: 'pending', raw: 'x', received_at: '2026-12-24T01:00:01Z' } }))
     h.emit('onPush', { t: 'msg.push', d: message('m-direct') })
-    h.emit('onPush', { t: 'msg.push', d: message('m-other', { seq: 4 }) })
+    h.emit('onPush', { t: 'msg.push', d: message('m-other', { seq: 4, hlc: '118000000000000001' }) })
     await settle()
     expect(h.shown).toEqual(['m-other'])
+    // 编号被别人占用，发送者换了一个再补传：还是同一条，也不提醒
+    await session.engine.insertDirect(message('m-old', { seq: undefined, hlc: '118000000000000009', p2p: { state: 'pending', raw: 'x', received_at: '2026-12-24T01:00:02Z' } }))
+    h.shown.length = 0
+    h.emit('onPush', { t: 'msg.push', d: message('m-new', { seq: 5, hlc: '118000000000000009' }) })
+    h.emit('onPush', { t: 'msg.push', d: message('m-more', { seq: 6, hlc: '118000000000000010' }) })
+    await settle()
+    expect(h.shown).toEqual(['m-more'])
+  })
+
+  it('大群的成员角色：建一次表，不是每条消息都把成员读一遍；换了成员跟着变', async () => {
+    let reads = 0
+    const people = Array.from({ length: 500 }, (_, i) => {
+      const m = { role: i === 499 ? 'owner' : 'member' }
+      return Object.defineProperty(m, 'user', { enumerable: true, get: () => (reads++, { id: 1000 + i, display_name: '某人' }) })
+    })
+    const conv = { id: 13, type: 'group', name: '大群', status: 'active', max_seq: 0, joined_seq: 0, read_seq: 0, unread: 0 }
+    h.own.wsRequest = async (t: string) => (t === 'sync.msgs' ? { items: [], has_more: false } : {})
+    h.own.convs = { get: async () => conv, history: async () => ({ items: [], has_more: false }), members: async () => ({ items: people }), reads: async () => ({ items: [] }) }
+    await session.engine.putConversation(conv as never)
+    await session.openConversation(13)
+    await vi.waitFor(() => expect(session.activeMembers.value.length).toBe(500))
+    await settle()
+    reads = 0
+    const { roleOf } = session.names.value
+    for (let i = 0; i < 200; i++) expect(roleOf(1499)).toBe('owner')
+    expect([roleOf(1000), roleOf(5)]).toEqual(['member', undefined])
+    expect(reads).toBeLessThanOrEqual(1000)
+    await session.openConversation(7)
+    expect(session.names.value.roleOf(1499)).toBeUndefined()
   })
 
   it('重连次数跟着每次重试走，浏览器端也一样', () => {

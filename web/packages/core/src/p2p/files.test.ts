@@ -4,6 +4,7 @@ import type { DirectInbox } from './files'
 import { DirectError } from './link'
 import { decodeRaw } from './message'
 import { FakeServer, Terminal } from './test-terminal'
+import { uuid7 } from '../uuid7'
 
 const DIRECT = 1
 const GROUP = 2
@@ -152,7 +153,7 @@ describe('直连传文件', () => {
     zhang.link.cutAfter = 4
     await zhang.direct.files.fetch(await zhang.last(DIRECT), 'D:\\收.zip')
     await run()
-    expect(zhang.link.disk.has('D:\\收.zip.part')).toBe(true)
+    expect([...zhang.link.disk.keys()]).toEqual([expect.stringMatching(/^D:\\收\.zip\..+\.part$/)])
     zhang.back()
     await run(500)
     expect((await zhang.last(DIRECT)).p2p).toMatchObject({ state: 'archived', saving: undefined })
@@ -552,5 +553,46 @@ describe('自动收图片的上限', () => {
     await zhang.direct.files.fetch(await zhang.last(DIRECT), 'D:\\收.zip')
     await run()
     expect(zhang.link.disk.get('D:\\收.zip')).toBe(DATA)
+    // 重启以后也认得；会话外的人、乱填的编号来取，不去读整个会话
+    const again = wang.restart()
+    await again.login()
+    await run(1_000)
+    const list = vi.spyOn(again.store, 'listMessages')
+    const from = { user_id: 17, device_id: 'dv_17' }
+    const ask = (msg_id: string, who = from) => (again.link as unknown as { fileHandler: (f: unknown, c: number, m: string) => Promise<unknown> }).fileHandler(who, DIRECT, msg_id)
+    expect(await ask(id)).toMatchObject({ path: SRC })
+    const get = vi.spyOn(again.store, 'getMessage')
+    await expect(ask(id, { user_id: 21, device_id: 'dv_21' })).rejects.toThrow()
+    expect(get).not.toHaveBeenCalled()
+    for (let i = 0; i < 20; i++) await expect(ask(uuid7())).rejects.toThrow()
+    expect(list).not.toHaveBeenCalled()
+  })
+
+  it('收了一半时编号被占用：没收完的部分删得掉；正在收的收完以后留着；发送者换了编号的那条接过去', async () => {
+    for (const how of ['一半', '正在收'] as const) {
+      const { server, wang, zhang } = await office()
+      ;(wang.direct.resync as unknown as { opts: { upload: unknown } }).opts.upload = async () => 88
+      const id = (await wang.direct.sendFile(DIRECT, 'file', { file }))!
+      await run(300)
+      const fetchFile = zhang.link.fetchFile
+      if (how === '一半') zhang.link.cutAfter = 4
+      else {
+        zhang.link.fetchFile = async (...args) => {
+          await new Promise((r) => setTimeout(r, 5_000))
+          return fetchFile.apply(zhang.link, args)
+        }
+      }
+      await zhang.direct.files.fetch(await zhang.last(DIRECT), 'D:\\收.zip')
+      await run()
+      server.add({ conv_id: DIRECT, id, sender_kind: 'user', sender_id: 17, kind: 'text', content: { text: '占编号的' }, hlc: (await wang.last(DIRECT)).hlc, origin: 'online' })
+      zhang.back()
+      await run(1_000)
+      wang.back()
+      await run(6_000)
+      const files = (await zhang.sync.listMessages(DIRECT)).filter((m) => m.kind === 'file')
+      expect(files).toMatchObject([{ seq: 2, content: { file: { id: 88 } }, p2p: { state: 'archived' } }])
+      expect([files[0]!.p2p!.path, [...zhang.link.disk.keys()]]).toEqual(how === '一半' ? [undefined, []] : ['D:\\收.zip', ['D:\\收.zip']])
+      expect(zhang.direct.files.receiving(DIRECT, files[0]!.id)).toBeUndefined()
+    }
   })
 })

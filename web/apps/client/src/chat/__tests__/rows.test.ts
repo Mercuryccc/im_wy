@@ -252,6 +252,15 @@ describe('直连消息', () => {
     expect(status('direct', { state: 'archived', acks: [ack(21)] })).toBeUndefined()
   })
 
+  it('别人发来的：只有没能存档时写出原因', () => {
+    const theirs = (p2p: Parameters<typeof own>[0]) =>
+      take(messages([own({ raw: 'x', received_at: '', ...p2p }, { sender_id: 21 })], { direct: { convType: 'group', connected: true, on: false, since: 0 } }), 1)[0].direct
+    expect([theirs({}), theirs({ state: 'archived' })]).toEqual([undefined, undefined])
+    expect(theirs({ state: 'rejected', reason: 'id_conflict' })).toEqual({ text: '未能存档：消息编号被占用', tone: 'bad' })
+    expect(theirs({ state: 'rejected', reason: 'not_member' })?.text).toBe('未能存档：对方已不在这个会话里')
+    expect(theirs({ state: 'rejected', reason: 'cert_revoked' })?.text).toBe('未能存档：对方的直连证书已被吊销')
+  })
+
   it('本机自己不能直连时：没送达的等服务器恢复，不说等对方上线', () => {
     const cut = (p2p: Parameters<typeof own>[0]) => status('direct', p2p, false, false)
     expect(cut({})).toBe('等服务器恢复后送达')
