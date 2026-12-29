@@ -265,7 +265,7 @@ function use(): void {
             class="btn btn-sm btn-g"
             @click="discard"
           >
-            放弃
+            {{ inserted ? '关闭' : '放弃' }}
           </button>
         </div>
       </div>

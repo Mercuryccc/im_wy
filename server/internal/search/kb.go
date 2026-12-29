@@ -40,7 +40,8 @@ var KindKB = task.Kind{Name: "ai.kb_index", Queue: QueueKB, Summary: func(p []by
 
 type kbJob struct {
 	Entries []int64 `json:"entries,omitempty"`
-	Blob    string  `json:"blob,omitempty"` // 或者当前版本是这个 blob 的文件，32 位十六进制
+	Blob    string  `json:"blob,omitempty"`  // 或者当前版本是这个 blob 的文件，32 位十六进制
+	After   int64   `json:"after,omitempty"` // 上一段做到这个文件
 }
 
 var kb = &family{name: "im-kb", timeField: "at", tieField: "entry_id", mappings: properties(obj{
@@ -173,7 +174,13 @@ func squeeze(s string, paged, sheet bool) string {
 
 func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, error) {
 	b := &batch{tasks: tasks, errs: make([]error, len(tasks))}
-	texts := &textCache{texts: s.texts}
+	type blobJob struct {
+		kbJob
+		id    []byte
+		owner int
+	}
+	var jobs []blobJob
+	n := newNeed()
 	for i, t := range tasks {
 		var j kbJob
 		if b.errs[i] = t.Decode(&j); b.errs[i] != nil {
@@ -184,37 +191,54 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 			b.errs[i] = task.Permanent(errors.New("search: 知识库任务的内容不对"))
 			continue
 		}
-		if err := s.addKB(ctx, b, i, j.Entries, texts); err != nil {
-			return nil, err
-		}
-		if len(blob) == 0 {
+		if len(blob) > 0 {
+			jobs = append(jobs, blobJob{j, blob, i})
 			continue
 		}
-		if err := s.entriesOfBlob(ctx, blob, func(r db.EntriesToIndexRow) error { return s.addKBFile(ctx, b, i, r, texts) }); err != nil {
-			return nil, err
+		n.add(i, j.Entries, j.After)
+	}
+	w := s.kbEntries(ctx, b)
+	if err := s.addEntries(ctx, b, n, s.quota, w); err != nil {
+		return nil, err
+	}
+	if err := s.quota.split(len(jobs), func(k int, left *quota) error {
+		j := jobs[k]
+		after, done, err := s.entriesOfBlob(ctx, j.id, j.After, left, w, j.owner)
+		if err == nil && !done {
+			b.later(KindKB, kbJob{Blob: j.Blob, After: after}, []int{j.owner})
 		}
+		return err
+	}); err != nil {
+		return nil, err
 	}
 	return s.finish(ctx, b)
 }
 
-// addKB 把这些目录项里的文件加给第 i 个任务；已经彻底删除的加一条删除。
-func (s *Indexer) addKB(ctx context.Context, b *batch, i int, ids []int64, texts *textCache) error {
-	gone, err := s.eachFile(ctx, ids, func(r db.EntriesToIndexRow) error { return s.addKBFile(ctx, b, i, r, texts) })
-	for _, id := range gone {
-		b.add(i, document{family: kb, id: entryKey(id), version: deleteVersion, after: func(ctx context.Context, err error) error { return s.saveKB(ctx, id, nil, err) }})
-	}
-	return err
+// kbEntries 写进知识库的索引。正文还没抽取好的，上一个版本的片段也删掉；抽取好以后会再来一次。
+func (s *Indexer) kbEntries(ctx context.Context, b *batch) entryWriter {
+	texts := &textCache{texts: s.texts}
+	return entryWriter{KindKB, func(r db.EntriesToIndexRow, owners []int) error {
+		d := document{family: kb, id: entryKey(r.ID)}
+		if _, ok := b.at[d.key()]; !ok {
+			var job *db.SaveIndexJobParams
+			var err error
+			if d, job, err = s.kbDocument(ctx, r, texts); err != nil {
+				return err
+			}
+			d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
+		}
+		b.add(d, owners...)
+		return nil
+	}, func(id int64) document {
+		return document{family: kb, id: entryKey(id), version: deleteVersion, after: func(ctx context.Context, err error) error { return s.saveKB(ctx, id, nil, err) }}
+	}}
 }
 
-// addKBFile 加一个文件。正文还没抽取好的，上一个版本的片段也删掉；抽取好以后会再来一次。
-func (s *Indexer) addKBFile(ctx context.Context, b *batch, i int, r db.EntriesToIndexRow, texts *textCache) error {
-	d, job, err := s.kbDocument(ctx, r, texts)
-	if err != nil {
-		return err
-	}
-	d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
-	b.add(i, d)
-	return nil
+// repairEntries 是对账要补写的目录项，不限额度。
+func (s *Indexer) repairEntries(ctx context.Context, b *batch, ids []int64, w entryWriter) error {
+	n := newNeed()
+	n.add(0, ids, 0)
+	return s.addEntries(ctx, b, n, noQuota, w)
 }
 
 // kbDocument 是一个文件在知识库里该有的文档（没有 body 的要删掉）和状态；在回收站里的没有状态。片段数在写文档时才算出来。

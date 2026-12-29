@@ -114,6 +114,8 @@ describe('面板什么时候有', () => {
     expect(askOpen.value).toBe(false)
     state.value = { at: 'gone' }
     expect(askable.value).toBe(false)
+    state.value = { at: 'none', reason: '文件是空的或已损坏，打不开' }
+    expect(askable.value).toBe(false)
     state.value = { at: 'loading' }
     const can = ['a.docx', 'a.TXT', 'a.png', 'a.zip', 'a.mp4', '没有扩展名'].map((name, i) => ((target.value = { file: { id: 10 + i, name }, library: true }), askable.value))
     expect(can).toEqual([true, true, false, false, false, false]) // 图片、压缩包、音视频不进知识库

@@ -26,6 +26,8 @@ type fakeES struct {
 	during  func()                     // 第一次批量写入时发生的事
 	aliases map[string]map[string]obj  // 索引 → 别名
 	docs    map[string]map[string]fdoc // 索引 → 文档 ID → 文档
+	writes  map[string]int             // 每份文档写了几次
+	lag     time.Duration              // 每次批量写入要这么久
 	fresh   map[string]int             // 刷新时知识库每天有几份文档，比较时看到的是这个
 }
 
@@ -35,7 +37,7 @@ type fdoc struct {
 }
 
 func newFakeES(t *testing.T) (*fakeES, *Index) {
-	f := &fakeES{aliases: map[string]map[string]obj{}, docs: map[string]map[string]fdoc{}}
+	f := &fakeES{aliases: map[string]map[string]obj{}, docs: map[string]map[string]fdoc{}, writes: map[string]int{}}
 	f.Server = httptest.NewServer(f)
 	t.Cleanup(f.Close)
 	return f, NewIndex(es.New(f.URL, "", ""), "")
@@ -111,6 +113,7 @@ func (f *fakeES) bulk(r *http.Request) (items []obj) {
 		f.during()
 		f.during = nil
 	}
+	time.Sleep(f.lag)
 	in := bufio.NewScanner(r.Body)
 	in.Buffer(nil, 64<<20)
 	for in.Scan() {
@@ -122,6 +125,7 @@ func (f *fakeES) bulk(r *http.Request) (items []obj) {
 		_ = json.Unmarshal(in.Bytes(), &meta)
 		for action, m := range meta {
 			d, status := fdoc{version: m.Version}, http.StatusOK
+			f.writes[m.ID]++
 			if action == "index" {
 				in.Scan()
 				d.body = append(d.body, in.Bytes()...)

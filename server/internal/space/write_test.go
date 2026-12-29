@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/db"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 )
@@ -249,7 +250,7 @@ func TestWriteConcurrency(t *testing.T) {
 	sp := e.spaceID(t, wang, dept3)
 	r := gin.New()
 	h := NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) int64 { id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64); return id })
-	h.SetLimiter(ratelimit.New(nil, &slots{held: map[string]int{}}, nil))
+	h.SetLimiter(ratelimit.New(allowed{"space.writes " + strconv.Itoa(wang): 1000, "space.writes " + strconv.Itoa(li): 1000}, &slots{held: map[string]int{}}, nil))
 	h.Register(r)
 	e.h = r
 	e.conn.SetMaxOpenConns(10)
@@ -293,5 +294,46 @@ func TestWriteConcurrency(t *testing.T) {
 	}
 	if wait(writeConcurrency); got[201] != 1 || got[409] != writeConcurrency-1 {
 		t.Errorf("一共返回 %v", got)
+	}
+}
+
+// allowed 是每个名称还能用几次。
+type allowed map[string]int
+
+var allowMu sync.Mutex
+
+func (a allowed) Allow(_ context.Context, name, subject string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	allowMu.Lock()
+	defer allowMu.Unlock()
+	a[name+" "+subject]--
+	return a[name+" "+subject] >= 0, 90 * time.Second, nil
+}
+
+// 移动、删除、恢复目录合起来限频，按人计，超过时什么都不改；移动文件不算。
+func TestDirLimit(t *testing.T) {
+	e := newEnv(t)
+	sp := e.spaceID(t, wang, dept3)
+	a, b := e.mkdir(t, wang, sp, 0, "甲"), e.mkdir(t, wang, sp, 0, "乙")
+	f, _ := e.add(t, wang, sp, 0, e.upload(t, wang, sp, "1.txt", "one"), "", 201)
+	left := allowed{"space.dirs " + strconv.Itoa(wang): 3}
+	e.svc.limiter = left
+	move := func(id, to int64, want int) protocol.Error {
+		t.Helper()
+		return e.call(t, wang, "POST", fmt.Sprintf("/%d/entries/%d/move", sp, id), fmt.Sprintf(`{"parent_id": %d}`, to), want, nil)
+	}
+	move(b, a, 200)
+	e.del(t, wang, sp, b)
+	e.call(t, wang, "POST", fmt.Sprintf("/%d/trash/%d/restore", sp, b), "", 200, nil)
+	if err := move(b, 0, 429); err.Code != protocol.CodeRateLimited || err.Details["retry_after"] != 90.0 {
+		t.Errorf("超过时 = %+v", err)
+	}
+	e.call(t, wang, "DELETE", fmt.Sprintf("/%d/entries/%d", sp, b), "", 429, nil)
+	var parent int64
+	if e.one(t, &parent, "SELECT parent_id FROM space_entries WHERE id = ? AND trash_id IS NULL", b); parent != a {
+		t.Errorf("超过时还是改了：在 %d 里", parent)
+	}
+	move(f.ID, a, 200)
+	if len(left) != 1 || left["space.dirs "+strconv.Itoa(wang)] != -2 {
+		t.Errorf("剩下的次数不对：%v", left)
 	}
 }

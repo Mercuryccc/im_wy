@@ -9,7 +9,7 @@
  * - 新消息提醒：当前没在看的会话才提醒，免打扰的会话 @我 / 群公告仍提醒；
  * - 空闲上报（org.md）：页面不可见或 10 分钟没有操作算空闲，只在变化时上报。
  */
-import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import type { ConvBrief, ConvMember, ConvMemberRead, FilePolicyResponse, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
 import {
   ApiError,
@@ -130,9 +130,11 @@ function nameOf(id: number): string | undefined {
 export const names = computed(() => {
   void state.bookTick
   void state.metaTick
+  // 每条消息都要查：先建好表，不逐个去读响应式的成员
+  const roles = new Map(toRaw(meta).members.map((m) => [m.user.id, m.role]))
   return {
     nameOf,
-    roleOf: (id: number): string | undefined => meta.members.find((m) => m.user.id === id)?.role,
+    roleOf: (id: number): string | undefined => roles.get(id),
   }
 })
 
@@ -214,13 +216,14 @@ export const meProfile = computed(() => {
 })
 
 /** 一行会话的展示数据。 */
-export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean; icon?: string } {
+export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean; failed: boolean; icon?: string } {
   const conv = entry.conv
   return {
     title: entry.kind === 'ai' ? 'AI 助手' : conversationTitle(conv),
     preview: conv.last_msg ? conversationPreview(conv, { meId: state.meId, nameOf }) : conv.id ? '' : '提问、写作、翻译',
     time: lastTime(conv),
     mention: entry.kind === 'conv' && (!!conv.mention_local || (conv.mention_seq ?? 0) > (conv.read_seq ?? 0)),
+    failed: (conv.last_msg as StoredMessage | undefined)?.local?.status === 'failed',
     icon: conv.type === 'app' && entry.kind === 'conv' ? appSender('app', conv.peer_app_id).icon : undefined,
   }
 }
@@ -241,7 +244,7 @@ export const activeMembers = computed(() => {
 })
 export const activeReads = computed(() => {
   void state.metaTick
-  return meta.reads
+  return toRaw(meta).reads
 })
 export const hasOlder = computed(() => meta.hasMore)
 /** 打开着的会话最近一页已经拉到（打开时拉的，或失败后由后台补上的）：之前屏幕上只有本机存着的那几条，不满一屏也不用往前取。 */
@@ -557,6 +560,7 @@ function switchTo(convId: number): void {
   meta.members = []
   meta.reads = []
   meta.hasMore = true
+  state.metaTick++
 }
 
 /**
@@ -837,8 +841,7 @@ function onPush(frame: Frame): void {
 
 /** 补传后服务端推给全体成员，也包括直连时已经收到的人：那时提醒过了，不再提醒。 */
 async function noticeResynced(msg: StoredMessage): Promise<void> {
-  const local = await engine.store.getMessage(msg.conv_id, msg.id)
-  if (!local?.p2p) considerNotice(msg)
+  if (!(await engine.hadDirect(msg))) considerNotice(msg)
 }
 
 /** 用户正在看聊天界面：页面可见且窗口在前台。 */

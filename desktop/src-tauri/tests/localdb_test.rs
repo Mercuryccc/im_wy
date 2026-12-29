@@ -169,11 +169,18 @@ fn reopen_keeps_data_and_fails_unsent() {
         let mut failed = msg(1, "f", "6", None, "早就失败");
         failed["local"] = json!({ "status": "failed", "error": "发送超时，请手动重发", "failedAt": 1 });
         db::put_message(&conn, &failed).unwrap();
+        // 会话 1 的最后一条就是没发出的；会话 2 的 ID 一样，是别的消息
+        db::put_conversation(&conn, &json!({ "id": 1, "name": "周会", "last_msg": sending })).unwrap();
+        db::put_conversation(&conn, &json!({ "id": 2, "last_msg": { "id": "s", "content": { "text": "别的" } } })).unwrap();
         db::set_local_max_seq(&conn, 1, 3).unwrap();
     }
     let conn = db::open(&path, &KEY, 1234).unwrap();
     let s = db::get_message(&conn, 1, "s").unwrap().unwrap();
     assert_eq!(s["local"], json!({ "status": "failed", "failedAt": 1234, "ask": { "model_id": "3:deepseek-chat" } }));
+    let convs = db::list_conversations(&conn).unwrap();
+    let conv = |id: i64| convs.iter().find(|c| c["id"] == id).unwrap();
+    assert_eq!((&conv(1)["last_msg"], &conv(1)["name"]), (&s, &json!("周会")));
+    assert_eq!(conv(2)["last_msg"], json!({ "id": "s", "content": { "text": "别的" } }));
     let f = db::get_message(&conn, 1, "f").unwrap().unwrap();
     assert_eq!(f["local"]["error"], "发送超时，请手动重发");
     assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), Some(3));

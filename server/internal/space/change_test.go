@@ -16,6 +16,7 @@ func TestOnChange(t *testing.T) {
 	e := newEnv(t)
 	var got []int64
 	e.svc.onChange = func(_ context.Context, _ *db.Queries, ids []int64) error { got = append(got, ids...); return nil }
+	e.svc.onMoveDir = func(_ context.Context, _ *db.Queries, dir int64) error { got = append(got, -dir); return nil }
 	sp := e.spaceID(t, wang, protocol.SpaceListQuery{Kind: protocol.SpaceKindPersonal})
 	rev := func(id int64) (n int64) {
 		t.Helper()
@@ -63,7 +64,7 @@ func TestOnChange(t *testing.T) {
 	step("文件改名", rename(f, "2.txt"), []int64{f}, f)
 	step("目录改名", rename(a, "丙"), nil)
 	step("移动文件", post(fmt.Sprintf("/entries/%d/move", f), fmt.Sprintf(`{"parent_id": %d}`, b)), []int64{f}, f)
-	step("移动目录", post(fmt.Sprintf("/entries/%d/move", b), fmt.Sprintf(`{"parent_id": %d}`, a)), []int64{b}, f)
+	step("移动目录", post(fmt.Sprintf("/entries/%d/move", b), fmt.Sprintf(`{"parent_id": %d}`, a)), []int64{-b}, f)
 	step("删除目录", func() { e.del(t, wang, sp, a) }, []int64{a}, f)
 	step("恢复目录", post(fmt.Sprintf("/trash/%d/restore", a), ""), []int64{a}, f)
 	step("删除文件", func() { e.del(t, wang, sp, f) }, []int64{f}, f)

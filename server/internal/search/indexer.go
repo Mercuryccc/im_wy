@@ -11,7 +11,6 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
-	"im/server/internal/es"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
@@ -61,6 +60,7 @@ type Indexer struct {
 	// Backlog 返回搜索索引、知识库索引两个队列里还没做的任务数，对账前等它做完；nil 表示不等。
 	Backlog func(ctx context.Context) (int64, error)
 
+	quota             quota
 	probeMax, stepMax time.Duration
 }
 
@@ -69,7 +69,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, Auditor: auth.LogAuditor{Log: log}, log: log, probeMax: probeMax, stepMax: stepMax}
+	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, Auditor: auth.LogAuditor{Log: log}, log: log, quota: batchQuota, probeMax: probeMax, stepMax: stepMax}
 }
 
 // RegisterTasks 登记搜索索引队列和定时任务。
@@ -79,19 +79,6 @@ func (s *Indexer) RegisterTasks(reg *task.Registry) {
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReconcile, Label: "搜索索引对账", At: reconcileAt, Run: s.reconcile})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobAIKBRebuild, Label: "AI 知识库重建", Run: s.rebuildKB})
-}
-
-// batch 是一批任务和它们要写的文档；owner[i] 是 docs[i] 属于第几个任务。
-type batch struct {
-	tasks []*task.Task
-	errs  []error
-	docs  []document
-	owner []int
-}
-
-func (b *batch) add(i int, d document) {
-	b.docs = append(b.docs, d)
-	b.owner = append(b.owner, i)
 }
 
 func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, error) {
@@ -112,24 +99,6 @@ func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, erro
 		return nil, err
 	}
 	return s.finish(ctx, b)
-}
-
-// finish 写好一批文档，返回各任务的结果。
-func (s *Indexer) finish(ctx context.Context, b *batch) ([]error, error) {
-	if len(b.docs) == 0 {
-		return b.errs, nil
-	}
-	errs, err := s.x.write(ctx, b.docs)
-	if err := errors.Join(append(errs, err)...); errors.Is(err, es.ErrUnavailable) {
-		return nil, task.Hold(err) // Elasticsearch 停了或太忙：整批等它恢复，不进死信
-	}
-	if err != nil {
-		return nil, err
-	}
-	for i, err := range errs {
-		b.errs[b.owner[i]] = errors.Join(b.errs[b.owner[i]], err)
-	}
-	return b.errs, nil
 }
 
 // messageTasks 解出这批里的消息任务：消息 ID（16 字节）→ 第几个任务，和不重复的 ID。
@@ -169,9 +138,7 @@ func (s *Indexer) loadMessages(ctx context.Context, b *batch, want map[string][]
 		if !indexable(r.Kind, r.ContentText) {
 			continue
 		}
-		for _, i := range want[string(r.ID)] {
-			b.add(i, messageDocument(r))
-		}
+		b.add(messageDocument(r), want[string(r.ID)]...)
 	}
 	return nil
 }

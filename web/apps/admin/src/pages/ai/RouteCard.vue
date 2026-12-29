@@ -18,7 +18,7 @@ const columns: ColumnDef[] = [
   { prop: 'feature', label: '能力', width: 136, slot: true, tooltip: false },
   { prop: 'primary', label: '首选模型', minWidth: 224, slot: true, tooltip: false },
   { prop: 'fallback', label: '备选模型', minWidth: 224, slot: true, tooltip: false },
-  { prop: 'selectable_models', label: '用户可选', minWidth: 128, slot: true },
+  { prop: 'selectable_models', label: '用户可选', minWidth: 160, slot: true, tooltip: false },
   { prop: 'allow_public', label: '允许公网', width: 96, slot: true, tooltip: false },
   { prop: 'public_scope', label: '开放范围', width: 128, slot: true },
   { prop: 'ops', label: '操作', width: 80, align: 'right', fixed: 'right', slot: true, tooltip: false },
@@ -57,6 +57,13 @@ function noteOf(row: AIRoute, key: Which['key'], id: string): { text: string; of
   const [mine, other] = [row[key], draftOf(row)[otherOf(key)]]
   if (other !== id) return { text: '', off: false }
   return mine ? { text: `（和${key === 'primary' ? '备选' : '首选'}对调）`, off: false } : { text: '（已是首选）', off: true }
+}
+
+/** “用户可选”一格的文字：最多折两行，放不下的悬停看全文。 */
+function pickText(row: AIRoute): string {
+  const names = row.selectable_models.map(fullOf).join('、')
+  if (canPick(row.feature)) return names || '不能选'
+  return names ? `不起作用：${names}` : '—'
 }
 
 /** 换首选或备选。接口整份替换，所以先取最新的，只换这一项；和表格里的不是同一份，说明别人刚改过，不提交。 */
@@ -153,9 +160,9 @@ const scopeOf = (r: AIRoute): string => (r.allow_public ? openTo(depts, r) || '�
       </template>
       <template #cell-selectable_models="{ row }">
         <span
-          class="dim"
-          :title="canPick(row.feature) ? undefined : NO_PICK"
-        >{{ !canPick(row.feature) && row.selectable_models.length ? '不起作用：' : '' }}{{ row.selectable_models.map(fullOf).join('、') || (canPick(row.feature) ? '不能选' : '—') }}</span>
+          class="dim two"
+          :title="[pickText(row), canPick(row.feature) ? '' : NO_PICK].filter((t) => t && t !== '—').join('\n')"
+        >{{ pickText(row) }}</span>
       </template>
       <template #cell-allow_public="{ row }">
         <span :class="{ dim: !row.allow_public }">{{ row.allow_public ? '允许' : '关闭' }}</span>
@@ -192,6 +199,7 @@ const scopeOf = (r: AIRoute): string => (r.allow_public ? openTo(depts, r) || '�
 .cap { display: flex; align-items: center; gap: 8px; color: var(--am); }
 .cap b { font-weight: 500; color: var(--ink); }
 .dim { color: var(--ink2); }
+.two { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 20px; }
 .routes :deep(.el-table .el-select) { max-width: 320px; }
 small { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--ink3); }
 small.warn { color: var(--warn-tx); }
