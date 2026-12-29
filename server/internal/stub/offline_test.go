@@ -337,6 +337,20 @@ func TestOfflineSync(t *testing.T) {
 		t.Fatalf("file = %+v", fc)
 	}
 
+	// 引用的消息不是签名里写的那个人发的，去掉引用。
+	quote := func(n int, sender int64) protocol.OfflineSyncItem {
+		return offlineSign(t, wKey, wq(n, 2048, protocol.MsgKindText, protocol.TextContent{Text: "同意", Quote: &protocol.MsgQuote{MsgID: offlineMsgID(1), SenderID: sender}}, now))
+	}
+	ok[protocol.OfflineSyncResponse](t, c.request(protocol.FrameSyncOffline, protocol.OfflineSyncRequest{Items: []protocol.OfflineSyncItem{quote(40, 9), quote(41, 0), quote(42, 21)}}))
+	h = convOK[protocol.ConvHistoryResponse](t, convDo(t, srv, wl.AccessToken, http.MethodGet, "/2048/messages?msg_ids="+offlineMsgID(40)+","+offlineMsgID(41)+","+offlineMsgID(42), nil), http.StatusOK)
+	quoted := map[string]bool{}
+	for _, m := range h.Items {
+		quoted[m.ID] = decode[protocol.TextContent](t, m.Content).Quote != nil
+	}
+	if len(quoted) != 3 || !quoted[offlineMsgID(40)] || !quoted[offlineMsgID(41)] || quoted[offlineMsgID(42)] {
+		t.Fatalf("带引用的 = %v", quoted)
+	}
+
 	// 文件名用签名里的，不允许的类型不收；发送者离开以后只收仍在会话里的人代交的。
 	s.mu.Lock()
 	defer s.mu.Unlock()

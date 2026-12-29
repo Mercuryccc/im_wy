@@ -58,6 +58,10 @@ function isId(v: unknown): v is number {
   return typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 }
 
+/** 原文要存在本机：不用到的长度不收。 */
+const CERT_SERIAL_MAX = 32
+const MIME_MAX = 127
+
 /** 签名对象每一层认得的键。 */
 const TOP_KEYS = ['v', 'id', 'conv_id', 'sender_id', 'device_id', 'cert_serial', 'kind', 'content', 'hlc']
 const CONTENT_KEYS: Record<string, string[]> = {
@@ -94,11 +98,13 @@ export function decodeRaw(raw: unknown): OfflineSignedMessage | undefined {
     if (bytes.length > RAW_MAX_BYTES) return undefined
     json = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     v = JSON.parse(json)
+    // 垫了很多空白的不收：原文要存在本机。各端的写法可以稍有不同，留一倍的余量
+    if (bytes.length > 2 * new TextEncoder().encode(JSON.stringify(v)).length) return undefined
   } catch {
     return undefined
   }
   if (!isObject(v) || v.v !== OfflineSignedVersion || typeof v.id !== 'string' || !isUuid7(v.id)) return undefined
-  if (!isId(v.conv_id) || !isId(v.sender_id) || typeof v.device_id !== 'string' || typeof v.cert_serial !== 'string') return undefined
+  if (!isId(v.conv_id) || !isId(v.sender_id) || typeof v.device_id !== 'string' || typeof v.cert_serial !== 'string' || v.cert_serial.length > CERT_SERIAL_MAX) return undefined
   // hlc 是 63 位以内的十进制：本地库和服务端都按有符号 64 位存
   if (typeof v.hlc !== 'string' || !/^[1-9]\d{0,18}$/.test(v.hlc) || BigInt(v.hlc) > 0x7fff_ffff_ffff_ffffn) return undefined
   if (!isObject(v.content) || !contentShapeOk(v.kind, v.content) || !unambiguous(json, v)) return undefined
@@ -106,7 +112,7 @@ export function decodeRaw(raw: unknown): OfflineSignedMessage | undefined {
 }
 
 function contentShapeOk(kind: unknown, c: Record<string, unknown>): boolean {
-  if (c.quote !== undefined && !(isObject(c.quote) && typeof c.quote.msg_id === 'string')) return false
+  if (c.quote !== undefined && !(isObject(c.quote) && typeof c.quote.msg_id === 'string' && isUuid7(c.quote.msg_id))) return false
   if (kind === 'text') {
     if (typeof c.text !== 'string' || c.text === '') return false
     if (c.mentions !== undefined && !(Array.isArray(c.mentions) && c.mentions.every(isId) && new Set(c.mentions).size === c.mentions.length)) return false
@@ -123,7 +129,7 @@ function isFileDesc(f: unknown): f is OfflineFileDesc {
     isObject(f) &&
     typeof f.name === 'string' && f.name !== '' && f.name.length <= 255 && !/[\\/:*?"<>|\p{Cc}]/u.test(f.name) && plainName(f.name) === f.name &&
     typeof f.size === 'number' && Number.isSafeInteger(f.size) && f.size >= 0 &&
-    typeof f.mime === 'string' &&
+    typeof f.mime === 'string' && f.mime.length <= MIME_MAX &&
     typeof f.sha256 === 'string' && /^[0-9a-f]{64}$/.test(f.sha256)
   )
 }

@@ -137,7 +137,7 @@
 | `not_found` | 404 | 会话、空间或目录不存在，或无权知道它是否存在 | — |
 | `space_quota_exceeded` | 409 | 空间剩余容量不足 | `quota_bytes` 容量、`used_bytes` 已用、`need_bytes` 本次需要，字节（同 [spaces.md](spaces.md)） |
 | `invalid_request` | 400 | 字段缺失或格式不对；`purpose` 为 `open` 或 `avatar` | `fields` |
-| `rate_limited` | 429 | 创建过于频繁，或本人未完成的上传太多 | `reason`：`too_frequent` 或 `too_many_uploads` |
+| `rate_limited` | 429 | 创建过于频繁、本人未完成的上传太多，或本人同时进行的创建、取消请求超过 6 个 | `reason`：`too_frequent` 或 `too_many_uploads`，同时进行的超过时没有；`retry_after`：秒 |
 
 示例（服务器已有相同文件，返回秒传挑战）：
 
@@ -293,6 +293,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 
 - 响应 204；会话不存在也返回 204。
 - 已完成的会话返回 409 `conflict`：文件已入库，用不到的文件按「用途」里的规则清理。
+- 本人同时进行的创建、取消请求超过 6 个时返回 429 `rate_limited`。
 
 ## GET /api/v1/files/{file_id}
 
@@ -537,6 +538,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 | --- | --- |
 | 创建上传 | 每人每分钟 60 次 |
 | 未完成的上传会话 | 每人同时最多 20 个 |
+| 创建、取消上传 | 每人同时最多 6 个请求，两种合计 |
 | 分块上传 | 每人同时最多 6 个请求（够两个文件各 3 路并发） |
 | 完成上传、秒传应答 | 每人同时最多 6 个请求 |
 | 申请下载票据 | 每人每分钟 60 次 |

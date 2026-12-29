@@ -14,6 +14,7 @@ import {
   messageFile,
   messageSummary,
   messageTime,
+  plainName,
   readStats,
   recordView,
   senderLabel,
@@ -182,12 +183,21 @@ const REJECT_TEXT: Record<string, string> = {
   cert_revoked: '这台电脑的直连证书已被吊销',
   id_conflict: '消息编号被占用',
 }
+/** 别人发来的：说的是发送者。 */
+const THEIR_REJECT_TEXT: Record<string, string> = {
+  not_member: '对方已不在这个会话里',
+  submitter_not_member: '你已不在这个会话里',
+  cert_unknown: '对方的直连证书无效',
+  cert_expired: '对方的直连证书已过期',
+  cert_revoked: '对方的直连证书已被吊销',
+}
 
-/** 本人直连消息的投递文字（docs/design/降级状态机.md §5）。 */
+/** 直连消息的投递文字（docs/design/降级状态机.md §5）；别人发来的只在没能存档时有。 */
 function delivery(msg: StoredMessage, ctx: RowContext): DeliveryVM | undefined {
   const { p2p } = msg
   if (!p2p || p2p.state === 'archived') return undefined
-  if (p2p.state === 'rejected') return { text: `未能存档：${REJECT_TEXT[p2p.reason ?? ''] ?? '服务器没有接收'}`, tone: 'bad' }
+  const reason = p2p.reason ?? ''
+  if (p2p.state === 'rejected') return { text: `未能存档：${(msg.sender_id !== ctx.meId && THEIR_REJECT_TEXT[reason]) || REJECT_TEXT[reason] || '服务器没有接收'}`, tone: 'bad' }
   const people = new Set((p2p.acks ?? []).filter((a) => a.user_id !== ctx.meId).map((a) => a.user_id)).size
   const type = ctx.direct?.convType
   if (ctx.direct?.connected) return { text: people ? '已送达 · 待补传到服务器' : '待补传到服务器', tone: 'q' }
@@ -227,7 +237,7 @@ function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, 
     : recalled
       ? '该消息已撤回'
       : (quote.summary ?? messageSummary(target ?? { kind: quote.kind ?? '', content: undefined, sender_kind: quote.sender_kind }))
-  return { who, text, seq: quote.seq, msgId: quote.msg_id }
+  return { who, text: plainName(text), seq: quote.seq, msgId: quote.msg_id }
 }
 
 /** 被回答的提问；不在本机时只写是谁问的。 */
@@ -303,7 +313,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     segments: isText ? segmentsOf(content, ctx) : [],
     summary: isText ? '' : messageSummary(msg),
     ...fileOf(msg, ctx),
-    direct: mine ? delivery(msg, ctx) : undefined,
+    direct: mine || msg.p2p?.state === 'rejected' ? delivery(msg, ctx) : undefined,
     app,
     ai: aiVM(msg, isText ? content.text : app?.kind === 'markdown' ? app.text : messageSummary(msg), byId, ctx),
     record: recordView(msg.kind, msg.content),
