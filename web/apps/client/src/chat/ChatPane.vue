@@ -43,7 +43,7 @@ import {
   stickersFailed,
   stickersLoaded,
 } from '../im/stickers'
-import { presenceText, usePresence } from '../im/presence'
+import { presenceText, presenceTone, usePresence } from '../im/presence'
 import {
   activeCaps,
   activeConversation,
@@ -82,6 +82,7 @@ import {
   resumeDownload,
   resumeUpload,
   savedPathOf,
+  storedInOf,
   savePathTaken,
   sendFiles,
   transferPanelOpen,
@@ -187,7 +188,7 @@ function fileStateOf(row: RowVM) {
   if (row.kind !== 'message' || !row.file) return undefined
   return {
     direct: row.localFile && { ...row.localFile, receiving: receivingOf(convId.value, row.key) },
-    instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), interrupted: isInterrupted(row.file.id), saved: !!savedPathOf(row.file.id) }
+    instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), interrupted: isInterrupted(row.file.id), saved: !!savedPathOf(row.file.id), stored: storedInOf(row.file.id) }
 }
 
 // ---- 滚动、定位、已读 ----
@@ -205,6 +206,15 @@ useFreshCards(() => ({
 
 const peerId = computed(() => (conv.value?.type === 'direct' ? conv.value.peer_user?.id : undefined))
 usePresence(() => (peerId.value !== undefined ? [peerId.value] : []))
+
+/** 单聊对方的状态（原型 FileTransfer）；还没取到、服务器断开时没有。 */
+const peerState = computed(() => {
+  const id = peerId.value
+  if (id === undefined) return undefined
+  if (book.user(id)?.disabled) return { text: '已停用', tone: 's-neu' }
+  const text = presenceText(id)
+  return text ? { text, tone: presenceTone(id) } : undefined
+})
 
 /** 应用会话、AI 对话要经过服务器，降级时不能发。 */
 const appOffline = computed(() => serverDown.value && conv.value?.type === 'app')
@@ -227,8 +237,7 @@ const subtitle = computed(() => {
     case 'direct': {
       const user = c.peer_user ? book.user(c.peer_user.id) : undefined
       const membership = user ? primaryMembership(user) : undefined
-      const parts = [membership ? book.dept(membership.dept_id)?.name : undefined, membership?.title].filter(Boolean)
-      return parts.join(' · ') || (c.peer_user ? presenceText(c.peer_user.id) : '')
+      return [peerState.value?.text, membership?.title, membership && book.dept(membership.dept_id)?.name].filter(Boolean).join(' · ')
     }
     case 'self':
       return '在本机和手机之间传文件'
@@ -620,9 +629,15 @@ function openTransferConv(id: number): void {
           </p>
           <p
             v-else
-            class="num"
+            class="num ell"
+            :title="peerState && subtitle"
           >
-            {{ subtitle }}
+            <i
+              v-if="peerState"
+              class="dot"
+              :class="peerState.tone"
+              aria-hidden="true"
+            />{{ subtitle }}
           </p>
         </div>
         <div class="act cha">
@@ -1016,6 +1031,11 @@ function openTransferConv(id: number): void {
 }
 .onl svg.on {
   color: var(--ok-tx);
+}
+.num .dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 2px;
 }
 .pnh h2 > :last-child {
   color: var(--ink3);

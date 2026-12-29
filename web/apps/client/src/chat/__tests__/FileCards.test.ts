@@ -117,6 +117,12 @@ describe('文件消息卡片', () => {
     expect(wrapper.emitted('reveal')).toHaveLength(1)
   })
 
+  it('刚存进文件库的写明存到哪里，还可以再存到别处', () => {
+    const wrapper = track(mount(FileCard, { props: { ...base, stored: '信息技术部空间' } }))
+    expect(wrapper.get('.fm .num').text()).toBe('2.4 MB · 已存入信息技术部空间')
+    expect(buttons(wrapper)).toContain('存入文件库')
+  })
+
   it('还没上传的文件（ID 为 0）不能下载；发送中的按钮不可点', async () => {
     const wrapper = track(mount(FileCard, { props: { ...base, mine: true, file: { ...file, id: 0 } } }))
     expect(wrapper.get('.xff').text()).toContain('文件还没有上传')

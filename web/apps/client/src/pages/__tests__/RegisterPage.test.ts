@@ -34,6 +34,7 @@ describe('注册页', () => {
     const { api, client } = fakeClient()
     const w = mount(RegisterPage, { props: { client } })
     await flushPromises()
+    for (const text of ['由系统管理员或部门管理员处理', '账号由系统管理员或所选部门的部门管理员审核开通']) expect(w.text()).toContain(text)
     await w.get('form').trigger('submit')
     expect(w.findAll('.errt').map((e) => e.text())).toEqual(['请填写姓名', '请选择部门', '请填写工号', '请填写手机号', '请设置密码'])
     expect(api.register).not.toHaveBeenCalled()
@@ -73,6 +74,7 @@ describe('注册页', () => {
     const req = api.registerUpdate.mock.calls[0]![0]
     expect([req.username, req.password, req.application.username, req.application.password]).toEqual(['IT0040', 'x', 'IT0041', undefined])
     expect(w.get('#rs-t').text()).toBe('已提交，等待管理员审核')
+    expect(w.findAll('dt').find((x) => x.text() === '审核人')!.element.nextElementSibling!.textContent!.trim()).toBe('管理员')
     w.unmount()
   })
 

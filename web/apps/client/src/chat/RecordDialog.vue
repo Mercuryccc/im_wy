@@ -12,7 +12,7 @@ import { revealFile } from '../desktop/download'
 import SaveDialog from '../files/SaveDialog.vue'
 import { isAppLink } from '../files/app-link'
 import { openLink } from '../files/links'
-import { downloadFile, isDownloaded, isInterrupted, savedPathOf } from '../im/transfers'
+import { downloadFile, isDownloaded, isInterrupted, savedPathOf, storedInOf } from '../im/transfers'
 import { openPreview, openSource, target as previewing } from '../preview/state'
 import AiSources from './AiSources.vue'
 import AppCard from './AppCard.vue'
@@ -140,6 +140,7 @@ onBeforeUnmount(() => {
               :downloaded="isDownloaded(e.file.id)"
               :interrupted="isInterrupted(e.file.id)"
               :saved="!!savedPathOf(e.file.id)"
+              :stored="storedInOf(e.file.id)"
               :sending="false"
               @download="downloadFile(e.file)"
               @reveal="reveal(e.file)"

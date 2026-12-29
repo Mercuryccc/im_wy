@@ -24,6 +24,8 @@ const props = defineProps<{
   interrupted?: boolean
   /** 桌面端：已下载到本机（可以打开所在文件夹）。 */
   saved?: boolean
+  /** 刚存进了哪个文件库空间。 */
+  stored?: string
   /** 消息还在发送中（还没有服务端确认）。 */
   sending: boolean
   /** 直连收发的文件。 */
@@ -77,7 +79,10 @@ const ok = computed(() => !missing.value && ((props.mine && props.instant) || pr
           class="ell"
           :title="file.name"
         >{{ file.name || '文件' }}</b>
-        <span class="num">{{ formatFileSize(file.size) }}{{ receiving ? ` · 直连接收中 ${percent}%` : '' }}</span>
+        <span
+          class="num ell"
+          :title="stored && `已存入${stored}`"
+        >{{ formatFileSize(file.size) }}{{ receiving ? ` · 直连接收中 ${percent}%` : '' }}{{ stored ? ` · 已存入${stored}` : '' }}</span>
       </span>
     </div>
     <div
