@@ -175,10 +175,9 @@ func TestReconcileNoReply(t *testing.T) {
 		}
 		quiet = true
 		s := NewIndexer(nil, x, nil, nil, nil)
-		s.probeMax = 100 * time.Millisecond
-		start := time.Now()
-		if _, err := s.reconcile(t.Context(), &task.JobRun{}); !errors.Is(err, es.ErrUnavailable) || time.Since(start) > 5*time.Second {
-			t.Errorf("模板建好 %v：%v，用了 %v", ready, err, time.Since(start))
+		s.probeMax, s.stepMax = 100*time.Millisecond, time.Hour // 没有先看它回不回应的话，要等 1 小时
+		if _, err := s.reconcile(t.Context(), &task.JobRun{}); !errors.Is(err, es.ErrUnavailable) {
+			t.Errorf("模板建好 %v：%v", ready, err)
 		}
 	}
 }

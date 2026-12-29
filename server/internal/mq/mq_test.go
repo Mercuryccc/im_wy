@@ -3,6 +3,7 @@ package mq_test
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -44,16 +45,21 @@ func TestBadURL(t *testing.T) {
 	}
 }
 
+// 没人监听的报错；连得上但不回应的，到 ctx 的时限就返回，不等客户端库自己的超时。
 func TestConnUnreachable(t *testing.T) {
-	// 没人监听的端口：按超时返回错误，不卡住。
-	c := mq.New("amqp://im:x@127.0.0.1:1/", "im-test")
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	start := time.Now()
-	if err := c.Ping(ctx); err == nil {
-		t.Fatal("连不上时应报错")
+	if err := mq.New("amqp://im:x@127.0.0.1:1/", "im-test").Ping(ctx); err == nil {
+		t.Error("连不上时应报错")
 	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Errorf("用了 %s", d)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	short, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	if err := mq.New("amqp://im:x@"+l.Addr().String()+"/", "im-test").Ping(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("不回应的 = %v", err)
 	}
 }

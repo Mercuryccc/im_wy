@@ -116,14 +116,10 @@ func TestDisableAccountPushesCRL(t *testing.T) {
 	e.gw.setOnline(b, web)
 	e.run()
 
-	start := time.Now()
 	if f := e.disable(9); !slices.Equal(f.Devices, []string{"dv_a1"}) {
 		t.Errorf("下线的终端 = %v", f.Devices)
 	}
-	p, ev := e.gw.next(t)
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("过了 %v 才推", d)
-	}
+	p, ev := e.gw.next(t) // 最多等 10 秒，比没有通知时的检查（crlCheck）短得多：等得到就是马上推的
 	if !slices.Equal(p.to, []string{"dv_b"}) || ev.CRLNumber != 1 {
 		t.Errorf("推给 %v，版本号 %d", p.to, ev.CRLNumber)
 	}

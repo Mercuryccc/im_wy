@@ -16,6 +16,7 @@ import (
 
 	"im/server/internal/db"
 	"im/server/internal/kv"
+	"im/server/internal/pace"
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit/ratelimittest"
 )
@@ -161,15 +162,16 @@ func TestFreeName(t *testing.T) {
 			t.Errorf("%s → %s，应为 %s", c.name, got, c.want)
 		}
 	}
-	// 编号用掉很多时也很快：这时锁着空间，占着连接。
-	many := make([]sql.NullString, 40000)
+	// 编号用掉很多时用时也只和个数成正比：这时锁着空间，占着连接。
+	many := make([]sql.NullString, 12000)
 	for i := range many {
 		many[i] = nameKey(fmt.Sprintf("%s (%d)", strings.Repeat("报", 120), i+1))
 	}
-	start := time.Now()
-	if got := freeName(strings.Repeat("报", 120), true, many); !strings.HasSuffix(got, " (40001)") || time.Since(start) > time.Second {
-		t.Errorf("%s，用了 %v", got, time.Since(start))
-	}
+	pace.Linear(t, "用掉的编号", len(many)/4, func(n int) {
+		if got := freeName(strings.Repeat("报", 120), true, many[:n]); !strings.HasSuffix(got, fmt.Sprintf(" (%d)", n+1)) {
+			t.Errorf("用掉 %d 个 = %s", n, got)
+		}
+	})
 }
 
 // 窗口内的变化合并成一次推出，之后的重新计时。

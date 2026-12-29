@@ -1362,15 +1362,11 @@ func TestAIAdminKBAndMetrics(t *testing.T) {
 		t.Fatalf("rebuild = %+v", q)
 	}
 	apiErr(t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/admin/ai/kb/rebuild", nil), http.StatusConflict, protocol.CodeConflict)
-	deadline := time.Now().Add(time.Second)
-	for {
+	adminWaitFor(t, "重建完成", func() bool {
 		stats = aiOK[protocol.AIKBStats](t, get("/api/v1/admin/ai/kb/stats"), http.StatusOK)
-		if (stats.Done == 7 && !stats.Rebuilding) || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if stats.Failed != 0 || stats.Done != 7 || stats.Rebuilding || stats.RebuildStartedAt == nil || stats.RebuildStatus != protocol.MonitorRunSucceeded || !stats.Available {
+		return stats.Done == 7 && !stats.Rebuilding
+	})
+	if stats.Failed != 0 || stats.RebuildStartedAt == nil || stats.RebuildStatus != protocol.MonitorRunSucceeded || !stats.Available {
 		t.Fatalf("after retry and rebuild = %+v", stats)
 	}
 

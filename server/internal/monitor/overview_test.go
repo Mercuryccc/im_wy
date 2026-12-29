@@ -155,12 +155,8 @@ func TestRefreshWhileFrozen(t *testing.T) {
 	e.dead(t, 1, "im.job", t0)
 	id := task.NewID()
 	e.exec(t, "INSERT INTO outbox (task_id, queue, kind, payload, created_at) VALUES (?, 'job', 'x', '{}', ?)", id[:], t0.Add(-11*time.Minute))
-	start := time.Now()
 	for range 2 {
-		e.svc.refresh(context.Background())
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("用了 %v", d)
+		e.svc.refresh(context.Background()) // 假服务等到 ctx 结束：有一项没有时限就做不完
 	}
 	v, _ := e.svc.Overview(context.Background())
 	got := map[string]bool{}

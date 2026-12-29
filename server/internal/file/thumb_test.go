@@ -204,14 +204,10 @@ func TestImageHeaders(t *testing.T) {
 // 解得太慢的图按时停下来，算图片的问题；任务自己到期的照旧返回普通错误，由任务重试。
 func TestDecodeLimit(t *testing.T) {
 	slow := progressive(8000, 8000, 20)
-	start := time.Now()
-	_, err := decodeImage(context.Background(), slow, 50*time.Millisecond)
+	_, err := decodeImage(context.Background(), slow, 50*time.Millisecond) // 没有停下来的话会解完，不报错
 	var bad badImage
 	if !errors.As(err, &bad) || !errors.Is(bad.error, context.DeadlineExceeded) {
 		t.Errorf("太慢 = %v，应为 badImage", err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("过了 %v 才停下", d)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

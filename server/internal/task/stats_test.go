@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -52,12 +53,8 @@ func TestQueuesWhileFrozen(t *testing.T) {
 	m := &Meter{DB: conn, Conn: c, KV: mapKV{}, Topo: DefaultTopology()}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	start := time.Now()
 	got, err := m.Queues(ctx, []QueueConfig{{Name: "a", Label: "甲"}, {Name: "b"}}, now)
-	if err == nil || len(got) != 2 || got[0].Name != "im.a" || got[0].Label != "甲" || got[0].Unfinished != time.Hour || got[1].Unfinished != 0 {
+	if !errors.Is(err, context.DeadlineExceeded) || len(got) != 2 || got[0].Name != "im.a" || got[0].Label != "甲" || got[0].Unfinished != time.Hour || got[1].Unfinished != 0 {
 		t.Errorf("= %+v %v", got, err)
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("等了 %v", d)
 	}
 }
