@@ -244,24 +244,27 @@ func TestHeavyThumbs(t *testing.T) {
 	s.thumbSlot <- struct{}{}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := s.renderThumb(ctx, heavy); errors.As(err, new(badImage)) || !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.renderThumb(ctx, heavy, true); errors.As(err, new(badImage)) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("名额占着 = %v，应为普通错误", err)
+	}
+	if _, err := s.renderThumb(context.Background(), heavy, false); !errors.Is(err, errThumbBusy) {
+		t.Errorf("快队列里名额占着 = %v，应当不等", err)
 	}
 	stop := make(chan struct{})
 	close(stop)
-	if _, err := s.renderThumb(task.WithStop(context.Background(), stop), heavy); !errors.Is(err, task.ErrStopped) {
+	if _, err := s.renderThumb(task.WithStop(context.Background(), stop), heavy, true); !errors.Is(err, task.ErrStopped) {
 		t.Errorf("等的时候要停 = %v", err)
 	}
-	if _, err := s.renderThumb(context.Background(), light); err != nil {
+	if _, err := s.renderThumb(context.Background(), light, false); err != nil {
 		t.Errorf("小图 = %v", err)
 	}
 	<-s.thumbSlot
 	for range 20 { // 名额空着也不再开始新的
-		if _, err := s.renderThumb(task.WithStop(context.Background(), stop), heavy); !errors.Is(err, task.ErrStopped) {
+		if _, err := s.renderThumb(task.WithStop(context.Background(), stop), heavy, true); !errors.Is(err, task.ErrStopped) {
 			t.Fatalf("名额空着、要停 = %v", err)
 		}
 	}
-	if _, err := s.renderThumb(context.Background(), heavy); err != nil || len(s.thumbSlot) != 0 {
+	if _, err := s.renderThumb(context.Background(), heavy, true); err != nil || len(s.thumbSlot) != 0 {
 		t.Errorf("放出名额以后 = %v，还占着 %d 个", err, len(s.thumbSlot))
 	}
 }
@@ -305,7 +308,7 @@ func TestMakeThumb(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		jpg, err := s.makeThumb(context.Background(), id, wrapped, int64(len(c.data)))
+		jpg, err := s.makeThumb(context.Background(), id, wrapped, int64(len(c.data)), false)
 		var bad badImage
 		if c.broken {
 			if !errors.As(err, &bad) || strings.HasPrefix(c.name, "像素") != strings.HasSuffix(err.Error(), " 像素，超过上限") {
@@ -318,7 +321,7 @@ func TestMakeThumb(t *testing.T) {
 			t.Errorf("%s = %s %d×%d, %v", c.name, format, cfg.Width, cfg.Height, err)
 		}
 	}
-	if _, err := s.makeThumb(context.Background(), BlobID{}, nil, thumbMaxBytes+1); !errors.As(err, new(badImage)) {
+	if _, err := s.makeThumb(context.Background(), BlobID{}, nil, thumbMaxBytes+1, false); !errors.As(err, new(badImage)) {
 		t.Errorf("太大 = %v", err)
 	}
 }
@@ -351,7 +354,7 @@ func TestThumbnailTask(t *testing.T) {
 			t.Fatal(err)
 		}
 		var tx *sql.Tx
-		err := e.svc.thumbnail(ctx, BlobID(blob), func() (*sql.Tx, error) {
+		err := e.svc.thumbnail(ctx, BlobID(blob), false, func() (*sql.Tx, error) {
 			var err error
 			tx, err = e.conn.BeginTx(ctx, nil)
 			return tx, err
@@ -417,6 +420,21 @@ func TestThumbnailTask(t *testing.T) {
 	run(broken)
 	if status(broken) != protocol.FileThumbFailed {
 		t.Errorf("坏图片 = %s", status(broken))
+	}
+
+	// 占内存多的图没有轮到名额时改排到慢队列，这个任务算做完，不占着快队列；普通的图照常生成。
+	e.svc.thumbSlot <- struct{}{}
+	big, small := upload("大.png", encodeImage(t, image.NewGray(image.Rect(0, 0, 8192, 8191)), "png")), upload("小.png", encodeImage(t, image.NewGray(image.Rect(0, 0, 30, 20)), "png"))
+	run(big)
+	run(small)
+	if status(big) != protocol.FileThumbPending || e.tasks("file.thumbnail_slow") != 1 || status(small) != protocol.FileThumbReady {
+		t.Errorf("没有名额时 = %s，慢队列 %d 个；普通的 = %s", status(big), e.tasks("file.thumbnail_slow"), status(small))
+	}
+	<-e.svc.thumbSlot
+	if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
+		return e.svc.thumbnail(ctx, e.blobOf(t, big.ID), true, begin)
+	}); err != nil || status(big) != protocol.FileThumbReady {
+		t.Errorf("慢队列 = %s, %v", status(big), err)
 	}
 
 	// 解得太慢的也记为 failed，任务算做完，不再重试。

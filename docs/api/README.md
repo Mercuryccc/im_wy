@@ -560,7 +560,7 @@
 | 文件 · 文件名规则 | http/files.md、http/spaces.md、offline.md、stub.md | 文件名、目录名不能含改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），上传、重命名、应用上传返回 `invalid_char`，补传判为 `invalid_content`；U+200D（表情用）不受影响 |
 | 开放平台与统一认证 · 单点退出，管理后台 · 运行监控 | sso.md | 接口不变。退出通知一次请求最多等 5 秒、一条通知最多 30 秒；CAS 的对方返回 5xx 时不再发其余票据，等重试；每个系统最多记 20 张票据；按应用分成 4 条队列，`queues` 里多出 `sso.logout_2` 到 `sso.logout_4` |
 | 即时通讯 · 消息收发 | ws.md | 待确认加一条：普通成员一条消息最多 @ 多少人（建议 20，等负责人定），现在不限 |
-| 文件 · 缩略图与正文抽取，开放平台 · 应用管理，管理后台 · 运行监控 | http/files.md、http/apps.md、offline.md | 接口不变。有分量重复扫描的普通 JPEG、各次扫描的分量数合计 × 像素太多的渐进式 JPEG、帧和画布大小不同的带透明 WebP 的缩略图记为 `failed`；同一个人 10 分钟里超过 60 张的缩略图进新的慢队列 `file.thumbnail_slow`（缩略图（大批）），`queues` 里多出这一条；应用图标扫描超过 100 次返回 `invalid_image`；名称是文本、内容是 PDF 或 Office 文件的，不再按文本抽取；占内存多的图一次只解一张；im-worker 加内存软上限 `IM_WORKER_MEMORY_MB`，默认 4096 |
+| 文件 · 缩略图与正文抽取，开放平台 · 应用管理，管理后台 · 运行监控 | http/files.md、http/apps.md、offline.md | 接口不变。有分量重复扫描的普通 JPEG、各次扫描的分量数合计 × 像素太多的渐进式 JPEG、帧和画布大小不同的带透明 WebP 的缩略图记为 `failed`；同一个人 10 分钟里超过 60 张的缩略图进新的慢队列 `file.thumbnail_slow`（缩略图（大批）），`queues` 里多出这一条；应用图标扫描超过 100 次返回 `invalid_image`；名称是文本、内容是 PDF 或 Office 文件的，不再按文本抽取；占内存多的图一次只解一张，快队列里没有轮到的转到慢队列；im-worker 加内存软上限 `IM_WORKER_MEMORY_MB`，默认 4096 |
 | 降级模式 · 补传 | offline.md、http/files.md | 字段不变。补传的文件改成签名里的名称以后，按新的扩展名补排缩略图、预览转换和正文抽取；图片消息上传时和签名里的文件名都要是图片，接口桩改成一致 |
 | 降级模式 · 签名格式 | offline.md、stub.md | 签名原文的 `content.quote` 加可选的 `sender_id`（`v` 仍是 1），客户端一律要带，补传时和查到的消息不是同一个发送者就去掉引用。写明 `cert_serial` 最长 32、`mime` 最长 127 个字符、`quote.msg_id` 是 UUIDv7；原文用紧凑写法，直连接收方不收超过 2 倍长的；`rate_limited` 没有给 `retry_after` 时等 1 秒 |
 | 即时通讯 · 消息内容 | messages.md | 接口不变。写明 AI 写的内容里只有本服务器的文件库和公告地址能点（和 http/ai.md 一致） |
