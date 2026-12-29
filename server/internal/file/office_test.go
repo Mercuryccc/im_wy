@@ -2,8 +2,11 @@ package file
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -94,7 +97,7 @@ func (e *env) inTask(fn func(begin func() (*sql.Tx, error)) error) error {
 
 func (e *env) convertOnce(id BlobID, ext string, attempts int) error {
 	return e.inTask(func(begin func() (*sql.Tx, error)) error {
-		return e.svc.convertOffice(context.Background(), id, ext, attempts, false, begin)
+		return e.svc.convertOffice(context.Background(), id, officeJob{Ext: ext}, attempts, false, begin)
 	})
 }
 
@@ -348,7 +351,7 @@ func TestSlowLane(t *testing.T) {
 	}
 	e.handle = respond(200, makePDF("slow"))
 	if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
-		return e.svc.convertOffice(ctx, slow, "docx", 0, true, begin)
+		return e.svc.convertOffice(ctx, slow, officeJob{Ext: "docx"}, 0, true, begin)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +419,9 @@ func TestOfficeOneAtATime(t *testing.T) {
 	}
 	done := make(chan error, 2)
 	run := func(ctx context.Context, id BlobID, slow bool) {
-		done <- e.inTask(func(begin func() (*sql.Tx, error)) error { return e.svc.convertOffice(ctx, id, "docx", 0, slow, begin) })
+		done <- e.inTask(func(begin func() (*sql.Tx, error)) error {
+			return e.svc.convertOffice(ctx, id, officeJob{Ext: "docx"}, 0, slow, begin)
+		})
 	}
 	go run(context.Background(), a, true)
 	<-hold.began
@@ -425,6 +430,12 @@ func TestOfficeOneAtATime(t *testing.T) {
 	run(short, b, false)
 	if err := <-done; !errors.Is(err, context.DeadlineExceeded) || status(a) != "converting" || status(b) != "queued" {
 		t.Errorf("等到期 = %v，%s %s", err, status(a), status(b))
+	}
+	stop := make(chan struct{})
+	close(stop)
+	run(task.WithStop(context.Background(), stop), b, false)
+	if err := <-done; !errors.Is(err, task.ErrStopped) || status(b) != "queued" {
+		t.Errorf("等的时候 im-worker 要停 = %v，%s", err, status(b))
 	}
 	go run(context.Background(), b, false)
 	select {
@@ -440,6 +451,150 @@ func TestOfficeOneAtATime(t *testing.T) {
 	hold.release <- struct{}{}
 	if err := <-done; err != nil || status(a) != "ready" || status(b) != "ready" {
 		t.Errorf("都转完 = %v，%s %s", err, status(a), status(b))
+	}
+	_, c := e.upload(t, "c.docx", []byte("PK\x03\x04 c"))
+	for range 20 { // 位置空着也不再开始新的；开始了的话会卡在 hold.began
+		few, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		run(task.WithStop(few, stop), c, false)
+		cancel()
+		if err := <-done; !errors.Is(err, task.ErrStopped) || status(c) != "queued" {
+			t.Fatalf("位置空着、要停 = %v，%s", err, status(c))
+		}
+	}
+}
+
+// slowConverter 转一个要两分钟（假时钟），按开始的先后记下是谁的。
+type slowConverter struct {
+	now   *time.Time
+	order []string
+	err   error
+}
+
+func (c *slowConverter) Convert(_ context.Context, _ string, _ int64, write func(io.Writer) error, read func(io.Reader) error) error {
+	var b strings.Builder
+	if err := write(&b); err != nil {
+		return err
+	}
+	*c.now, c.order = c.now.Add(2*time.Minute), append(c.order, strings.Fields(b.String())[1])
+	return cmp.Or(c.err, read(strings.NewReader("%PDF")))
+}
+
+// deadKV 连不上。
+type deadKV struct{ memKV }
+
+func (deadKV) Get(context.Context, string) (string, bool, error) {
+	return "", false, errors.New("连不上")
+}
+
+// 同一个人转换用掉的时间太多以后，已经在快队列里的也让出来，别人的很快轮到；转失败的也算时间。
+func TestOfficeShare(t *testing.T) {
+	e := newOfficeEnv(t)
+	kvs := memKV{}
+	conv := &slowConverter{now: &e.now}
+	e.svc.kv, e.svc.office = kvs, conv
+	queue := func(who string, i int) {
+		t.Helper()
+		id := e.blobOf(t, e.file(t, 1, "chat", e.conv, fmt.Appendf(nil, "PK\x03\x04 %s %d", who, i)))
+		if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
+			tx, err := begin()
+			if err != nil {
+				return err
+			}
+			return e.svc.queueOffice(t.Context(), e.svc.q.WithTx(tx), id, "表格.xlsx", e.svc.laneOf(t.Context(), who))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := map[string]int64{}
+	// work 让一条队列往下做，直到转了一个或者没有了。
+	work := func(kind string) {
+		t.Helper()
+		for n := len(conv.order); len(conv.order) == n; {
+			var id int64
+			var raw []byte
+			err := e.conn.QueryRow("SELECT id, payload FROM outbox WHERE kind = ? AND id > ? ORDER BY id LIMIT 1", kind, next[kind]).Scan(&id, &raw)
+			if errors.Is(err, sql.ErrNoRows) {
+				return
+			}
+			var job officeJob
+			if err := errors.Join(err, json.Unmarshal(raw, &job)); err != nil {
+				t.Fatal(err)
+			}
+			next[kind] = id
+			blob, _ := hex.DecodeString(job.Blob)
+			if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
+				return e.svc.convertOffice(t.Context(), BlobID(blob), job, 0, kind == KindPreviewSlow.Name, begin)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for i := range 20 {
+		queue("甲", i)
+	}
+	queue("乙", 0)
+	for len(conv.order) < 21 {
+		n := len(conv.order)
+		if n == 1 {
+			conv.err = gotenberg.ErrTimeout
+		}
+		work(KindPreview.Name)
+		conv.err = nil
+		work(KindPreviewSlow.Name)
+		if len(conv.order) == n {
+			t.Fatalf("只转了 %d 个", n)
+		}
+	}
+	if i := slices.Index(conv.order, "乙"); i > 4 {
+		t.Errorf("别人的排在第 %d 个：%v", i+1, conv.order)
+	}
+	if n := e.tasks(KindPreviewSlow.Name); n != 17 || e.tasks(KindPreview.Name) != 21 {
+		t.Errorf("让到慢队列 %d 个", n)
+	}
+	queue("甲", 20)
+	queue("乙", 1)
+	if a, b := e.tasks(KindPreview.Name), e.tasks(KindPreviewSlow.Name); a != 22 || b != 18 {
+		t.Errorf("再传的 = 快 %d、慢 %d", a, b)
+	}
+	e.svc.kv = deadKV{kvs}
+	if queue("甲", 21); e.tasks(KindPreview.Name) != 23 {
+		t.Error("Redis 停着时应走快队列")
+	}
+}
+
+// 转换服务出错的文档改排到慢队列以后，以前失败的次数接着算，一共最多转 3 次。
+func TestOfficeShareAttempts(t *testing.T) {
+	e := newOfficeEnv(t)
+	conv := &slowConverter{now: &e.now, err: &gotenberg.StatusError{Status: 500}}
+	e.svc.kv, e.svc.office = memKV{}, conv
+	id := e.blobOf(t, e.file(t, 1, "chat", e.conv, []byte("PK\x03\x04 甲 1")))
+	e.exec(t, "UPDATE blobs SET preview_status = 'queued' WHERE id = ?", id[:])
+	job := officeJob{Blob: hex.EncodeToString(id[:]), Ext: "xlsx", Who: "甲"}
+	try := func(attempts int, slow bool) error {
+		return e.inTask(func(begin func() (*sql.Tx, error)) error {
+			return e.svc.convertOffice(t.Context(), id, job, attempts, slow, begin)
+		})
+	}
+	for i := range 2 {
+		if err := try(i, false); err == nil {
+			t.Fatalf("第 %d 次应当重试", i+1)
+		}
+	}
+	e.svc.addOfficeUsed(t.Context(), "甲", 2*time.Minute) // 别的文件用掉的
+	if err := try(2, false); err != nil || len(conv.order) != 2 {
+		t.Fatalf("超过用时以后 = %v，转了 %d 次", err, len(conv.order))
+	}
+	var raw []byte
+	if err := e.conn.QueryRow("SELECT payload FROM outbox WHERE kind = ?", KindPreviewSlow.Name).Scan(&raw); err != nil || json.Unmarshal(raw, &job) != nil {
+		t.Fatalf("慢队列的任务 = %s %v", raw, err)
+	}
+	var status string
+	err := try(0, true)
+	if qerr := e.conn.QueryRow("SELECT preview_status FROM blobs WHERE id = ?", id[:]).Scan(&status); qerr != nil {
+		t.Fatal(qerr)
+	}
+	if err != nil || status != protocol.FilePreviewStatusFailed || len(conv.order) != 3 {
+		t.Errorf("慢队列里再失败一次 = %v，%s，一共转了 %d 次", err, status, len(conv.order))
 	}
 }
 

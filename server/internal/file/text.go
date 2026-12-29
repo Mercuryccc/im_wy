@@ -253,7 +253,7 @@ func (s *Service) QueueText(ctx context.Context, blob BlobID, name string) (comi
 		case b.PreviewBlobID.Valid:
 			err = s.enqueueText(ctx, q, blob, textJob{PDF: true, Preview: true}, always(true))
 		default:
-			err = s.queueOffice(ctx, q, blob, name, always(true))
+			err = s.queueOffice(ctx, q, blob, name, allSlow)
 		}
 		if err != nil {
 			return err

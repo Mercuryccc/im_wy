@@ -52,12 +52,15 @@ type Converter interface {
 }
 
 type officeJob struct {
-	Blob string `json:"blob"` // blob ID，32 位十六进制
-	Ext  string `json:"ext"`  // 文件名的扩展名，小写、不带点
+	Blob string `json:"blob"`          // blob ID，32 位十六进制
+	Ext  string `json:"ext"`           // 文件名的扩展名，小写、不带点
+	Who  string `json:"who,omitempty"` // 用时算在谁头上（lane.who）
+	// Tried 是改排到慢队列以前失败过几次。
+	Tried int `json:"tried,omitempty"`
 }
 
 // queueOffice 在事务 q 里给 blob 安排转换：名称是 Office 文档、不超过 100 MB、还没排过时改为 queued 并写任务，slow 决定进哪条队列。
-func (s *Service) queueOffice(ctx context.Context, q *db.Queries, blob BlobID, name string, slow func() bool) error {
+func (s *Service) queueOffice(ctx context.Context, q *db.Queries, blob BlobID, name string, slow lane) error {
 	ext := Ext(name)
 	if s.office == nil || !officeExts[ext] {
 		return nil
@@ -67,10 +70,10 @@ func (s *Service) queueOffice(ctx context.Context, q *db.Queries, blob BlobID, n
 		return err
 	}
 	kind := KindPreview
-	if slow() {
+	if slow.office() {
 		kind = KindPreviewSlow
 	}
-	_, err = task.EnqueueTo(ctx, q, kind, officeJob{Blob: hex.EncodeToString(blob[:]), Ext: ext}, s.now())
+	_, err = task.EnqueueTo(ctx, q, kind, officeJob{Blob: hex.EncodeToString(blob[:]), Ext: ext, Who: slow.who}, s.now())
 	return err
 }
 
@@ -83,20 +86,36 @@ func (s *Service) handleOffice(ctx context.Context, t *task.Task, slow bool) err
 	if err != nil || len(id) != len(BlobID{}) || !officeExts[job.Ext] {
 		return task.Permanent(fmt.Errorf("file: Office 转换任务的内容不对：%q %q", job.Blob, job.Ext))
 	}
-	return s.convertOffice(ctx, BlobID(id), job.Ext, t.Attempts, slow, func() (*sql.Tx, error) { return t.Tx(ctx) })
+	return s.convertOffice(ctx, BlobID(id), job, t.Attempts, slow, func() (*sql.Tx, error) { return t.Tx(ctx) })
 }
 
 // convertOffice 把 blob 转成 PDF。attempts 是之前失败过几次；slow 是任务来自慢队列，转好以后的正文抽取也进慢队列；
-// begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
-func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, attempts int, slow bool, begin func() (*sql.Tx, error)) error {
+// begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。快队列里轮到时本人用掉的时间已经超了的，改排到慢队列。
+func (s *Service) convertOffice(ctx context.Context, id BlobID, job officeJob, attempts int, slow bool, begin func() (*sql.Tx, error)) error {
 	if s.office == nil {
 		return errors.New("file: 没有设置 IM_GOTENBERG_URL（Gotenberg 地址），不能转换 Office 文件")
+	}
+	if !slow && s.officeOver(ctx, job.Who) { // 等位置以前就让：拿到位置再让的话，每让一个都要等慢队列转完一个
+		tx, err := begin()
+		if err != nil {
+			return err
+		}
+		job.Tried += attempts // 新任务的失败次数从 0 算起
+		_, err = task.EnqueueTo(ctx, s.q.WithTx(tx), KindPreviewSlow, job, s.now())
+		return err
 	}
 	select { // 等另一条队列正在转的那一个；轮到以后才显示转换中
 	case s.officeSlot <- struct{}{}:
 		defer func() { <-s.officeSlot }()
+	case <-task.Stopping(ctx):
+		return task.ErrStopped
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	select { // 两个同时有时上面是随便选的
+	case <-task.Stopping(ctx):
+		return task.ErrStopped
+	default:
 	}
 	b, err := s.q.GetBlob(ctx, id[:])
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !waiting(b.PreviewStatus.String)) {
@@ -107,14 +126,16 @@ func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, atte
 	if err := s.q.SetPreviewConverting(ctx, id[:]); err != nil {
 		return err
 	}
-	out, wrapped, size, err := s.officePDF(ctx, id, b.DekWrapped, b.Size, ext)
+	start := s.now()
+	out, wrapped, size, err := s.officePDF(ctx, id, b.DekWrapped, b.Size, job.Ext)
+	s.addOfficeUsed(ctx, job.Who, s.now().Sub(start))
 	status := protocol.FilePreviewStatusReady
 	var se *gotenberg.StatusError
 	switch {
 	case err == nil:
 	case errors.Is(err, gotenberg.ErrTimeout):
 		status = previewTimeout
-	case errors.Is(err, errLocked), errors.Is(err, gotenberg.ErrDocument), errors.As(err, &se) && se.Status >= 500 && attempts+1 >= officeAttempts:
+	case errors.Is(err, errLocked), errors.Is(err, gotenberg.ErrDocument), errors.As(err, &se) && se.Status >= 500 && job.Tried+attempts+1 >= officeAttempts:
 		status = protocol.FilePreviewStatusFailed
 	default: // 可以重试：退回排队中。im-worker 退出时 ctx 已取消，也要能写
 		back, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -289,6 +310,6 @@ func (s *Service) ensureOffice(ctx context.Context, userID int64, f db.GetFileRo
 		return nil
 	}
 	return s.inTxWith(ctx, func(_ *sql.Tx, q *db.Queries) error {
-		return s.queueOffice(ctx, q, BlobID(f.BlobID), f.Name, s.laneOf(ctx, byUser(userID)).derived)
+		return s.queueOffice(ctx, q, BlobID(f.BlobID), f.Name, s.laneOf(ctx, byUser(userID)))
 	})
 }

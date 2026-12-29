@@ -35,7 +35,7 @@ type Notices interface {
 	CheckUpload(ctx context.Context, userID int64) error
 }
 
-// Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频；KV 不填时不能签发下载票据、操作日志不合并；
+// Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频；KV 不填时不能签发下载票据、操作日志不合并、不记 Office 转换用掉的时间；
 // Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB      *sql.DB
