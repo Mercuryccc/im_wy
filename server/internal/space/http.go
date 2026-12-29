@@ -25,6 +25,9 @@ const (
 	writeHold        = time.Minute
 )
 
+// limitWrites 是每人的写请求。一次传很多小文件时每个文件都要登记一次，所以放得宽。
+var limitWrites = ratelimit.PerMinute("space.writes", 600)
+
 // Handler 是 /api/v1/spaces 的 HTTP 层（docs/api/http/spaces.md）：只做参数绑定和响应，业务在 Service。
 type Handler struct {
 	svc          *Service
@@ -45,7 +48,8 @@ func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/spaces", h.requireLogin)
-	w := g.Group("", h.rl.ConcurrentBy("space.write", writeConcurrency, writeHold, func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }))
+	user := func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }
+	w := g.Group("", h.rl.ConcurrentBy("space.write", writeConcurrency, writeHold, user), h.rl.By(limitWrites, user))
 	g.GET("", h.do(h.list))
 	w.POST("", h.do(h.open))
 	g.GET("/recent", h.do(h.recent))
@@ -80,6 +84,9 @@ func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.Han
 		var e *file.Error
 		switch {
 		case errors.As(err, &e):
+			if v, ok := e.Body.Details["retry_after"].(int); ok {
+				c.Header("Retry-After", strconv.Itoa(v))
+			}
 			httpapi.WriteError(c, e.Status, e.Body)
 		case err != nil && httpapi.ClientGone(c, err): // 已经断开，不用再写响应
 		case err != nil:

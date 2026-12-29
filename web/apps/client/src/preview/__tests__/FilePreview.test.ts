@@ -73,6 +73,17 @@ it('文件已经看不到了：说明原因，不给点了也没用的下载和�
   expect([buttons('none'), buttons('gone')]).toEqual([['下载', '发到会话'], []])
 })
 
+it('不能预览的说明：打不开的不写“请下载查看”，写能怎么办', () => {
+  const tip = (more: object) => {
+    state.value = { at: 'none', reason: '打不开', ...more } as never
+    const w = mount(FilePreview)
+    const shown = w.text()
+    w.unmount()
+    return [shown.includes('请下载查看'), shown.includes('请上传的人重新上传')]
+  }
+  expect([tip({}), tip({ tip: '可以下载后用其他软件试试，或请上传的人重新上传' })]).toEqual([[true, false], [false, true]])
+})
+
 it('从出处打开：空间列表晚到，标题下面的“某某的个人空间”换成“我的文件”', async () => {
   target.value = { file: { id: 2, name: '报销说明.pdf' }, space: { id: 40, name: '王强的个人空间' }, library: true }
   const w = mount(FilePreview)

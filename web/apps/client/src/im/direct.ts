@@ -106,9 +106,9 @@ export function groupOnline(convId: number): { online: number; total: number } |
   return g && g.online > 1 ? g : undefined
 }
 
-export function receivingOf(msgId: string): DirectReceiving | undefined {
+export function receivingOf(convId: number, msgId: string): DirectReceiving | undefined {
   void tick.value
-  const r = engine.value?.files.receiving(msgId)
+  const r = engine.value?.files.receiving(convId, msgId)
   return r && { ...r }
 }
 
@@ -179,7 +179,7 @@ export function startDirect(sync: SyncEngine, isContact: (userId: number) => boo
     upload: uploadDirect,
     imagePath: async (msg) => {
       const file = (msg.content as { file?: { name: string; size: number } }).file
-      return file && file.size <= MAX_AUTO_IMAGE ? directHooks.inboxPath?.(`${msg.id}${extname(file.name)}`) : undefined
+      return file && file.size <= MAX_AUTO_IMAGE ? directHooks.inboxPath?.(`${msg.id}-${msg.conv_id}${extname(file.name)}`) : undefined
     },
     inbox: directHooks.inbox,
   })
@@ -264,8 +264,9 @@ async function uploadDirect(msg: StoredMessage): Promise<number | undefined> {
   const want = (msg.content as { file?: { name: string; size: number } }).file
   if (!source || !want || source.size !== want.size) return undefined
   // 上次断网时停下的接着传，不另开一个
-  const task = uploadTasks.get(msg.id) ?? uploads.add({ ...source, name: want.name }, { purpose: 'chat', conv_id: msg.conv_id })
-  uploadTasks.set(msg.id, task)
+  const key = `${msg.conv_id}:${msg.id}`
+  const task = uploadTasks.get(key) ?? uploads.add({ ...source, name: want.name }, { purpose: 'chat', conv_id: msg.conv_id })
+  uploadTasks.set(key, task)
   if (task.phase === 'interrupted') task.resume()
   if (task.phase === 'done') return task.snapshot.file?.id
   return new Promise((resolve, reject) => {
@@ -274,7 +275,7 @@ async function uploadDirect(msg: StoredMessage): Promise<number | undefined> {
       if (s.phase !== 'done' && s.phase !== 'failed' && s.phase !== 'canceled' && s.phase !== 'interrupted') return
       off()
       if (s.phase === 'interrupted') return reject(new Error('网络中断'))
-      uploadTasks.delete(msg.id)
+      uploadTasks.delete(key)
       resolve(s.phase === 'done' ? s.file?.id : undefined)
     })
   })

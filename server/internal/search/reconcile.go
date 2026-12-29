@@ -36,6 +36,14 @@ const (
 	stepMax  = 5 * time.Minute // 之后每一步（比一个索引的数量、比一天、写一批）
 )
 
+// probe 看 Elasticsearch 回不回应。
+func (s *Indexer) probe(ctx context.Context) (layout, error) {
+	if err := s.x.ensureTemplates(ctx); err != nil { // 建好以后不再发请求，所以还要看一次索引
+		return layout{}, err
+	}
+	return s.x.layout(ctx, messages)
+}
+
 // within 给一步限时。
 func within[T any](ctx context.Context, d time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, d)
@@ -88,12 +96,7 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 		return task.Result{Partial: true, Summary: "建索引的任务积压太多，这次没有对账，做完后下次再对",
 			Stats: map[string]any{"indices_checked": 0, "missing": 0, "extra": 0, "repaired": 0, "reindex_needed": 0, "items": []protocol.MonitorReconcileItem{}}}, nil
 	}
-	if _, err := within(ctx, s.probeMax, func(ctx context.Context) (layout, error) {
-		if err := s.x.ensureTemplates(ctx); err != nil { // 建好以后不再发请求，所以还要看一次索引
-			return layout{}, err
-		}
-		return s.x.layout(ctx, messages)
-	}); err != nil {
+	if _, err := within(ctx, s.probeMax, s.probe); err != nil {
 		return task.Result{}, err
 	}
 	left, err := within(ctx, PurgeTimeout, s.purgeLeft)
@@ -301,7 +304,7 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 			}
 			continue
 		}
-		b.add(0, document{family: f, at: g.at, id: id, version: deleteVersion})
+		b.add(document{family: f, at: g.at, id: id, version: deleteVersion}, 0)
 	}
 	for id, w := range want {
 		g, in := got[id]
@@ -335,7 +338,7 @@ func (s *Indexer) reconcileKB(ctx context.Context, cutoff time.Time) (repaired, 
 		}
 		after = ids[len(ids)-1]
 		b := &batch{}
-		if err := s.addKB(ctx, b, 0, ids, &textCache{texts: s.texts}); err != nil {
+		if err := s.repairEntries(ctx, b, ids, s.kbEntries(ctx, b)); err != nil {
 			return repaired, failed, err
 		}
 		errs, err := within(ctx, s.stepMax, func(ctx context.Context) ([]error, error) { return s.x.write(ctx, b.docs) })
@@ -366,13 +369,13 @@ func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map
 	switch f {
 	case kb:
 		_, entries := splitKeys(keys)
-		return s.addKB(ctx, b, 0, entries, &textCache{texts: s.texts})
+		return s.repairEntries(ctx, b, entries, s.kbEntries(ctx, b))
 	case files:
 		msgs, entries := splitKeys(keys)
 		if err := s.loadFiles(ctx, b, byKey, msgs); err != nil || len(entries) == 0 {
 			return err
 		}
-		return s.addEntries(ctx, b, 0, entries, &textCache{texts: s.texts})
+		return s.repairEntries(ctx, b, entries, fileEntries(b, &textCache{texts: s.texts}))
 	case notices:
 		ids := make([]int64, len(keys))
 		for i, k := range keys {

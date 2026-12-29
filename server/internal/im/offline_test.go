@@ -258,6 +258,43 @@ func TestOfflineDedupe(t *testing.T) {
 	}
 }
 
+// 签名里的引用带了发送者的，和查到的那条不是同一个人就去掉引用，消息照收；没带的不核对。
+func TestOfflineQuoteSender(t *testing.T) {
+	e := newOfflineEnv(t)
+	conv := newGroup(t, e.svc.store, 1, 2, 3)
+	if _, err := e.send(1, conv, 1, "text", `{"text":"原来的"}`); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(30 * time.Minute)
+	for i, c := range []struct {
+		name, kind, quote string
+		want              bool
+	}{
+		{"同一个人", "text", `"sender_id":1`, true},
+		{"没带", "text", "", true},
+		{"别人", "text", `"sender_id":3`, false},
+		{"图片，别人", "image", `"sender_id":3`, false},
+		{"图片，同一个人", "image", `"sender_id":1`, true},
+	} {
+		m := text(2, conv, 10+i, at, "同意")
+		if c.kind == "image" {
+			m = fileMsg(2, conv, 10+i, "a.png", "x", 4)
+		}
+		q := fmt.Sprintf(`"quote":{"msg_id":%q`, testID(1))
+		if c.quote != "" {
+			q += "," + c.quote
+		}
+		m.Content = append([]byte("{"+q+"},"), m.Content[1:]...)
+		if r := e.sync(t, 3, e.sign(t, m))[0]; r.Result != protocol.OfflineResultCreated {
+			t.Fatalf("%s = %+v", c.name, r)
+		}
+		got, err := e.svc.store.MessageByID(context.Background(), testID(10+i))
+		if err != nil || strings.Contains(string(got.Content), `"summary": "原来的"`) != c.want || strings.Contains(string(got.Content), `"quote"`) != c.want {
+			t.Errorf("%s：存下 %s %v", c.name, got.Content, err)
+		}
+	}
+}
+
 // countLimiter 每个对象放行 left 次。
 type countLimiter struct {
 	left int

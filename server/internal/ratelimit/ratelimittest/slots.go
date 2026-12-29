@@ -6,11 +6,19 @@ import (
 	"sync"
 	"time"
 
+	"im/server/internal/kv"
 	"im/server/internal/ratelimit"
 )
 
 // New 返回只限制并发、不限制频率的 Limiter，计数在内存里。
-func New() *ratelimit.Limiter { return ratelimit.New(nil, &slots{held: map[string]int{}}, nil) }
+func New() *ratelimit.Limiter { return ratelimit.New(always{}, &slots{held: map[string]int{}}, nil) }
+
+// always 不限制频率。
+type always struct{}
+
+func (always) Allow(context.Context, string, string, kv.Limit, time.Time) (bool, time.Duration, error) {
+	return true, 0, nil
+}
 
 // slots 按 name 和 subject 数同时进行的，和 kv 里的一样。
 type slots struct {

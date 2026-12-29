@@ -36,6 +36,7 @@ import (
 // full 当作计数都已经满了（先放行 pass 次），记下最后用的是哪条限额、按什么计数。
 type full struct {
 	pass int
+	free bool // 同时进行的不限
 	got  string
 }
 
@@ -47,7 +48,7 @@ func (f *full) Allow(_ context.Context, _, subject string, lim kv.Limit, _ time.
 
 func (f *full) Acquire(_ context.Context, _, subject string, limit int, _ time.Duration, _ time.Time) (string, bool, error) {
 	f.got = fmt.Sprintf("同时 %d 个 按 %s", limit, subject)
-	return "", false, nil
+	return "", f.free, nil
 }
 
 func (f *full) Release(context.Context, string, string, string) error { return nil }
@@ -150,6 +151,7 @@ func TestDocumentedLimits(t *testing.T) {
 		{"POST /spaces/1/dirs", "", "同时 6 个 按 " + me},
 		{"PATCH /spaces/1/entries/2", "", "同时 6 个 按 " + me},
 		{"DELETE /spaces/1/trash", "", "同时 6 个 按 " + me},
+		{"POST /spaces/1/files", "", "600 次 / 1m0s 按 " + me},
 		{"PATCH /convs/1", "", "同时 6 个 按 " + me},
 		{"POST /convs/1/members", "", "同时 6 个 按 " + me},
 		{"DELETE /convs/1/members/2", "", "同时 6 个 按 " + me},
@@ -188,7 +190,7 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /cas/login", "", "60 次 / 1m0s 按 " + ip},
 		{"POST /sso/login", "", "20 次 / 1m0s 按 " + ip},
 	} {
-		counts.got, counts.pass = "", 0
+		counts.got, counts.pass, counts.free = "", 0, c.path == "POST /spaces/1/files"
 		method, path, _ := strings.Cut(c.path, " ")
 		if path == "/admin/users/export" || path == "/admin/import" || path == "/convs/1/robots/2" { // 先过每分钟多少次的那一条
 			counts.pass = 1
