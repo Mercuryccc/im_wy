@@ -353,7 +353,11 @@ describe('换掉选中的文字', () => {
     }
     const press = async (cmd: string) => {
       document.execCommand(cmd)
-      await new Promise((done) => setTimeout(done, 20))
+      // 每退一步排一个定时器，先排的先到：数到没有新的一步为止，机器忙时也不会等早了
+      for (let seen = -1; seen !== past.length; ) {
+        seen = past.length
+        await new Promise((done) => setTimeout(done))
+      }
       return e.ed.innerHTML
     }
     const word = e.ed.querySelector('b')!.firstChild!
