@@ -18,6 +18,7 @@ import (
 	"im/server/internal/file"
 	"im/server/internal/im"
 	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/pace"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
@@ -87,10 +88,11 @@ func TestSplit(t *testing.T) {
 	if got := split(english.String(), false); len(got) != 2 || !strings.HasSuffix(got[0].Text, "end.") {
 		t.Errorf("英文句子 = %+v", got)
 	}
-	start := time.Now()
-	if n := len(split(strings.Repeat(",", 1<<20), false)); n < 2000 || time.Since(start) > 10*time.Second {
-		t.Errorf("一兆逗号切成 %d 段，用了 %s", n, time.Since(start))
-	}
+	pace.Linear(t, "一长串逗号", 1<<18, func(n int) {
+		if got := len(split(strings.Repeat(",", n), false)); got < n/chunkSize {
+			t.Errorf("%d 个逗号切成 %d 段", n, got)
+		}
+	})
 	if n := len(split(strings.Repeat("一\f", chunksMax+5), false)); n != chunksMax {
 		t.Errorf("片段 %d 个，应封顶", n)
 	}

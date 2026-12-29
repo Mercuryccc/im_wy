@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -92,16 +93,17 @@ func TestReadyz(t *testing.T) {
 }
 
 func TestProbeTimeout(t *testing.T) {
-	slow := &fakeProbe{block: make(chan struct{})}
-	defer close(slow.block)
-	c := New(Check{Name: "rabbitmq", Required: true, Probe: slow.probe})
-	c.timeout = 50 * time.Millisecond
-	start := time.Now()
-	rep := c.Check(context.Background())
-	if rep.Ready || !errors.Is(rep.Results[0].Err, ErrTimeout) {
-		t.Errorf("卡住的检查 = %+v", rep)
-	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("等了 %s", d)
-	}
+	synctest.Test(t, func(t *testing.T) { // 假时钟：等了多久一点不差
+		slow := &fakeProbe{block: make(chan struct{})}
+		defer close(slow.block)
+		c := New(Check{Name: "rabbitmq", Required: true, Probe: slow.probe})
+		start := time.Now()
+		rep := c.Check(t.Context())
+		if rep.Ready || !errors.Is(rep.Results[0].Err, ErrTimeout) {
+			t.Errorf("卡住的检查 = %+v", rep)
+		}
+		if d := time.Since(start); d != probeTimeout {
+			t.Errorf("等了 %s", d)
+		}
+	})
 }

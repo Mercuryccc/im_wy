@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * 重要公告弹窗（原型 NoticeDetail“以接收人身份查看”）：点“我已阅读”后才关闭；没点的，下次打开客户端还会弹。
+ * 服务器断开进入降级时先收起，恢复后再弹（state.ts 的 popup）。
  * preview 是发布人看一眼接收人看到的样子，不记“已阅”。
  */
 import { computed, onMounted, ref, watch } from 'vue'

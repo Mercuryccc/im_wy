@@ -26,6 +26,7 @@ const fake = vi.hoisted(() => ({
   openConversation: vi.fn(async () => {}),
   goFiles: vi.fn(),
   goNotices: vi.fn(),
+  blocked: vi.fn(() => false),
   openPreview: vi.fn(),
   downloadFile: vi.fn(async () => true),
 }))
@@ -75,6 +76,7 @@ vi.mock('../../im/session', async () => {
   }
 })
 
+vi.mock('../../im/direct', () => ({ needsServer: (name: string) => name, blockedOffline: fake.blocked }))
 vi.mock('../../files/state', () => ({ go: fake.goFiles }))
 vi.mock('../../notices/route', () => ({ go: fake.goNotices }))
 vi.mock('../../im/transfers', () => ({ downloadFile: fake.downloadFile }))
@@ -373,6 +375,10 @@ describe('搜索页', () => {
     await rows[0]!.findAll('.fa button')[0]!.trigger('click')
     // 大小由预览自己写，这里不带
     expect(fake.openPreview).toHaveBeenLastCalledWith({ file: expect.objectContaining({ id: 5200 }), info: `信息技术部 · 张伟 · ${AT_TEXT}`, library: false })
+    fake.blocked.mockReturnValueOnce(true)
+    await rows[1]!.findAll('.fa button')[1]!.trigger('click')
+    expect(fake.blocked).toHaveBeenLastCalledWith('文件库')
+    expect(fake.goFiles).not.toHaveBeenCalled()
     await rows[1]!.findAll('.fa button')[1]!.trigger('click')
     expect(fake.goFiles).toHaveBeenLastCalledWith({ at: 'entry', spaceId: 3, entryId: 9 })
     expect(wrapper.find('.info.ctx').exists()).toBe(false)
@@ -440,6 +446,10 @@ describe('搜索页', () => {
     // 看不到发布人的名字时只写时间
     expect(rows[1]!.text()).not.toContain('重要公告')
     expect(rows[1]!.find('small').text()).toBe(AT_TEXT)
+    fake.blocked.mockReturnValueOnce(true)
+    await rows[1]!.trigger('click')
+    expect(fake.blocked).toHaveBeenLastCalledWith('公告')
+    expect(fake.goNotices).not.toHaveBeenCalled()
     await rows[1]!.trigger('click')
     expect(fake.goNotices).toHaveBeenCalledWith({ at: 'detail', id: 87 })
     await wrapper.find('.sq-more').trigger('click')

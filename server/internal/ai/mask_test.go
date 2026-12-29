@@ -8,7 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+
+	"im/server/internal/pace"
 )
 
 func TestMask(t *testing.T) {
@@ -136,9 +137,8 @@ func TestMask(t *testing.T) {
 			t.Fatalf("%s → %s", in, out[0].Content)
 		}
 	}
-	big := strings.Repeat("1380 ", 20000) + strings.Repeat("a@", 20000) + strings.Repeat("f:", 20000)
-	if start := time.Now(); mustMask(big) == "" || time.Since(start) > 5*time.Second {
-		t.Errorf("14 万字用了 %s", time.Since(start))
+	for _, s := range []string{"4392 ", "1380 ", "a@", "f:"} {
+		pace.Linear(t, fmt.Sprintf("一长串 %q", s), 1000, func(n int) { mustMask(strings.Repeat(s, n)) })
 	}
 
 	// 各条消息用同一套占位符；换过的才告诉模型。

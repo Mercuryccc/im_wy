@@ -2,8 +2,19 @@
 import { parseAppLink } from '@im/core'
 import { isDesktop } from '../desktop/bridge'
 import { onExternalClick, serverUrl } from '../desktop/external'
-import { go as goNotices } from '../notices/route'
+import { blockedOffline, needsServer } from '../im/direct'
+import { go as goNotices, type NoticesRoute } from '../notices/route'
+import type { FilesRoute } from './route'
 import { go } from './state'
+
+/** 从别的页面去公告、文件库：降级时都不能用，说明原因，留在当前页。 */
+export function openNotices(route: NoticesRoute): void {
+  if (!blockedOffline(needsServer('公告'))) goNotices(route)
+}
+
+export function openFiles(route: FilesRoute): void {
+  if (!blockedOffline(needsServer('文件库'))) go(route)
+}
 
 /**
  * 点了消息、公告里的网址（click 和 auxclick 都接到这里）。
@@ -15,6 +26,6 @@ export function openLink(e: MouseEvent, href: string): void {
   const link = !apart || isDesktop() ? parseAppLink(href, serverUrl('/')) : undefined
   if (!link) return onExternalClick(e, href)
   e.preventDefault()
-  if (link.kind === 'notice') goNotices({ at: 'detail', id: link.noticeId })
-  else go({ at: 'entry', spaceId: link.spaceId, entryId: link.entryId })
+  if (link.kind === 'notice') openNotices({ at: 'detail', id: link.noticeId })
+  else openFiles({ at: 'entry', spaceId: link.spaceId, entryId: link.entryId })
 }

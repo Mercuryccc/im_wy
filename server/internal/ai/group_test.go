@@ -110,16 +110,12 @@ func TestModelDown(t *testing.T) {
 	chat := e.chat(t, li)
 	talk := func(from int64) {
 		t.Helper()
-		start := time.Now()
 		for i := range 5 {
 			e.say(t, []int64{boss, wang}[i%2], fmt.Sprintf(`{"text":"照常%d"}`, i))
 		}
 		r, err := e.talk.SyncMsgs(t.Context(), li, protocol.SyncMsgsRequest{ConvID: e.conv, AfterSeq: from})
 		if err != nil || len(r.Items) != 5 || r.Items[4].Seq != from+5 {
 			t.Errorf("补拉到 %+v %v", r, err)
-		}
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("收发 5 条用了 %v", d)
 		}
 		if got := e.frames.until(t, "照常4"); strings.Count(got, "9 21 35 消息 user 照常") != 5 {
 			t.Errorf("推送 = %q", got)
@@ -132,6 +128,9 @@ func TestModelDown(t *testing.T) {
 	<-model.got // 都问到了模型，都没有回答
 	<-model.got
 	talk(1)
+	if n := len(e.svc.tasks.of(func(*task) bool { return true })); n != 2 { // 收发没有等模型
+		t.Errorf("收发完以后还有 %d 个在等模型，应为 2 个", n)
+	}
 	model.CloseClientConnections()
 	_ = model.Listener.Close()
 	e.idle(t)

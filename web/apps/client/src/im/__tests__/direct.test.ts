@@ -127,6 +127,20 @@ describe('降级直连的界面接线', () => {
     expect(direct.retries.value).toBe(9)
   })
 
+  it('降级时命中消息前后的聊天从本机取：只取挨着的几条', async () => {
+    const conv = { id: 13, type: 'group', name: '搜索', max_seq: 9, status: 'active' }
+    await session.engine.store.putConversation(conv as never)
+    for (const seq of [2, 3, 5, 6, 8]) await session.engine.store.putMessage(message(`s${seq}`, { conv_id: 13, seq, hlc: `1180000000000000${seq}0` }))
+    await session.engine.store.putMessage(message('s-direct', { conv_id: 13, seq: undefined, p2p: { state: 'pending', raw: 'x', received_at: '2026-12-24T01:00:01Z' } }))
+    h.setState('degraded')
+    expect((await session.loadMessageContext(13, 5)).map((m) => m.seq)).toEqual([3, 5, 6])
+    h.setState('online')
+    const convs = h.own.convs
+    h.own.convs = { history: async () => ({ items: [message('server')] }) }
+    expect((await session.loadMessageContext(13, 5)).map((m) => m.id)).toEqual(['server'])
+    h.own.convs = convs
+  })
+
   it('降级时打开群聊：不请求成员和已读，不用等超时', async () => {
     h.setState('degraded')
     await session.openConversation(8)

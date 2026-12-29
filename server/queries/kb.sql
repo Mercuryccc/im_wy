@@ -46,7 +46,8 @@ ORDER BY e.id
 LIMIT ?;
 
 -- name: EntriesUnindexed :many
--- 目录下各级没有知识库状态的文件，回收站里的不算：移动目录时补上恢复目录还没做到的。列和 EntriesUnder 相同，按 ID 升序，从 after_id 之后取 n 条。
+-- 目录下各级没有知识库状态的、上次没进去的文件，回收站里的不算：恢复目录还没做到、或者等着重试时移走的，移动时补上。列和 EntriesUnder 相同，
+-- 按 ID 升序，从 after_id 之后取 n 条。
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
        b.id AS blob_id, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM space_entries e
@@ -55,7 +56,7 @@ LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id
 LEFT JOIN blobs t ON t.id = b.text_blob_id
 WHERE e.space_id = ? AND e.path LIKE sqlc.arg(under) AND e.is_dir = FALSE AND e.id > sqlc.arg(after_id)
-  AND j.entry_id IS NULL AND e.trash_id IS NULL
+  AND (j.entry_id IS NULL OR j.status = 'failed') AND e.trash_id IS NULL
 ORDER BY e.id
 LIMIT ?;
 

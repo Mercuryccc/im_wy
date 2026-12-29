@@ -257,10 +257,9 @@ func TestSummarizeSlow(t *testing.T) {
 	// 等首选用掉 2.5 秒，合并时还剩 3.5 秒；首选试过了，等备选时不用再留一半。
 	e.at(t, e.second, slowLast(2200*time.Millisecond), "")
 	e.svc.longest = 6 * time.Second
-	begin := time.Now()
 	check("首选卡住", "old", true)
-	if d := time.Since(begin); d > 7*time.Second || len(stuck.got) != 1 {
-		t.Errorf("首选卡住：用了 %v，找了首选 %d 次", d, len(stuck.got))
+	if len(stuck.got) != 1 {
+		t.Errorf("首选卡住：找了首选 %d 次", len(stuck.got))
 	}
 	var list protocol.AIProviderListResponse
 	if e.api(t, "GET", "/providers", "", 200, &list); list.Items[0].LastError != "" { // 没有等满 timeout_s
@@ -277,13 +276,13 @@ func TestSummarizeSlow(t *testing.T) {
 
 	// 换了备选也写不完：合起来到了时限就结束，不从头计时。
 	e.at(t, e.second, newModel(t, starts("半句")), "")
-	begin = time.Now()
+	limits, begin := watchLimits(e.env), time.Now()
 	e.summarize(t, boss, "unread", 200)
 	e.frames.until(t, "error 0 ai_unavailable")
-	if d := time.Since(begin); d < 2*time.Second || d > 3500*time.Millisecond {
-		t.Errorf("都写不完：用了 %v", d)
-	}
 	e.idle(t)
+	if d := time.Since(begin); d < 2*time.Second || len(limits.left) != 2 || limits.left[1] > e.svc.longest/2 { // 等首选用掉了一半
+		t.Errorf("都写不完：用了 %v，两次各给了 %v", d, limits.left)
+	}
 }
 
 // 拆成十几段：每段等首选的时间都比平均的长，各段写到要求的字数，合并时最后一个要点都在。

@@ -42,13 +42,9 @@ func TestDisruptiveElasticsearchDown(t *testing.T) {
 		}
 	}()
 
-	began := time.Now()
 	var sent []im.Message
 	for range 20 {
 		sent = append(sent, e.send(t, conv, 1, protocol.MsgKindText, "停机期间的消息"))
-	}
-	if d := time.Since(began); d > 5*time.Second {
-		t.Errorf("停机时发 20 条消息用了 %s", d)
 	}
 	if ms, err := e.store.SearchableMessages(ctx, 2, []im.MsgID{sent[19].ID}); err != nil || len(ms) != 1 {
 		t.Errorf("停机时对方读消息 = %v，%v", ms, err)

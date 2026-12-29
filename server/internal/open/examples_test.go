@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -58,6 +59,12 @@ func (e *env) https(t *testing.T) (url string, env []string, other string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h := e.h
+	e.h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // 请求从别的进程来，和用例之间没有先后：改假数据、处理请求都要拿着锁
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		h.ServeHTTP(w, r)
+	})
 	srv := httptest.NewUnstartedServer(e.h)
 	srv.EnableHTTP2, srv.TLS = true, certs.TLSConfig() // 和正式的服务一样：Java 和 Linux 上的 curl 会用 HTTP/2
 	srv.TLS.NextProtos = []string{"h2", "http/1.1"}
@@ -127,7 +134,9 @@ func TestExamples(t *testing.T) {
 		if err := rows.Err(); err != nil {
 			t.Fatal(err)
 		}
+		e.mu.Lock()
 		e.now = e.now.Add(time.Second) // 下一个示例的消息排在后面
+		e.mu.Unlock()
 		got, seen = got[seen:], len(got)
 		return got
 	}

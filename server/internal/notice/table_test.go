@@ -5,8 +5,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
+
+	"im/server/internal/pace"
 )
 
 // 样例和前端 web/apps/client/src/notices/body.test.ts 相同，两边的判断要一样。
@@ -61,7 +62,6 @@ func TestLimitTables(t *testing.T) {
 		if c.want == "" {
 			c.want = c.in
 		}
-		start := time.Now()
 		got, _ := cleanBody(c.in)
 		if got != c.want {
 			t.Errorf("%s：\n得到 %.600s\n应为 %.600s", c.name, got, c.want)
@@ -69,23 +69,26 @@ func TestLimitTables(t *testing.T) {
 		if again, _ := cleanBody(got); again != got {
 			t.Errorf("%s：再净化一次变了", c.name)
 		}
-		if d := time.Since(start); d > 5*time.Second {
-			t.Errorf("%s：用了 %s", c.name, d)
-		}
 	}
+	// 不按跨的行数、列数一格一格地数。
+	pace.Within(t, "跨 100 列、1000 行的和不跨的比", 10, func() { cleanBody("<table>" + plain + "</table>") }, func() { cleanBody("<table>" + wide + "</table>") })
 }
 
 // 太长的正文不改表格，直接按太长退回：改表格要解析整篇，几个没关的标签就会让每个段落变成很多节点。
 func TestLongBodyTables(t *testing.T) {
 	open := strings.Repeat("<b><i><u><s><em><strong>", 3)
 	table := `<table><tr><td colspan="100">a</td><td>b</td></tr></table>`
-	long := "<p>" + open + "x" + strings.Repeat("<p>x", 260000) + table
-	var a, b runtime.MemStats
-	runtime.ReadMemStats(&a)
-	body, _ := cleanBody(long)
-	runtime.ReadMemStats(&b)
-	if n := b.TotalAlloc - a.TotalAlloc; utf8.RuneCountInString(body) <= maxBody || !strings.Contains(body, `colspan="100"`) || n > 50<<20 {
-		t.Errorf("处理后 %d 字节，用了 %d 字节内存", len(body), n)
+	long := "<p>" + open + "x" + strings.Repeat("<p>x", 260000)
+	clean := func(in string) (string, uint64) {
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		body, _ := cleanBody(in)
+		runtime.ReadMemStats(&b)
+		return body, b.TotalAlloc - a.TotalAlloc
+	}
+	_, least := clean(long) // 没有表格的本来就不解析
+	if body, n := clean(long + table); utf8.RuneCountInString(body) <= maxBody || !strings.Contains(body, `colspan="100"`) || n > 2*least {
+		t.Errorf("处理后 %d 字节，用了 %d 字节内存，没有表格的用了 %d", len(body), n, least)
 	}
 	// 没有超过上限的照常处理，变长以后超过的也不收。
 	if body, _ := cleanBody("<p>" + open + "x" + strings.Repeat("<p>x", 20000) + table); utf8.RuneCountInString(body) <= maxBody || strings.Contains(body, "colspan") {

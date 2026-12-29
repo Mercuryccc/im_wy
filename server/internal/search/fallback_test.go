@@ -365,14 +365,10 @@ func TestSearchNoReply(t *testing.T) {
 	defer srv.Close()
 	defer close(stop)
 	s := NewService(nil, NewIndex(es.New(srv.URL, "", ""), ""), nil, nil)
-	start := time.Now()
-	_, err := s.query(t.Context(), request{condition: condition{q: "a", limit: 1}, family: messages}, "time")
+	_, err := s.query(t.Context(), request{condition: condition{q: "a", limit: 1}, family: messages}, "time") // 没有时限的话一直等下去
 	var e *Error
 	if !errors.As(err, &e) || e.Body.Code != protocol.CodeSearchTooBroad || !errors.Is(err, errNoReply) {
 		t.Errorf("err = %v", err)
-	}
-	if d := time.Since(start); d > replyTimeout+2*time.Second {
-		t.Errorf("等了 %s", d)
 	}
 }
 

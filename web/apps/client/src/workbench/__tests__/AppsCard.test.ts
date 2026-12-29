@@ -69,12 +69,11 @@ describe('我的应用', () => {
     expect(h.openBuiltin).not.toHaveBeenCalled()
   })
 
-  it('降级模式：接入系统和 AI 助手恢复连接后可用，公告仍可以点', () => {
+  it('降级模式：全部应用恢复连接后可用，都不能点', () => {
     connection.value = 'degraded'
+    show([notices, { ...notices, key: 'spaces', name: '文件库' }, ai, system])
     const w = mount(AppsCard)
-    expect(tile(w, '测试系统').text()).toContain('恢复连接后可用')
-    expect(tile(w, 'AI 助手').text()).toContain('恢复连接后可用')
-    expect(tile(w, '公告').element.tagName).toBe('BUTTON')
+    expect(w.findAll('.app').map((x) => [x.element.tagName, x.text().includes('恢复连接后可用')])).toEqual(Array(4).fill(['DIV', true]))
   })
 
   it('免密打开的说明跟着开关变；没有接入系统时不显示', () => {

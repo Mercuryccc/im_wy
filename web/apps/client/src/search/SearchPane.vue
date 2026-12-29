@@ -45,7 +45,7 @@ import {
 } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
-import { go } from '../files/state'
+import { openFiles } from '../files/links'
 import { downloadFile } from '../im/transfers'
 import { openPreview } from '../preview/state'
 import {
@@ -572,7 +572,7 @@ function groupLine(g: StoredConversation): string {
 
 /** 文件库文件打开它所在的文件夹并选中；聊天文件跳到那条消息。 */
 function openHit(hit: SearchFileHit): void {
-  if (hit.space_id && hit.entry_id) go({ at: 'entry', spaceId: hit.space_id, entryId: hit.entry_id })
+  if (hit.space_id && hit.entry_id) openFiles({ at: 'entry', spaceId: hit.space_id, entryId: hit.entry_id })
   else if (hit.conv_id && hit.msg_id) void locateMessage(hit.conv_id, hit.seq, hit.msg_id)
 }
 
