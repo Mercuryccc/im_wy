@@ -225,13 +225,13 @@ export class DirectEngine implements DirectSender {
     this.files.moved(from, msg)
   }
 
-  stored(): void {
-    this.resync.joined()
+  stored(msg: StoredMessage): void {
+    this.resync.joined(msg.conv_id, [msg.id])
   }
 
   merged(old: StoredMessage, msg: StoredMessage): void {
     this.files.merged(old, msg)
-    this.resync.joined()
+    this.resync.joined(msg.conv_id, [msg.id, old.id, old.p2p?.was])
     if (msg.sender_id === this.meId) return
     const seen = this.viewed.get(msg.conv_id) ?? new Set<string>()
     seen.delete(old.id)

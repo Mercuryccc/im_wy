@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { encodeHlc } from '../hlc'
 import type { StoredMessage } from '../store-adapter'
 import { uuid7 } from '../uuid7'
+import { WsRequestError } from '../ws'
 import { encodeRaw, toStored } from './message'
 import { FakeServer, Terminal } from './test-terminal'
 
@@ -187,7 +188,7 @@ it('等的时候又收到别的直连消息：照样最多等 30 秒', async () 
   expect(quotes(server)).toHaveProperty('张同意', undefined)
 })
 
-it('等的时候又断开 40 秒：重新连上以后重新等，引用还在', async () => {
+it('等的时候又断开 40 秒：断着的时间不算，重新连上以后接着等，引用还在', async () => {
   const { server, wang, zhang } = await office()
   const id = await say(wang, '周五前交付')
   await say(zhang, '张同意', id)
@@ -275,4 +276,154 @@ it('发送者撤回了另一条、两条的时间都改早过：引用不指到�
   await run(40_000)
   expect(quotes(server)).toHaveProperty('张同意')
   expect(quotes(server)['张同意']).not.toBe('已撤回的')
+})
+
+// ---- 等的同时还有别的要交 ----
+
+/** 服务端存下 9 发的一条补传消息。 */
+const archive = (server: FakeServer, id: string, text = '王的') =>
+  server.add({ conv_id: GROUP, id, sender_kind: 'user', sender_id: 9, kind: 'text', content: { text }, hlc: encodeHlc({ millis: Date.now(), counter: 0 }), origin: 'p2p' })
+const later = (secs: number) => new Promise<number>((resolve) => setTimeout(() => resolve(88), secs * 1000))
+const sendFile = (t: Terminal, name: string) => t.direct.sendFile(GROUP, 'file', { file: { id: 0, name, size: 1, mime: 'application/pdf', sha256: uuid7().replace(/-/g, '').padEnd(64, 'a'), path: `c:/${name}` } })
+
+/** 21 本机有 9 的一条在等（“第 0 条”，引用的那条本机没有），自己又引用它回复了“收到”。since() 是各条在恢复多少秒后存档的。 */
+async function held() {
+  const { server, chen } = await office()
+  const id = uuid7()
+  await put(chen, id, 0, uuid7())
+  await say(chen, '收到', id)
+  let from = Date.now()
+  const start = () => {
+    from = Date.now()
+    chen.back()
+  }
+  const since = () => Object.fromEntries(server.list(GROUP).map((m) => [wordsOf(m), Math.floor((Date.parse(m.created_at!) - from) / 1000)]))
+  return { server, chen, id, start, since }
+}
+
+it.each([[true, 3], [false, 30]])('自己有个文件要传 300 秒：在等的不等它传完（别人 3 秒后来交了 %s），文件只传一次', async (others, secs) => {
+  const { server, chen, id, start, since } = await held()
+  const upload = vi.fn(() => later(300))
+  uploads(chen, upload)
+  await sendFile(chen, '大文件.zip')
+  await run(300)
+  start()
+  await run(3_000)
+  if (others) archive(server, id, '第 0 条')
+  await run(400_000)
+  expect(since()).toEqual({ '第 0 条': secs, 收到: secs, '大文件.zip': 300 })
+  expect(upload).toHaveBeenCalledTimes(1)
+})
+
+it('先后两条在等，中间传着几个文件：各自等到了就交', async () => {
+  const { server, chen } = await office()
+  const [first, second] = [uuid7(), uuid7()]
+  await put(chen, uuid7(), 1, first)
+  const secs = [3, 12, 300]
+  uploads(chen, () => later(secs.shift()!))
+  for (const name of ['甲', '乙', '丙']) {
+    await sendFile(chen, name)
+    await run(100)
+  }
+  const from = Date.now()
+  chen.back()
+  await run(5_000)
+  archive(server, first)
+  await run(5_000)
+  await put(chen, uuid7(), 2, second)
+  await run(23_000)
+  archive(server, second)
+  await run(2_000)
+  expect(Object.values(quotes(server)).filter(Boolean)).toEqual(['王的', '王的'])
+  expect(Date.now() - from).toBeLessThan(36_000)
+})
+
+it('在等一个发送者的额度：在等引用的等到了也先交', async () => {
+  const { server, chen, id, start, since } = await held()
+  const signed = { v: 1 as const, id: uuid7(), conv_id: GROUP, sender_id: 17, device_id: 'dv_17', cert_serial: 's-dv_17', kind: 'text', content: { text: '张的' }, hlc: encodeHlc({ millis: Date.now(), counter: 0 }) }
+  await chen.store.putMessage(toStored(signed, { raw: encodeRaw(signed)!, sig: 'x' }, { now: Date.now() }))
+  const handle = server.handle.bind(server)
+  const until = Date.now() + 120_000
+  server.handle = (u, t, d) => (t === 'sync.offline' && Date.now() < until && d.items.some((i) => i.raw === encodeRaw(signed)) ? Promise.reject(new WsRequestError('rate_limited', '', { retry_after: 120, sender_id: 17 })) : handle(u, t, d))
+  start()
+  await run(3_000)
+  archive(server, id, '第 0 条')
+  await run(130_000)
+  expect(since()).toEqual({ '第 0 条': 3, 收到: 3, 张的: 120 })
+})
+
+it('在等的时候别人存档了 20 条不相干的：不跟着重跑，没传上去的文件照原来的间隔重试', async () => {
+  const { server, chen, start, since } = await held()
+  const from = Date.now()
+  const upload = vi.fn(async () => (Date.now() - from < 40_000 ? Promise.reject(new Error('503')) : 88))
+  uploads(chen, upload)
+  await sendFile(chen, '方案.pdf')
+  await run(300)
+  const handle = vi.spyOn(server, 'handle')
+  start()
+  await run(1_000)
+  for (let i = 0; i < 20; i++) {
+    archive(server, uuid7(), `不相干的 ${i}`)
+    await run(1_400)
+  }
+  expect(handle.mock.calls.filter(([, t]) => t === 'sync.convs').length).toBeLessThanOrEqual(4)
+  await run(600_000)
+  expect(since()['方案.pdf']).toBeLessThan(100)
+  expect(upload.mock.calls.length).toBeLessThanOrEqual(5)
+})
+
+it('每次连上 25 秒就断：断着的时间不算，第二次连上时交', async () => {
+  const { server, chen } = await held()
+  for (let i = 0; i < 2; i++) {
+    expect(quotes(server)).toEqual({})
+    chen.back()
+    await run(25_000)
+    chen.down()
+    await run(5_000)
+  }
+  expect(quotes(server)).toEqual({ '第 0 条': undefined, 收到: '第 0 条' })
+})
+
+it('正在查引用的那条时断开了：不留下已经过了的时候，重新连上后还等', async () => {
+  const { server, wang, zhang } = await office()
+  const id = await say(wang, '周五前交付')
+  await say(zhang, '张同意', id)
+  occupy(server, id, DIRECT)
+  const resync = zhang.direct.resync as unknown as { checkQuote: (...a: unknown[]) => Promise<unknown> }
+  const check = resync.checkQuote.bind(resync)
+  const get = zhang.store.getMessage
+  vi.spyOn(resync, 'checkQuote').mockImplementationOnce((...a) => {
+    zhang.store.getMessage = async (...b) => {
+      zhang.store.getMessage = get
+      zhang.down()
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      return get(...b)
+    }
+    return check(...a)
+  })
+  zhang.back()
+  await run(40_000)
+  expect(zhang.state).toBe('degraded')
+  zhang.back()
+  await run(3_000)
+  wang.back()
+  await run(5_000)
+  expect(quotes(server)).toEqual({ 周五前交付: undefined, 张同意: '周五前交付' })
+})
+
+it('等到时候了、服务端一直不收：隔一阵再试，不空转', async () => {
+  const { server, chen } = await office()
+  await put(chen, uuid7(), 0, uuid7())
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const handle = server.handle.bind(server)
+  let tries = 0
+  server.handle = async (u, t, d) => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    if (t !== 'sync.offline') return handle(u, t, d)
+    tries += 1
+    throw new WsRequestError('invalid_request', '')
+  }
+  chen.back()
+  await run(90_000)
+  expect([tries >= 1, tries <= 3]).toEqual([true, true])
 })
