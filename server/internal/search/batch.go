@@ -296,10 +296,10 @@ type entryWriter struct {
 	file func(r db.EntriesToIndexRow, owners []int) (size int64, err error) // size 是要写多少字节正文
 	gone func(id int64) document                                            // 已经彻底删除的
 
-	missing bool // 目录里只做还没有知识库状态的文件
+	missing bool // 目录里只做还没有知识库状态的、上次没进去的文件
 }
 
-// under 取目录下各级的文件，w.missing 时只要还没有知识库状态的。
+// under 取目录下各级的文件，w.missing 时只要还没有知识库状态的、上次没进去的。
 func (s *Indexer) under(ctx context.Context, p db.EntriesUnderParams, w entryWriter) ([]db.EntriesUnderRow, error) {
 	if !w.missing {
 		return s.q.EntriesUnder(ctx, p)

@@ -199,7 +199,8 @@ type Querier interface {
 	EntriesToReindex(ctx context.Context, arg EntriesToReindexParams) ([]EntriesToReindexRow, error)
 	// 目录下各级的文件，路径符合 under。按 ID 升序，从 after_id 之后取 n 条。
 	EntriesUnder(ctx context.Context, arg EntriesUnderParams) ([]EntriesUnderRow, error)
-	// 目录下各级没有知识库状态的文件，回收站里的不算：移动目录时补上恢复目录还没做到的。列和 EntriesUnder 相同，按 ID 升序，从 after_id 之后取 n 条。
+	// 目录下各级没有知识库状态的、上次没进去的文件，回收站里的不算：恢复目录还没做到、或者等着重试时移走的，移动时补上。列和 EntriesUnder 相同，
+	// 按 ID 升序，从 after_id 之后取 n 条。
 	EntriesUnindexed(ctx context.Context, arg EntriesUnindexedParams) ([]EntriesUnindexedRow, error)
 	// 对账：每天（UTC，按最后修改时间）应当进搜索索引的文件数，其中在回收站里的、有正文的各几个。
 	EntryDays(ctx context.Context, toTime time.Time) ([]EntryDaysRow, error)

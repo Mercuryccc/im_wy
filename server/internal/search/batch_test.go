@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -237,6 +238,92 @@ func TestMovedWhileRestoring(t *testing.T) {
 		if errs, err := e.in.handleKB(t.Context(), e.take(t, QueueKB)); err != nil || errors.Join(errs...) != nil || len(e.es.writes) != 0 {
 			t.Errorf("都有状态的目录移动 = %v，%v，写了 %d 份", errs, err, len(e.es.writes))
 		}
+	}
+}
+
+// 恢复目录时有文件没写进去，等着重试时把里面的子目录移走，重试就碰不到它们了：由移动补上。
+func TestMovedAfterFailure(t *testing.T) {
+	for _, segments := range []bool{false, true} {
+		e := newKBEnv(t)
+		if segments {
+			e.in.quota.files = 2
+		}
+		blob := e.blob(t, "巡检")
+		e.setText(t, blob, "巡检记录")
+		dir := e.entry(t, 7, "/", "甲", nil)
+		sub := e.entry(t, 7, fmt.Sprintf("/%d/", dir), "乙", nil)
+		var files []int64
+		for i := range 5 {
+			files = append(files, e.entry(t, 7, fmt.Sprintf("/%d/%d/", dir, sub), fmt.Sprintf("%d.txt", i), &blob))
+		}
+		e.exec(t, "DELETE FROM outbox")
+		e.entriesChanged(t, dir)
+		e.es.reject = `"1.txt"`
+		tasks := e.take(t, QueueKB)
+		if errs, err := e.in.handleKB(t.Context(), tasks); err != nil || (errs[0] != nil) == segments || !strings.HasPrefix(e.job(t, files[1]), "failed") {
+			t.Fatalf("恢复目录 = %v，%v，状态 %q", errs, err, e.job(t, files[1]))
+		}
+		e.exec(t, "DELETE FROM outbox") // 没做完的一段、坏文件自己的重试，都还没轮到
+		e.es.reject = ""
+		e.exec(t, "UPDATE space_entries SET path = REPLACE(path, ?, '/'), rev = rev + 1 WHERE id <> ?", fmt.Sprintf("/%d/", dir), dir)
+		if err := DirMoved(t.Context(), db.New(e.conn), sub); err != nil {
+			t.Fatal(err)
+		}
+		e.drain(t, QueueKB)
+		if errs, err := e.in.handleKB(t.Context(), tasks); err != nil || errors.Join(errs...) != nil {
+			t.Fatalf("重试恢复目录 = %v，%v", errs, err)
+		}
+		for i, id := range files {
+			if e.indexed(t, id) == "" || !strings.HasPrefix(e.job(t, id), "done") {
+				t.Errorf("分段=%v：文件 %d = %q，状态 %q", segments, i, e.indexed(t, id), e.job(t, id))
+			}
+		}
+	}
+}
+
+// 本来就进不去的文件：移动上级目录时只再试一次，不再排别的任务；有密码的、已经在里面的不动。
+func TestMovedBadFiles(t *testing.T) {
+	e := newKBEnv(t)
+	dir := e.entry(t, 7, "/", "甲", nil)
+	var ids []int64
+	for name, status := range map[string]string{
+		"坏的.pdf": "text_status = 'failed'", "加密.pdf": "text_status = 'locked'",
+		"转不了.docx": "preview_status = 'failed'", "超时.docx": "preview_status = 'timeout'",
+	} {
+		blob := e.blob(t, name)
+		e.exec(t, "UPDATE blobs SET "+status+" WHERE id = ?", blob[:])
+		ids = append(ids, e.entry(t, 7, fmt.Sprintf("/%d/", dir), name, &blob))
+	}
+	good := e.blob(t, "好的")
+	e.setText(t, good, "巡检记录")
+	ids = append(ids, e.entry(t, 7, fmt.Sprintf("/%d/", dir), "好的.txt", &good))
+	e.entriesChanged(t, ids...)
+	e.drain(t, QueueKB)
+	states := func() (out []string) {
+		for _, id := range ids {
+			out = append(out, e.job(t, id))
+		}
+		return out
+	}
+	before := states()
+	e.exec(t, "DELETE FROM outbox")
+	clear(e.es.writes)
+	if err := DirMoved(t.Context(), db.New(e.conn), dir); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.drain(t, QueueKB); n != 1 {
+		t.Errorf("做了 %d 批", n)
+	}
+	e.take(t, QueueIndex)
+	var left, tried int
+	if err := e.conn.QueryRow("SELECT COUNT(*) FROM outbox").Scan(&left); err != nil || left != 0 {
+		t.Errorf("又排了 %d 个任务，%v", left, err)
+	}
+	for _, n := range e.es.writes {
+		tried += n
+	}
+	if after := states(); tried != 3 || !slices.Equal(before, after) || !strings.Contains(strings.Join(after, "，"), "failed") {
+		t.Errorf("试了 %d 次，状态 %q → %q", tried, before, after)
 	}
 }
 

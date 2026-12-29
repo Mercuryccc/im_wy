@@ -61,7 +61,7 @@ LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id
 LEFT JOIN blobs t ON t.id = b.text_blob_id
 WHERE e.space_id = ? AND e.path LIKE ? AND e.is_dir = FALSE AND e.id > ?
-  AND j.entry_id IS NULL AND e.trash_id IS NULL
+  AND (j.entry_id IS NULL OR j.status = 'failed') AND e.trash_id IS NULL
 ORDER BY e.id
 LIMIT ?
 `
@@ -91,7 +91,8 @@ type EntriesUnindexedRow struct {
 	TextSize      sql.NullInt64
 }
 
-// 目录下各级没有知识库状态的文件，回收站里的不算：移动目录时补上恢复目录还没做到的。列和 EntriesUnder 相同，按 ID 升序，从 after_id 之后取 n 条。
+// 目录下各级没有知识库状态的、上次没进去的文件，回收站里的不算：恢复目录还没做到、或者等着重试时移走的，移动时补上。列和 EntriesUnder 相同，
+// 按 ID 升序，从 after_id 之后取 n 条。
 func (q *Queries) EntriesUnindexed(ctx context.Context, arg EntriesUnindexedParams) ([]EntriesUnindexedRow, error) {
 	rows, err := q.db.QueryContext(ctx, entriesUnindexed,
 		arg.SpaceID,
