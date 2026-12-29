@@ -96,7 +96,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 | 接口 | 接口桩的行为 |
 | --- | --- |
-| `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；带着已被远程擦除的 `device.id` 登录返回 `device_wiped`。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
+| `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；带着已被远程擦除的 `device.id` 登录返回 `device_wiped`，这台终端所属的账号登录时进度才改为 `delivered`。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
 | `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>令牌是这台终端的，而它已被远程擦除时返回 `device_wiped` |
 | `POST /api/v1/auth/logout` | 吊销本终端的令牌，以关闭码 1000 断开本终端的 WebSocket，清除 `im_rt`；总是返回 204 |
 | `GET /api/v1/auth/me` | 返回当前用户和角色；必须先改密的账号也能调 |
@@ -661,7 +661,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `DELETE /api/v1/files/uploads/{upload_id}` | 204；不存在或别人的会话也 204；已完成 409 conflict |
 | `GET /api/v1/files/{file_id}` | 按访问权限返回文件信息；preview 当场按扩展名和大小计算 |
 | `GET /api/v1/files/{file_id}/download` | 带 `ticket` 时按票据判断（无效、过期、不是这个文件、已用过都返回 403 download_ticket_invalid），否则要 Bearer（需改密 403 password_change_required）。支持单段 Range：206；超出范围 416，带 `Content-Range: bytes */size`；If-Range 不符时返回整个文件；多段 Range 忽略。响应头有 Content-Disposition（ASCII 回退 + filename*）、nosniff、no-store、ETag `"sha256"` |
-| `POST /api/v1/files/{file_id}/download-ticket` | 有权访问才签发，返回 `dt_` 开头的票据和相对 URL |
+| `POST /api/v1/files/{file_id}/download-ticket` | 有权访问才签发，返回 `dt_` 开头的票据和相对 URL；签发时的那次登录结束后票据作废 |
 | `GET /api/v1/files/{file_id}/thumbnail` | 缩放到最长边 400、白底 JPEG，小图不放大。webp、bmp 直接返回原图。不是图片 409 preview_unavailable（type_unsupported）；解码失败 409（convert_failed） |
 | `GET /api/v1/files/{file_id}/preview` | 图片、PDF、文本、Office 一律 ready，不排队。Office 超过 100 MB 为 unsupported（too_large）。压缩包、音视频等为 unsupported（type_unsupported）。文本超过 1 MB 标 truncated |
 | `GET /api/v1/files/{file_id}/preview/content` | Office 返回固定的一页 PDF。PDF、图片返回原文件。文本返回前 1 MB（按 UTF-8 在整字处截断，`text/plain; charset=utf-8`）。不可预览 409 preview_unavailable |
@@ -780,7 +780,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | GET/PUT /admin/visibility/fields | 保存后把每人不是“全员可见”的字段写进公共数据的 `hidden` |
 | GET /admin/devices | 终端来自登录有效的会话，名称、IP、登录时间取登录接口记下的；加上已下达擦除的终端（只在 status=all 时列出）；按 WebSocket 连接判断是否在线；第一页写日志 |
 | POST /admin/devices/{device_id}/kick | 吊销会话，推 `kicked`（原因 `device_removed`）后以 4003 断开；不能操作自己正在用的终端（`self_operation`） |
-| POST /admin/devices/{device_id}/wipe | 浏览器端返回 `wipe_not_supported`；在线时推 `device_wipe` 后以 4003 断开，进度为 `delivered`；离线时为 `pending`，该终端下次 WebSocket `auth`、刷新令牌、带这个设备 ID 登录时返回 `device_wiped`，进度变为 `delivered`；设备 ID 作废，不能再沿用；重复下达返回当前进度 |
+| POST /admin/devices/{device_id}/wipe | 浏览器端返回 `wipe_not_supported`；在线时推 `device_wipe` 后以 4003 断开，进度为 `delivered`；离线时为 `pending`，该终端下次 WebSocket `auth`、刷新令牌、所属账号带这个设备 ID 登录时返回 `device_wiped`，进度变为 `delivered`；设备 ID 作废，不能再沿用；重复下达返回当前进度 |
 | GET/PUT /admin/settings/login | 整体替换；保存后当前 IP 不在允许范围内时返回 `self_ip_excluded` |
 | GET/PUT /admin/settings/messages | 整体替换；按文档的范围校验 |
 | GET /admin/retention/preview | 下次清理时间是 01:00（服务器时区）；条数按内存里的消息和用途为 chat、open 的文件计算 |

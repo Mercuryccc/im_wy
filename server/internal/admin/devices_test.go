@@ -143,6 +143,17 @@ func TestWipeDevice(t *testing.T) {
 	if resp.Wipe != "delivered" || len(e.frames) != 1 {
 		t.Errorf("重复下达：%s，推送 %q", resp.Wipe, e.frames)
 	}
+	e.connect(wang, "dv_w1", "dv_w2") // 上一次已经提交、却没有返回成功：登录已经失效，长连接还在
+	for _, id := range []string{"dv_w1", "dv_w2"} {
+		want(t, "还连着时重复下达", wipe(id), "202")
+		if f := e.frames; resp.Wipe != "delivered" || e.Online(id) || !strings.HasPrefix(f[len(f)-1], id+` {"kind":"device_wipe"`) {
+			t.Errorf("还连着时重复下达 %s：%s，推送 %q", id, resp.Wipe, f)
+		}
+	}
+	if n := e.row(t, "SELECT CONCAT(COUNT(*), '') FROM devices WHERE wipe_delivered_at IS NOT NULL"); n != "2" {
+		t.Errorf("记了送达时间的 = %s 个", n)
+	}
+	e.exec(t, "UPDATE devices SET wipe_delivered_at = NULL WHERE id = 'dv_w2'") // 下面看离线的
 	e.wantLogs(t, "重复下达")
 	want(t, "已擦除的不能再强制下线", e.call(t, root, "POST", "/devices/dv_w2/kick", nil, nil), "404 not_found")
 

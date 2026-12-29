@@ -69,6 +69,12 @@ func (s *Service) ResetPassword(ctx context.Context, a *Actor, userID int64) (*p
 		return nil, err
 	}
 	done()
+	// 上一次重置已经提交、却没有返回成功的，那时的登录已经失效，长连接还在：一起断开。
+	for _, d := range s.gateway.OnlineDevices() {
+		if d.UserID == userID {
+			s.accounts.KickOnline(d.DeviceID, protocol.WSKickAdmin)
+		}
+	}
 	return &protocol.AdminPasswordResetResponse{InitialPassword: password, MustChangePassword: mustChange}, nil
 }
 

@@ -30,7 +30,8 @@ func (h *Handler) caller(c *gin.Context) (int64, string) {
 		t := v.(ticketUser)
 		return t.userID, t.deviceID
 	}
-	return h.who(c)
+	userID, deviceID, _ := h.who(c)
+	return userID, deviceID
 }
 
 func (h *Handler) userID(c *gin.Context) int64 {
@@ -77,8 +78,8 @@ func (h *Handler) info(c *gin.Context) {
 
 func (h *Handler) ticket(c *gin.Context) {
 	if id, ok := h.fileID(c); ok {
-		userID, deviceID := h.caller(c)
-		t, err := h.svc.Ticket(c.Request.Context(), userID, deviceID, id)
+		userID, deviceID, sessionID := h.who(c)
+		t, err := h.svc.Ticket(c.Request.Context(), userID, deviceID, sessionID, id)
 		h.reply(c, http.StatusOK, t, err)
 	}
 }
