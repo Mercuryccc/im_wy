@@ -1,10 +1,13 @@
 package im
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,10 +32,27 @@ func (e *sendEnv) addFile(t *testing.T, uploader int64, purpose string, conv int
 	return id
 }
 
-// withFiles 接上真实的文件模块。
+// addPNG 登记一个收藏表情，图片是真的。
+func (e *sendEnv) addPNG(t *testing.T, uploader int64, name string, w, h int) int64 {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	id := e.addFile(t, uploader, protocol.FilePurposeSticker, 0, name, int64(b.Len()))
+	blob, wrapped, err := e.disk.PutBlob(b.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "INSERT INTO blobs (id, size, dek_wrapped, created_at) VALUES (?, ?, ?, ?)", blob[:], b.Len(), wrapped, t0)
+	e.exec(t, "UPDATE files SET blob_id = ? WHERE id = ?", blob[:], id)
+	return id
+}
+
 // noOffice 只让 Office 文件能排上转换，这里不会真的去转。
 type noOffice struct{ file.Converter }
 
+// withFiles 接上真实的文件模块。
 func (e *sendEnv) withFiles(t *testing.T) *file.Service {
 	t.Helper()
 	kek, _ := file.NewKEK(make([]byte, 32))
@@ -41,7 +61,7 @@ func (e *sendEnv) withFiles(t *testing.T) *file.Service {
 		t.Fatal(err)
 	}
 	fs := file.New(file.Config{DB: e.conn, Disk: disk, Settings: settings.New(e.conn), Office: noOffice{}})
-	e.svc.files = fs
+	e.svc.files, e.disk = fs, disk
 	return fs
 }
 
@@ -109,6 +129,7 @@ func TestSendFiles(t *testing.T) {
 
 	draft := e.addFile(t, 2, "chat", conv, "草稿.docx", 10)
 	big := e.addFile(t, 1, "chat", conv, "大.gif", protocol.StickerMaxBytes+1)
+	wide := e.addPNG(t, 1, "很宽.png", 2049, 1)
 	zip := e.addFile(t, 1, "chat", conv, "包.zip", 10)
 	id := func(n int64) string { return strconv.FormatInt(n, 10) }
 	for _, c := range []struct {
@@ -120,6 +141,7 @@ func TestSendFiles(t *testing.T) {
 		{1, "image", `{"file":{"id":` + id(zip) + `},"width":1,"height":1}`, protocol.CodeInvalidRequest, "not_image"},
 		{1, "sticker", `{"file":{"id":` + id(zip) + `},"width":1,"height":1}`, protocol.CodeInvalidRequest, "not_image"},
 		{1, "sticker", `{"file":{"id":` + id(big) + `},"width":1,"height":1}`, protocol.CodeInvalidRequest, "too_large"},
+		{1, "sticker", `{"file":{"id":` + id(wide) + `},"width":1,"height":1}`, protocol.CodeInvalidRequest, `"content.file.id":"too_large_dimensions"`},
 		{1, "sticker", `{"file":{"id":` + id(photo) + `},"width":1,"height":1,"quote":{"msg_id":"x"}}`, protocol.CodeInvalidRequest, "not_allowed"},
 		{1, "image", `{"file":{"id":` + id(photo) + `}}`, protocol.CodeInvalidRequest, "content.width"},
 		{1, "file", `{"file":{}}`, protocol.CodeInvalidRequest, "content.file.id"},
@@ -132,10 +154,14 @@ func TestSendFiles(t *testing.T) {
 	}
 
 	// 发表情：新建记录；没有检索文本
-	gif := e.addFile(t, 1, "sticker", 0, "赞.gif", 4096)
-	rs, err := e.send(1, conv, 4, "sticker", `{"file":{"id":`+id(gif)+`},"width":120,"height":120}`)
+	gif := e.addPNG(t, 1, "赞.png", 1, 2048)
+	rs, err := e.send(1, conv, 4, "sticker", `{"file":{"id":`+id(gif)+`},"width":5,"height":5}`)
 	if err != nil || e.fileOf(t, rs).ID == gif {
 		t.Fatalf("发表情 = %+v, %v", rs, err)
+	}
+	var sent protocol.StickerContent
+	if err := json.Unmarshal(rs.Content, &sent); err != nil || sent.Width != 1 || sent.Height != 2048 {
+		t.Errorf("表情的宽高应是图片自己的 = %+v %v", sent, err)
 	}
 	_ = e.conn.QueryRow("SELECT content_text FROM messages WHERE conv_id = ? AND seq = ?", conv, rs.Seq).Scan(&text)
 	if text != "" {
