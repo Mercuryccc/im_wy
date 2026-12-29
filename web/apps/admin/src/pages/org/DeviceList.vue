@@ -133,6 +133,7 @@ async function wipe(d: AdminDevice): Promise<void> {
         style="width: 216px"
         placeholder="姓名、工号、IP"
         aria-label="搜索终端"
+        maxlength="100"
         clearable
         @clear="query.q = ''"
       >
