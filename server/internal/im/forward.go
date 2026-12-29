@@ -33,6 +33,7 @@ var (
 	// 连着转发时也到不了网关的写队列上限，正常在读的终端不会因为它断开。
 	limitForwardBytes = kv.Limit{Count: 10 << 20, Per: time.Minute}
 	// limitForwardFiles 是每人逐条转发的文件和图片，每个目标都算：每分钟 300 个，最多攒 900 个，够一次转发满 100 条、9 个目标。
+	// 发送、补传时用已经发过的文件也算在里面，见 reuseFile。
 	// 每一个都要连同文件的正文写一次搜索索引。
 	limitForwardFiles = kv.Limit{Count: 900, Per: 3 * time.Minute}
 )
@@ -119,7 +120,7 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 		}
 	}
 	if files > 0 {
-		if err := s.rateLimitN(ctx, "conv.forward_files", who, limitForwardFiles, files, "转发的文件太多，请稍后再试"); err != nil {
+		if err := s.limitFiles(ctx, userID, files, "转发的文件太多，请稍后再试"); err != nil {
 			return nil, err
 		}
 	}

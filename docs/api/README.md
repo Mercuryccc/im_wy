@@ -546,7 +546,7 @@
 | 全部接口 | README.md | 接口不变。JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 不受影响 |
 | 全部接口、文件 · 下载 | http/files.md | 接口不变。HTTP/2 连接上有内容要发、对方超过 1 分钟一个字节都不收时断开整条连接，下载按 `Range` 续传 |
 | 公告与文件库 · 文件库，即时通讯 · 群管理，运行监控 | http/spaces.md、http/convs.md、http/monitor.md | 字段不变。文件库的写接口、改群的接口每人同时最多 6 个，超过返回 429 `rate_limited`。`/readyz` 查 MySQL 用单独的一条连接 |
-| 即时通讯 · 转发、建群、会话对象 | http/convs.md、ws.md | 字段不变。转发的内容合计每人每分钟 10 MB、逐条转发的文件和图片每人每分钟 300 个（最多攒到 900 个；发到几个会话就算几份）、建群每人每分钟 20 次，超过返回 `rate_limited`；选中的聊天记录明显放不下时不取内容就返回 `too_large`；改群公告以后，会话的 `last_msg` 不再带公告全文 |
+| 即时通讯 · 转发、建群、会话对象 | http/convs.md、ws.md、offline.md | 字段不变。转发的内容合计每人每分钟 10 MB、逐条转发的文件和图片每人每分钟 300 个（最多攒到 900 个；发到几个会话就算几份；`msg.send`、`sync.offline` 用已经发过的文件也算在里面）、建群每人每分钟 20 次，超过返回 `rate_limited`；选中的聊天记录明显放不下时不取内容就返回 `too_large`；改群公告以后，会话的 `last_msg` 不再带公告全文 |
 | 搜索 · 消息搜索 | http/search.md | 字段不变。会话内搜索退回 MySQL 时：每人同时 1 次、合计 4 次，等 2 秒轮不到返回 `rate_limited`；5 秒没扫完返回 `search_too_broad`。退回 MySQL 时的游标在搜索服务恢复以后返回 `invalid_request`，要从首页重新搜 |
 | 即时通讯 · 历史，开放平台，降级模式，接口桩 | http/convs.md、open.md、offline.md、stub.md | 接口不变。补上按 ID 取消息时 `has_more` 的说明；降级消息的 `mentions` 不重复，只有群聊能带 |
 | 公告与文件库 · 文件库 | http/spaces.md | 接口不变。写接口合计每人每分钟 600 次，移动、删除、恢复文件夹合计每人每分钟 30 次，超过返回 `rate_limited` |

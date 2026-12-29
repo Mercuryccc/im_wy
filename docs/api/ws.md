@@ -160,7 +160,7 @@
 | `forbidden` | 普通成员 @所有人；普通应用的通知会话不能回复；单聊双方在通讯录里互相看不到 | — |
 | `peer_disabled` | 单聊对方账号已停用 | — |
 | `conflict` | 这个消息 ID 已被别的会话或别的发送者用过 | — |
-| `rate_limited` | 超过每人每秒 20 条 | `retry_after`：秒 |
+| `rate_limited` | 超过每人每秒 20 条，或用已经发过的文件太多（见「频率限制」） | `retry_after`：秒 |
 
 AI 对话里发消息的额外错误（额度、排队、暂不可用、所选模型不可用）见 [http/ai.md](http/ai.md)。
 
@@ -402,10 +402,10 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 
 | 对象 | 限额 | 超出时 |
 | --- | --- | --- |
-| `msg.send` | 每人每秒 20 条（技术设计「页面安全」），同一账号的全部终端合计，计数放 Redis | 返回 `rate_limited`，`details.retry_after` 为需要等待的秒数 |
+| `msg.send` | 每人每秒 20 条（技术设计「页面安全」），同一账号的全部终端合计，计数放 Redis。`file`、`image` 用已经发过的文件时，另和逐条转发合用每人每分钟 300 个的限额（[http/convs.md](http/convs.md#频率限制)）；刚上传第一次用的、表情、重发同一条不算 | 返回 `rate_limited`，`details.retry_after` 为需要等待的秒数 |
 | `sync.msgs` | 每人每分钟 2000 次，可以一口气用完，之后约每秒补 33 次。留够了首次登录、离线很久以后逐个会话补齐的量 | 同上 |
 | `sync.convs` | 每人每分钟 120 次 | 同上 |
-| `sync.offline` | 新入库的消息按签名里的发送者计：持续每秒 20 条，突发 1000 条（[offline.md](offline.md#可调的默认值)）。同一连接一次只能补传一批 | 整帧返回 `rate_limited`，`retry_after` 同上，另带 `sender_id`；已入库的不撤回 |
+| `sync.offline` | 新入库的消息按签名里的发送者计：持续每秒 20 条，突发 1000 条（[offline.md](offline.md#可调的默认值)）。带的文件是已经发过的，按提交的人另算，和 `msg.send` 同一份限额。同一连接一次只能补传一批 | 整帧返回 `rate_limited`，`retry_after` 同上；发送者超出的另带 `sender_id`。已入库的不撤回 |
 
 其他帧不单独限频。
 

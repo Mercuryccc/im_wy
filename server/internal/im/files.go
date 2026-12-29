@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"im/server/internal/db"
@@ -83,6 +84,11 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 	if err != nil {
 		return nil, "", nil, moduleErr(err)
 	}
+	if !used.Bind && req.Kind != protocol.MsgKindSticker { // 表情没有正文
+		if err := s.reuseFile(ctx, me.UserID); err != nil {
+			return nil, "", nil, err
+		}
+	}
 	ref := used.Ref
 	var v any
 	var at *protocol.FileRef // v 里的文件引用，写库前改成入库用的 ID
@@ -109,6 +115,16 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 		return err
 	}
 	return content, text, prepare, err
+}
+
+// limitFiles 给 userID 算上 n 个要新建文件记录的文件、图片，见 limitForwardFiles。
+func (s *Service) limitFiles(ctx context.Context, userID int64, n int, msg string) error {
+	return s.rateLimitN(ctx, "conv.forward_files", strconv.FormatInt(userID, 10), limitForwardFiles, n, msg)
+}
+
+// reuseFile 在消息里用已经发过的文件、不是刚上传的那一次时调用：和转发一样要新建一条文件记录、写一次搜索索引，合用一份限额。
+func (s *Service) reuseFile(ctx context.Context, userID int64) error {
+	return s.limitFiles(ctx, userID, 1, "发送的文件太多，请稍后再试")
 }
 
 // hasFile 报告 kind 消息的内容本身就是文件（链接的配图、聊天记录条目里的文件不算，见 mapFiles）。
