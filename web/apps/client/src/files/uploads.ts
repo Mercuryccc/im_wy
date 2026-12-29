@@ -7,7 +7,7 @@ import { ApiError, blobSource, plainName, spaceErrorText, type UploadSnapshot } 
 import type { SpaceAddFileRequest } from '@im/protocol'
 import { im } from '../client'
 import { toast } from '../im/notify'
-import { cancelUpload, uploadSnapshots, uploads } from '../im/transfers'
+import { cancelUpload, unfinished, uploadSnapshots, uploads } from '../im/transfers'
 import { refresh } from './state'
 
 /** 上传任务带的信息（meta）；和聊天的上传（带 convId）分开。 */
@@ -36,6 +36,9 @@ function metaOf(s: UploadSnapshot): SpaceUploadMeta | undefined {
   const meta = s.meta as Partial<SpaceUploadMeta> | undefined
   return meta?.spaceId ? { spaceId: meta.spaceId, parentId: meta.parentId ?? 0 } : undefined
 }
+
+// 没登记好的一直留着：失败的要能看到原因、能重试；刚传完、还没开始登记的也算
+unfinished.test = (s) => !!metaOf(s) && filings.get(s.id)?.state !== 'done'
 
 /** 主区下面的上传卡片：正在传的、没传成的、传完还没登记好的。 */
 export const spaceUploads = computed<SpaceUpload[]>(() =>

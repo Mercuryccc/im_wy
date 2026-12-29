@@ -193,8 +193,11 @@ func (s *Server) login(req protocol.AuthLoginRequest, ip string) (*protocol.Auth
 	if u.disabled { // 先校验密码再提示停用，不向不知道密码的人透露账号状态
 		return nil, fail(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
 	}
-	if e := s.adminCheckWiped(req.Device.ID); e != nil { // 带着已被远程擦除的设备 ID 登录
-		return nil, e
+	if w := s.adminDB().wiped[req.Device.ID]; w != nil { // 带着已被远程擦除的设备 ID 登录；它自己的账号登录才算送达
+		if w.userID != u.id {
+			return nil, adminWipedErr(req.Device.ID)
+		}
+		return nil, s.adminCheckWiped(req.Device.ID)
 	}
 	sess := s.newSession(u, req.Device, now)
 	s.authNoteLogin(sess.deviceID, req.Device.Name, ip, now)

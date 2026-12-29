@@ -21,6 +21,7 @@ import (
 const (
 	chunkConcurrency = 6
 	doneConcurrency  = 6 // 完成上传和秒传应答：拼一个大文件要几秒，一直占着一条数据库连接
+	openConcurrency  = 6 // 创建和取消上传：同一个上传正在完成时要等它
 	chunkHold        = 5 * time.Minute
 	maxBodyBytes     = 16 << 10 // JSON 请求体上限
 )
@@ -29,13 +30,13 @@ const (
 type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
-	who          func(*gin.Context) (userID int64, deviceID string)
+	who          func(*gin.Context) (userID int64, deviceID string, sessionID []byte)
 	rl           *ratelimit.Limiter
 	log          *slog.Logger
 }
 
-// NewHandler 返回 Handler：requireLogin 是登录校验中间件，who 从请求上下文取当前用户和终端（都由 auth 提供）。
-func NewHandler(svc *Service, requireLogin gin.HandlerFunc, who func(*gin.Context) (int64, string)) *Handler {
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，who 从请求上下文取当前用户、终端和会话（都由 auth 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, who func(*gin.Context) (int64, string, []byte)) *Handler {
 	return &Handler{svc: svc, requireLogin: requireLogin, who: who, log: svc.log}
 }
 
@@ -49,13 +50,14 @@ func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/api/v1/files/:file_id/download", h.ticketOrLogin, h.download)
 	g := r.Group("/api/v1/files", h.requireLogin)
 	g.GET("/policy", h.policy)
-	g.POST("/uploads", h.createUpload)
+	open := h.rl.ConcurrentBy("file.session", openConcurrency, time.Minute, byUser)
+	g.POST("/uploads", open, h.createUpload)
 	g.GET("/uploads/:upload_id", h.getUpload)
 	done := h.rl.ConcurrentBy("file.complete", doneConcurrency, chunkHold, byUser)
 	g.POST("/uploads/:upload_id/proof", done, h.proof)
 	g.PUT("/uploads/:upload_id/chunks/:index", httpapi.BodyWithin(httpapi.UploadTimeout), h.rl.ConcurrentBy("file.chunk", chunkConcurrency, chunkHold, byUser), h.chunk)
 	g.POST("/uploads/:upload_id/complete", done, h.complete)
-	g.DELETE("/uploads/:upload_id", h.cancel)
+	g.DELETE("/uploads/:upload_id", open, h.cancel)
 	g.GET("/:file_id", h.info)
 	g.POST("/:file_id/download-ticket", h.ticket)
 	g.GET("/:file_id/thumbnail", h.thumbnail)
