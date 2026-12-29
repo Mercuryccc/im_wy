@@ -48,8 +48,8 @@ const note = computed(() => {
   }
 })
 
-/** 没在收、或没收成的可以再收。 */
-const canReceive = computed(() => !props.file.id && !!props.direct?.canReceive && (props.direct.receiving?.state ?? 'failed') === 'failed')
+/** 没在收、没收成的可以再收；还在等的点了就先收这一张。 */
+const canReceive = computed(() => !props.file.id && !!props.direct?.canReceive && props.direct.receiving?.state !== 'running')
 
 const canOpen = computed(() => !!props.file.id && entry.value?.status !== 'gone' && entry.value?.status !== 'missing')
 </script>
@@ -101,7 +101,7 @@ const canOpen = computed(() => !!props.file.id && entry.value?.status !== 'gone'
       <ImIcon
         name="download"
         :size="14"
-      />{{ direct?.receiving ? '重新接收' : '接收' }}
+      />{{ direct?.receiving?.state === 'failed' ? '重新接收' : '接收' }}
     </button>
   </figure>
 </template>

@@ -32,6 +32,14 @@ it('发布前预览只有一个关闭按钮', async () => {
   expect(w.emitted('close')).toHaveLength(1)
 })
 
+it('附件的名称里去掉改变显示方向的控制符', async () => {
+  const { detail } = await import('../state')
+  detail.value = { status: 'ready', notice: { id: 88, title: '放假安排', scope_kind: 'all', body_html: '', recipient_count: 1, publisher: { id: 9, display_name: '王强' }, publish_dept: { id: 1, name: '综合办公室' }, published_at: '2027-01-11T02:20:00Z', attachments: [{ file: { id: 5, name: '工资表\u202excod.exe', size: 10 } }] } } as never
+  const w = track(mount(NoticeDetail))
+  expect([w.html().includes('工资表xcod.exe'), w.html().includes('\u202e')]).toEqual([true, false])
+  detail.value = { status: 'loading' } as never
+})
+
 it('公告详情的路径从工作台开始，点了回工作台；服务器连不上时说明原因，不跳过去', async () => {
   const w = track(mount(NoticeDetail))
   expect(w.get('.crb').text().replace(/\s+/g, ' ')).toBe('工作台 / 公告 / 公告详情')

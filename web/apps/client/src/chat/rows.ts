@@ -14,6 +14,7 @@ import {
   messageFile,
   messageSummary,
   messageTime,
+  plainName,
   readStats,
   recordView,
   senderLabel,
@@ -227,7 +228,7 @@ function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, 
     : recalled
       ? '该消息已撤回'
       : (quote.summary ?? messageSummary(target ?? { kind: quote.kind ?? '', content: undefined, sender_kind: quote.sender_kind }))
-  return { who, text, seq: quote.seq, msgId: quote.msg_id }
+  return { who, text: plainName(text), seq: quote.seq, msgId: quote.msg_id }
 }
 
 /** 被回答的提问；不在本机时只写是谁问的。 */

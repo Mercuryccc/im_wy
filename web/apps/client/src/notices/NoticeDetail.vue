@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 公告详情（原型 NoticeDetail）：正文、附件、“我已阅读”；发布人可以看接收人看到的弹窗。 */
 import { computed, ref } from 'vue'
-import { fileBadge, formatFileSize, noticeScopeLabel, noticeScopeText, type MessageFile } from '@im/core'
+import { fileBadge, formatFileSize, noticeScopeLabel, noticeScopeText, plainName, type MessageFile } from '@im/core'
 import type { NoticeAttachment } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
@@ -22,6 +22,7 @@ const asRecipient = ref(false)
 const files = computed(() =>
   (notice.value?.attachments ?? []).map((a) => ({
     a,
+    name: plainName(a.file.name ?? '附件'),
     badge: fileBadge(a.file.name, a.file.mime),
     line: [formatFileSize(a.file.size ?? 0) || '0 B', a.source].filter(Boolean).join(' · '),
   })),
@@ -40,7 +41,7 @@ function preview(a: NoticeAttachment): void {
 }
 
 function download(a: NoticeAttachment): void {
-  const file: Pick<MessageFile, 'id' | 'name' | 'size'> = { id: a.file.id, name: a.file.name ?? '附件', size: a.file.size ?? 0 }
+  const file: Pick<MessageFile, 'id' | 'name' | 'size'> = { id: a.file.id, name: plainName(a.file.name ?? '附件'), size: a.file.size ?? 0 }
   void downloadFile(file)
 }
 </script>
@@ -198,8 +199,8 @@ function download(a: NoticeAttachment): void {
               <span class="att">
                 <b
                   class="ell"
-                  :title="f.a.file.name"
-                >{{ f.a.file.name }}</b>
+                  :title="f.name"
+                >{{ f.name }}</b>
                 <small class="num ell">{{ f.line }}</small>
               </span>
               <button

@@ -121,6 +121,9 @@ describe('消息行的显示数据', () => {
     const [quotingRow, ownQuoteRow] = take(messages([gone, quoting, own]), 2)
     expect(quotingRow.quote).toEqual({ who: '李娜', text: '该消息已撤回', seq: 1, msgId: 'm1' })
     expect(ownQuoteRow.quote).toMatchObject({ who: '我', text: '收到', msgId: 'm2' })
+    // 文件名里改变显示方向的控制符不显示
+    const file = msg('m4', 4, 0, { content: { text: '看下', quote: { msg_id: 'm0', sender_kind: 'user', sender_id: 9, kind: 'file', summary: '[文件] 工资表\u202excod.exe', seq: 1 } } })
+    expect(messages([file])[0]!.quote?.text).toBe('[文件] 工资表xcod.exe')
   })
 
   it('撤回：自己 2 分钟内可撤回并带时限；群主和群管理员撤回他人的消息没有时限', () => {
