@@ -2,9 +2,11 @@ package notice
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // 样例和前端 web/apps/client/src/notices/body.test.ts 相同，两边的判断要一样。
@@ -70,5 +72,23 @@ func TestLimitTables(t *testing.T) {
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("%s：用了 %s", c.name, d)
 		}
+	}
+}
+
+// 太长的正文不改表格，直接按太长退回：改表格要解析整篇，几个没关的标签就会让每个段落变成很多节点。
+func TestLongBodyTables(t *testing.T) {
+	open := strings.Repeat("<b><i><u><s><em><strong>", 3)
+	table := `<table><tr><td colspan="100">a</td><td>b</td></tr></table>`
+	long := "<p>" + open + "x" + strings.Repeat("<p>x", 260000) + table
+	var a, b runtime.MemStats
+	runtime.ReadMemStats(&a)
+	body, _ := cleanBody(long)
+	runtime.ReadMemStats(&b)
+	if n := b.TotalAlloc - a.TotalAlloc; utf8.RuneCountInString(body) <= maxBody || !strings.Contains(body, `colspan="100"`) || n > 50<<20 {
+		t.Errorf("处理后 %d 字节，用了 %d 字节内存", len(body), n)
+	}
+	// 没有超过上限的照常处理，变长以后超过的也不收。
+	if body, _ := cleanBody("<p>" + open + "x" + strings.Repeat("<p>x", 20000) + table); utf8.RuneCountInString(body) <= maxBody || strings.Contains(body, "colspan") {
+		t.Errorf("上限以内的处理后 %d 字节", len(body))
 	}
 }

@@ -70,16 +70,23 @@ func TestStickerEdge(t *testing.T) {
 	if cfg, err := gif.DecodeConfig(strings.NewReader(odd)); err != nil || cfg.Width != 240 || len(odd) > 60 {
 		t.Fatalf("样例不对：%+v %v，%d 字节", cfg, err, len(odd))
 	}
+	// 名称后面先是长度为 0 的一段，再是 15 个字节的一段，里面写着像一帧 240×240 的内容；真正的第一帧 8000×8000。
+	loop := strings.Replace(odd, "2.0\x00\x00", "2.0\x00\x0f"+",\x00\x00\x00\x00\xf0\x00\xf0\x00\x00"+"\x02\x02\x4c\x01\x00"+"\x00", 1)
+	anim := strings.Replace(loop, "NETSCAPE2.0", "ANIMEXTS1.0", 1)
 	for name, c := range map[string]struct {
 		data string
 		w, h int
 	}{
-		"第一帧比画布大":   {odd, 8000, 8000},
-		"第一帧偏到画布外面": {strings.Replace(odd, ",\x00\x00\x00\x00\x40\x1f\x40\x1f", ",\xc8\x00\x01\x00\x64\x00\x02\x00", 1), 300, 240},
-		"没有图像":      {odd[:19] + ";", 0, 0},
-		"断在图像头里":    {odd[:40], 0, 0},
-		"扩展块没有结束":   {odd[:34], 0, 0},
-		"只有开头":      {"GIF89a", 0, 0},
+		"循环次数后面还有一段": {loop, 8000, 8000},
+		"另一种循环次数":    {anim, 8000, 8000},
+		"别的扩展":       {strings.Replace(loop, "NETSCAPE2.0", "OTHERAPP1.0", 1), 240, 240},
+		"断在循环次数里":    {loop[:33], 0, 0},
+		"第一帧比画布大":    {odd, 8000, 8000},
+		"第一帧偏到画布外面":  {strings.Replace(odd, ",\x00\x00\x00\x00\x40\x1f\x40\x1f", ",\xc8\x00\x01\x00\x64\x00\x02\x00", 1), 300, 240},
+		"没有图像":       {odd[:19] + ";", 0, 0},
+		"断在图像头里":     {odd[:40], 0, 0},
+		"扩展块没有结束":    {odd[:34], 0, 0},
+		"只有开头":       {"GIF89a", 0, 0},
 	} {
 		if w, h, ok := gifSize([]byte(c.data)); w != c.w || h != c.h || ok != (c.w > 0) {
 			t.Errorf("%s = %d×%d %v", name, w, h, ok)
@@ -95,6 +102,7 @@ func TestStickerEdge(t *testing.T) {
 		"太宽.png":   {encode(t, "png", 2049, 1), "too_large_dimensions"},
 		"太高.gif":   {encode(t, "gif", 1, 2049), "too_large_dimensions"},
 		"帧太大.gif":  {[]byte(odd), "too_large_dimensions"},
+		"循环.gif":   {[]byte(loop), "too_large_dimensions"},
 		"没有图像.gif": {[]byte(odd[:19] + ";"), "not_image"},
 	} {
 		id := e.file(t, 1, "sticker", 0, c.data)

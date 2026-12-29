@@ -172,6 +172,9 @@ func (s *Service) imageSize(f db.GetFileRow) (int, int, error) {
 	return cfg.Width, cfg.Height, nil
 }
 
+// gifLoops 是写循环次数的扩展。浏览器把名称后面的第一段一律当成次数跳过，长度为 0 也不算扩展结束。
+var gifLoops = []string{"NETSCAPE2.0", "ANIMEXTS1.0"}
+
 // gifSize 读 GIF 的宽高：第一帧伸到画布外面时浏览器会把画布撑大，标准库只给画布的大小，所以取两者里大的。
 // 块和块之间多出来的字节跳过，和浏览器一样。没有图像时返回 false。
 func gifSize(b []byte) (w, h int, ok bool) {
@@ -187,7 +190,11 @@ func gifSize(b []byte) (w, h int, ok bool) {
 	for i < len(b) {
 		switch b[i] {
 		case 0x21: // 扩展：标签，然后是各段“长度加内容”，长度为 0 时结束
-			for i += 2; i < len(b) && b[i] != 0; i += int(b[i]) + 1 {
+			if i += 2; i+12 < len(b) && b[i-1] == 0xFF && b[i] == 11 && slices.Contains(gifLoops, string(b[i+1:i+12])) {
+				i += 12
+				i += int(b[i]) + 1
+			}
+			for ; i < len(b) && b[i] != 0; i += int(b[i]) + 1 {
 			}
 		case 0x2C: // 图像：左、上、宽、高
 			if i+9 > len(b) {
