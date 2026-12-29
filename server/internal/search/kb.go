@@ -108,13 +108,22 @@ func cutAt(r []rune) int {
 const runMax = 60
 
 // WholeCut 是把 r 截到不超过 n 个字的位置，不切断数字、号码、邮箱、地址和单词：切断的金额是错的，切断的号码脱敏时认不出来。
+// 依次放宽：先是分开写的号码也不切断；一排号码连成一串的，只在和号码自己的间隔不一样的地方断；满是数字的表格做不到，
+// 就只不切断一个数，千分位也算；再做不到就只不切断一串字母数字，免得“100,200,300,…”这样整行都像千分位的切在数字中间。
 func WholeCut(r []rune, n int) int {
 	if n >= len(r) {
 		return len(r)
 	}
-	for level := range 3 { // 依次放宽：连分开写的号码也不切断；满是数字的表格做不到，就只不切断一个数，千分位也算；再做不到就只不切断一串字母数字
+	own := ownGap(r, n)
+	amount := func(i int) bool { return thousand(r, i) && (i < 4 || !unicode.IsDigit(r[i-4])) } // “…1111,138 …”是两个号码
+	for _, whole := range []func(i int) bool{
+		func(i int) bool { return gapAt(r, i) != "" },
+		func(i int) bool { return own != "" && gapAt(r, i) == own || amount(i) || amount(i-1) },
+		func(i int) bool { return thousand(r, i) || thousand(r, i-1) },
+		func(int) bool { return false },
+	} {
 		for i := n; i >= 0 && i > n-runMax; i-- {
-			if i == 0 || !joined(r, i, level) {
+			if i == 0 || !whole(i) && !(inWord(r[i-1]) && inWord(r[i])) {
 				return i
 			}
 		}
@@ -122,34 +131,51 @@ func WholeCut(r []rune, n int) int {
 	return n
 }
 
-// joined 报告从 r[i] 前面切开会不会切断一串。level 是 0 时，隔着最多 3 个空白、逗号或各种横线的两个数字也算一串，如 138 0000 0000、
-// 138 - 0000 - 0000、12,000，和脱敏认的间隔一样，零宽字符也算在 3 个里；
-// 是 1 时只多认千分位的逗号；是 2 时都不认，免得“100,200,300,…”这样整行都像千分位的切在数字中间。
-func joined(r []rune, i, level int) bool {
-	if level == 0 {
-		a, b := i-1, i
-		gap := func(c rune) bool {
-			return c == ',' || c == '\u2212' || unicode.IsSpace(c) || unicode.In(c, unicode.Pd, unicode.Cf)
-		}
-		for a > max(0, i-4) && gap(r[a]) {
-			a--
-		}
-		for b < min(len(r)-1, i+3) && gap(r[b]) {
-			b++
-		}
-		if b-a > 1 && b-a <= 4 && unicode.IsDigit(r[a]) && unicode.IsDigit(r[b]) {
-			return true
-		}
-	}
+func inWord(c rune) bool {
+	return unicode.IsDigit(c) || c < unicode.MaxASCII && unicode.IsLetter(c) || strings.ContainsRune(".@-_+%:", c)
+}
+
+// thousand 报告 r[i] 是不是千分位的逗号。
+func thousand(r []rune, i int) bool {
 	digit := func(k int) bool { return k >= 0 && k < len(r) && unicode.IsDigit(r[k]) }
-	in := func(k int) bool {
-		c := r[k]
-		if level == 1 && c == ',' && digit(k-1) && digit(k+1) && digit(k+2) && digit(k+3) && !digit(k+4) {
-			return true
-		}
-		return unicode.IsDigit(c) || c < unicode.MaxASCII && unicode.IsLetter(c) || strings.ContainsRune(".@-_+%:", c)
+	return i >= 0 && r[i] == ',' && digit(i-1) && digit(i+1) && digit(i+2) && digit(i+3) && !digit(i+4)
+}
+
+const gapMax = 3
+
+// isGap 报告 c 能不能隔开一个号码里的数字，和脱敏认的一样，多认逗号；换行不算。
+func isGap(c rune) bool {
+	return c == ',' || c == '\u2212' || unicode.IsSpace(c) && c != '\n' && c != '\r' || unicode.In(c, unicode.Pd, unicode.Cf)
+}
+
+// gapAt 返回从 r[i] 前面切开时碰到的间隔：两边都是数字，最多 3 个字，如 138 0000 0000、138 - 0000 - 0000、12,000；
+// 身份证号末尾隔开的 X 也算数字。不是这样的返回空。
+func gapAt(r []rune, i int) string {
+	a, b := i, i
+	for a > max(1, i-gapMax) && isGap(r[a-1]) {
+		a--
 	}
-	return in(i-1) && in(i)
+	for b < min(len(r)-1, i+gapMax) && isGap(r[b]) {
+		b++
+	}
+	last := strings.ContainsRune("xXｘＸ", r[b]) && (b+1 == len(r) || !unicode.IsDigit(r[b+1]) && (r[b+1] >= unicode.MaxASCII || !unicode.IsLetter(r[b+1])))
+	if a == b || b-a > gapMax || !unicode.IsDigit(r[a-1]) || !unicode.IsDigit(r[b]) && !last {
+		return ""
+	}
+	return string(r[a:b])
+}
+
+// ownGap 返回 r[n] 前面一段里最多的那种间隔，当成是号码自己的；一样多时取短的。
+func ownGap(r []rune, n int) string {
+	own, count := "", map[string]int{}
+	for i := max(1, n-runMax); i <= n; i++ {
+		if g := gapAt(r, i); g != "" && !isGap(r[i-1]) {
+			if count[g]++; own == "" || count[g] > count[own] || count[g] == count[own] && len(g) < len(own) {
+				own = g
+			}
+		}
+	}
+	return own
 }
 
 // squeeze 合并一页里的空白。PDF 每换一行、换一次字体都有一个换行：挨着中文的去掉，免得把词断开；表格的格子之间也只有换行，换成空格。
