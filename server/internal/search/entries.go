@@ -34,6 +34,7 @@ var KindEntry = task.Kind{Name: "search.index_entry", Queue: QueueIndex, Summary
 type entryJob struct {
 	Entries []int64 `json:"entries"`
 	After   int64   `json:"after,omitempty"` // 只有一个目录时：上一段做到这个文件
+	Since   int64   `json:"since,omitempty"` // 重新排队的：最早那次的时间，见 task.Since
 }
 
 const entryBatch = 500 // 一个任务最多几个目录项
@@ -108,6 +109,9 @@ func entryVersion(rev int64, text bool) int64 {
 	}
 	return v
 }
+
+// entryRev 是这个版本的文档写的是哪个修订号。
+func entryRev(version int64) int64 { return (version - 1) / 2 }
 
 // entryDocument 是一个文件库文件的索引文档；texts 为 nil 时不带正文。
 func entryDocument(r db.EntriesToIndexRow, texts *textCache) document {

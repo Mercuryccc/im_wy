@@ -22,7 +22,8 @@ type Task struct {
 	ID       ID
 	Kind     string
 	Payload  json.RawMessage
-	Attempts int // 之前失败过几次，第一次处理为 0
+	Attempts int       // 之前失败过几次，第一次处理为 0
+	Since    time.Time // 最早什么时候排的，见 Since
 
 	db *sql.DB
 	tx *sql.Tx

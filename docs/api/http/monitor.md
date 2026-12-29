@@ -81,7 +81,7 @@
 | `host` | object | 主节点：`name`、`cpu_percent`、`cpu_cores`、`mem_used_bytes`、`mem_total_bytes`、`disks`（`[{mount, used_bytes, total_bytes, used_percent}]`，至少有 `/data`） |
 | `mysql` | object | `status`（`ok`、`degraded`、`down`）、`used_bytes`（数据和索引总大小） |
 | `redis` | object | `status`、`used_bytes`（used\_memory）、`max_bytes`（maxmemory，2 GB） |
-| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数，搜索索引、文件正文索引两个队列里较久的，没投递的、排队的和正在写的都算，不算写失败等着重试的） |
+| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数，搜索索引、文件正文索引两个队列里较久的，没投递的、排队的和正在写的都算，做了一段又重新排队的从最早那次算起，不算写失败等着重试的） |
 | `outbox` | object | `pending`（未投递到 RabbitMQ 的事件数）、`oldest_seconds` |
 | `queues` | object[] | 各任务队列：`name`、`label`、`ready`、`unacked`、`retrying`、`consumers`、`oldest_seconds`、`dead`（本队列待处理的死信数） |
 | `last_backup` | object \| null | 最近一次已结束的备份（备份对象，见「备份」） |
@@ -97,7 +97,7 @@
   - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致，概览页写在账号数后面（原型没有画）；账号激活率按 1 − `not_activated` ÷ `total` 算；`by_source` 只列有账号的来源。
   - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
   - `cluster` 同 `GET /api/v1/admin/cluster`，每 30 秒从表里读一次；`last_backup` 不含 `log_tail`，没有备份过时是 null。
-- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，几秒后按统计不了处理。看队列用单独一条只查看、不发布的连接：RabbitMQ 的内存或磁盘不足时只停读发布消息的连接。已经不用、但还有待处理死信的队列也列出来，`label` 是队列名，其余为 0。不用 RabbitMQ 管理接口。
+- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。建索引时一批做不完、剩下的重新排成新任务的，内容里带着最早那次的时间，到了 im-worker 手上就按它算；还没到手上的（文件正文索引一次取 50 个）看不到内容，会偏小。死信重新投递的从重新投递时算起。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，几秒后按统计不了处理。看队列用单独一条只查看、不发布的连接：RabbitMQ 的内存或磁盘不足时只停读发布消息的连接。已经不用、但还有待处理死信的队列也列出来，`label` 是队列名，其余为 0。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。

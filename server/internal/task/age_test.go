@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -68,6 +69,11 @@ func TestAges(t *testing.T) {
 	p.start(next)
 	report(17 * time.Minute)
 	consumers = 0
+	again := p.take(name, amqp.Delivery{Timestamp: t0.Add(17 * time.Minute), Body: fmt.Appendf(nil, `{"since": %d}`, t0.Add(3*time.Minute).UnixMilli())})
+	report(17 * time.Minute)
+	look("做了一段重新排队的，从最早那次算起", 17*time.Minute, 0, nil, 14*time.Minute, 14*time.Minute, 5)
+	p.done(again)
+	report(17 * time.Minute)
 	look("做得太久被退回队列的，不算在等", 17*time.Minute, 4, nil, 0, 270*time.Second, 4)
 	look("后面还有别的在等", 17*time.Minute+10*time.Second, 5, nil, 10*time.Second, 280*time.Second, 4)
 	consumers = 1

@@ -135,7 +135,7 @@ func (w *Worker) processBatch(ctx context.Context, ch *amqp.Channel, q QueueConf
 			w.fail(ctx, ch, q, d, errNoHandler(d.Type))
 			continue
 		}
-		tasks = append(tasks, &Task{ID: id, Kind: d.Type, Payload: d.Body, Attempts: int(attempts(d.Headers))})
+		tasks = append(tasks, &Task{ID: id, Kind: d.Type, Payload: d.Body, Attempts: int(attempts(d.Headers)), Since: Since(d.Body, d.Timestamp)})
 		from = append(from, d)
 	}
 	if len(tasks) == 0 {

@@ -154,3 +154,22 @@ func TestStoreDead(t *testing.T) {
 		t.Errorf("跳过的留在死信里：%v", n)
 	}
 }
+
+// 重新投递的不带原来的时间。
+func TestRequeueSince(t *testing.T) {
+	conn, topo, reg := mysqltest.New(t), DefaultTopology(), NewRegistry()
+	kind := Kind{Name: "x", Queue: "a"}
+	reg.Handle(kind, func(context.Context, *Task) error { return nil })
+	now := time.Now()
+	d := amqp.Delivery{MessageId: NewID().String(), Type: kind.Name, Body: []byte(`{"since": 1798513600979, "entries": [4]}`), Headers: killed(topo, kind.Queue, now)}
+	if err := NewWorker(conn, nil, topo, reg, nil).storeDead(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	if done, _, err := Requeue(t.Context(), conn, topo, reg, DeadAction{Queue: "im.a"}, 9, now); done != 1 || err != nil {
+		t.Fatalf("重新投递 = %d %v", done, err)
+	}
+	var payload string
+	if err := conn.QueryRow("SELECT payload FROM outbox").Scan(&payload); err != nil || payload != `{"entries": [4]}` {
+		t.Errorf("任务内容 = %s %v", payload, err)
+	}
+}
