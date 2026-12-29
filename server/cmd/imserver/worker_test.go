@@ -125,7 +125,7 @@ func TestWorkerLogsHaveNoSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = task.Enqueue(t.Context(), tx, sso.KindNotify, map[string]any{"session_id": strings.Repeat("ab", 16), "app_id": app.App.ID, "user_id": 2}, time.Now()); err != nil {
+	if _, err = task.Enqueue(t.Context(), tx, sso.NoticeKind(app.App.ID), map[string]any{"session_id": strings.Repeat("ab", 16), "app_id": app.App.ID, "user_id": 2}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -139,7 +139,7 @@ func TestWorkerLogsHaveNoSecrets(t *testing.T) {
 	}
 
 	want := []string{`"msg":"im-worker started"`, "对方返回 400", "office convert failed"}
-	for _, kind := range []string{search.KindMessage.Name, search.KindKB.Name, sso.KindNotify.Name} {
+	for _, kind := range []string{search.KindMessage.Name, search.KindKB.Name, sso.NoticeKind(app.App.ID).Name} {
 		want = append(want, `"kind":"`+kind+`"`)
 	}
 	a.until("失败的任务都记进日志", func() bool {

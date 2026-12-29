@@ -70,6 +70,10 @@ describe('桌面端下载', () => {
     tauri.handlers.save_dialog = () => null
     await downloadFile({ ...file, name: '工资表\u202excod.exe' })
     expect(tauri.called('save_dialog')).toMatchObject([{ name: '工资表xcod.exe' }])
+    // 选好位置后，下载列表里也是去掉的
+    tauri.handlers.save_dialog = () => 'D:\\资料\\表.exe'
+    await downloadFile({ ...file, name: '工资表\u202excod.exe' })
+    expect(downloadRecords.value.map((r) => r.name)).toEqual(['工资表xcod.exe'])
   })
 
   it('选好位置后分段取、写进临时文件；核对过才显示已下载到本机', async () => {

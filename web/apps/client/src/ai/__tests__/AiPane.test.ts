@@ -196,17 +196,19 @@ describe('AI 助手的聊天区', () => {
     expect(w.find('.srcs').exists()).toBe(false)
   })
 
-  it('会话上的最后一条只有摘要要用的内容：模式照样认得出，消息到了以后检索范围也对', async () => {
+  it('会话上的最后一条只有摘要要用的内容：文字和出处不全，模式和检索范围照样认得出', async () => {
     const kb = msg('a1', 2, { ...answer, ai: { ...answer.ai!, feature: 'kb', kb: { space_ids: [3], space_count: 1 } } })
-    session.aiConvs.value = [{ ...chat, last_msg: { ...kb, content: { text: '前 200 字' }, ai: { feature: 'kb' } } }]
+    session.aiConvs.value = [{ ...chat, last_msg: { ...kb, content: { text: '前 200 字' }, ai: { ...kb.ai!, sources: kb.ai!.sources?.slice(0, 1) } } }]
     session.activeMessages.value = []
     session.activeConvId.value = 3120
     const w = track(mount(AiPane, { attachTo: document.body }))
     await flushPromises()
-    expect([aiMode.value, w.get('.pnh p').text()]).toEqual(['kb', expect.not.stringContaining('检索')])
+    const shown = () => [aiMode.value, kbSpaces.value, w.get('.pnh p').text().split(' · ').at(-1)]
+    expect(shown()).toEqual(['kb', [3], '检索指定的 1 个空间'])
+    expect(w.text()).not.toContain('前 200 字') // 不当成消息显示
     session.activeMessages.value = [msg('q1', 1), kb]
     await flushPromises()
-    expect([aiMode.value, kbSpaces.value, w.get('.pnh p').text().split(' · ').at(-1)]).toEqual(['kb', [3], '检索指定的 1 个空间'])
+    expect(shown()).toEqual(['kb', [3], '检索指定的 1 个空间'])
   })
 
   it('刷新后资料晚到、回答还没到就切走再回来：模式和检索范围、副标题都不变', async () => {

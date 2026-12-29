@@ -110,12 +110,14 @@ export class FakeServer {
     this.batches.push(items.length)
     return items.map((item) => {
       const m = decodeRaw(item.raw)!
-      const known = this.list(m.conv_id).find((x) => x.id === m.id)
+      const taken = [...this.msgs.values()].flat().find((x) => x.id === m.id)
+      const known = taken?.conv_id === m.conv_id && taken.sender_id === m.sender_id ? taken : undefined
       const content = structuredClone(m.content) as { file?: Record<string, unknown> }
       // 同服务端的 FileRef：没有 sha256
       if (content.file) content.file = { id: item.file_id ?? 0, name: content.file.name, size: content.file.size, mime: content.file.mime }
       const special = this.judge?.(item, m.id)
       if (special) return { id: m.id, result: 'rejected', conv_id: m.conv_id, ...special }
+      if (taken && !known) return { id: m.id, result: 'rejected', conv_id: m.conv_id, reason: 'id_conflict' }
       if (known && item.file_id && (known.content as { file?: { id: number } }).file?.id === 0) {
         known.content = content
         return { id: m.id, result: 'exists', conv_id: m.conv_id, seq: known.seq, hlc: known.hlc, file_attached: true }
@@ -146,7 +148,10 @@ export class Terminal {
     readonly deviceId = `dv_${userId}`,
     /** 同桌面端：退出时只关库、不清空。 */
     readonly store: SyncStore = { ...createMemorySyncStore(compareMessageOrder), close: async () => undefined },
+    /** 这台电脑的时钟比服务端快多少毫秒。 */
+    readonly skew = 0,
   ) {
+    const now = () => Date.now() + skew
     this.link = new FakeLink(server.net, { user_id: userId, device_id: deviceId })
     this.contacts = new Set(server.convs.flatMap((c) => c.members.map((m) => m.id)))
     const members = async (convId: number) => ({
@@ -177,8 +182,8 @@ export class Terminal {
         })
       },
     } as unknown as ImClient
-    this.sync = new SyncEngine({ client: this.client, store: this.store, hlc: new HlcClock({ node: deviceId }), prefetch: server.prefetch, fetchConversation: async (id) => server.conv(server.convs.find((c) => c.id === id)!, userId) })
-    this.direct = new DirectEngine({ client: this.client, sync: this.sync, link: this.link, isContact: (id) => this.contacts.has(id), random: () => 0 })
+    this.sync = new SyncEngine({ client: this.client, store: this.store, hlc: new HlcClock({ node: deviceId, now }), prefetch: server.prefetch, fetchConversation: async (id) => server.conv(server.convs.find((c) => c.id === id)!, userId) })
+    this.direct = new DirectEngine({ client: this.client, sync: this.sync, link: this.link, isContact: (id) => this.contacts.has(id), random: () => 0, now })
     server.terminals.push(this)
   }
 
@@ -217,7 +222,7 @@ export class Terminal {
     this.server.terminals.splice(this.server.terminals.indexOf(this), 1)
     void this.direct.stop()
     this.sync.stop()
-    return new Terminal(this.server, this.userId, this.deviceId, this.store)
+    return new Terminal(this.server, this.userId, this.deviceId, this.store, this.skew)
   }
 
   /** 服务端不可达满 30 秒 / 恢复。 */

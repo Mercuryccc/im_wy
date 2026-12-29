@@ -11,6 +11,8 @@ export interface Notice {
   kind: NoticeKind
   title: string
   text: string
+  /** 再搜一次可能就好了：旁边给“重试”。 */
+  retry?: boolean
 }
 
 /** “结果过多”时服务端建议加的筛选（details.suggest：conv_id、sender_id、time）换成界面上的说法。 */
@@ -36,7 +38,7 @@ export function noticeHitsNotice(bucket: SearchBucket<unknown>, keyword: string,
     case 'idle':
       return LOADING
     case 'unavailable':
-      return { kind: 'bad', title: '搜索服务暂不可用', text: '现在不能搜公告，可以到工作台的公告栏里翻看' }
+      return { kind: 'bad', title: '搜索服务暂不可用', text: '现在不能搜公告，可以到工作台的公告栏里翻看', retry: true }
     case 'too-broad':
       return { kind: 'warn', title: '结果过多，请缩小范围', text: '可以缩短时间范围，或者换个更具体的关键词' }
     case 'ready':
@@ -71,14 +73,15 @@ export function bucketNotice(
         kind: 'bad',
         title: '搜索服务暂不可用',
         text: scoped ? '' : '会话内搜索仍然可用：在上方把“会话”限定到一个会话再搜',
+        retry: true,
       }
     case 'rate-limited':
-      return { kind: 'warn', title: '搜索过于频繁', text: '稍等一下再搜' }
+      return { kind: 'warn', title: '搜索过于频繁', text: '稍等一下再搜', retry: true }
     case 'not-member':
       return { kind: 'info', title: '只能搜索你参与的会话', text: '' }
     case 'failed':
       // 原因就是这句话本身（调度器没拿到原因时是“搜索没有完成，请稍后再试”），不再套一层标题
-      return { kind: 'bad', title: bucket.error || '搜索没有完成，请稍后再试', text: '' }
+      return { kind: 'bad', title: bucket.error || '搜索没有完成，请稍后再试', text: '', retry: true }
     case 'ready':
       return bucket.items.length ? undefined : EMPTY[what](keyword)
     default:

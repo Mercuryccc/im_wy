@@ -127,6 +127,61 @@ describe('公告正文', () => {
     expect(render(el('script', {}, 'alert(1)'), el('style', {}, 'p{}'), el('svg', {}, el('a', { href: 'https://a.b' }, 'x')), el('iframe', {}, 'y'))).toEqual([])
   })
 
+  // 样例和服务端 server/internal/notice 的用例一样
+  describe('表格的跨列、跨行', () => {
+    const cell = (colspan: number, rowspan: number, ...children: Array<Fake | string>) => el('td', { ...(colspan > 1 && { colspan: `${colspan}` }), ...(rowspan > 1 && { rowspan: `${rowspan}` }) }, ...(children.length ? children : ['a']))
+    const table = (...rows: Fake[][]) => el('table', {}, el('tbody', {}, ...rows.map((cells) => el('tr', {}, ...cells))))
+    const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i))
+    /** 留下了多少个跨度；编辑框和粘贴整理出来的要一样。 */
+    const spans = (...nodes: Fake[]) => {
+      const html = nodesToHtml(nodes as unknown as Node[])
+      const count = (html.match(/(col|row)span=/g) ?? []).length
+      expect((JSON.stringify(render(...nodes)).match(/"(col|row)span":/g) ?? []).length).toBe(count)
+      return count
+    }
+
+    it('正常的合并表头、跨 3 行的值班表照原样', () => {
+      const duty = el('table', {},
+        el('thead', {}, el('tr', {}, cell(1, 2, '日期'), cell(2, 1, '白班'), cell(2, 1, '夜班')), el('tr', {}, ...times(4, () => cell(1, 1)))),
+        el('tbody', {}, ...times(9, (i) => el('tr', {}, ...(i % 3 ? [] : [cell(1, 3, '第一组')]), ...times(4, () => cell(1, 1))))))
+      expect(spans(duty)).toBe(6)
+    })
+
+    it('算上跨下来的，正好 100 列留着，101 列全部去掉；格子和文字都在', () => {
+      expect(spans(table([cell(50, 2), cell(50, 1)], [cell(50, 1)]))).toBe(4)
+      const over = table([cell(50, 2), cell(50, 1)], [cell(51, 1, '第二行')])
+      expect(spans(over)).toBe(0)
+      expect(JSON.stringify(render(over)).match(/"td"/g)).toHaveLength(3)
+      expect(JSON.stringify(render(over))).toContain('第二行')
+    })
+
+    it('跨行只算到最后一行：每行一格 100 × 1000，只有一行时留着，多行时去掉', () => {
+      expect(spans(table([cell(100, 1000)]))).toBe(2)
+      expect(spans(table(...times(300, () => [cell(100, 1000)])))).toBe(0)
+    })
+
+    it('跨行不出所在的 thead、tbody：表头跨下来的不占正文的列，正文自己排得太宽的去掉', () => {
+      const parts = (head: Fake[][], body: Fake[][], tag = 'thead') => el('table', {}, ...[[tag, head], ['tbody', body]].map(([name, rows]) => el(name as string, {}, ...(rows as Fake[][]).map((cells) => el('tr', {}, ...cells)))))
+      expect(spans(parts([times(100, (c) => cell(1, 100 - c))], times(99, (k) => [cell(k + 1, 1000)])))).toBe(0)
+      const wide = [times(60, () => cell(1, 3))]
+      const body = times(5, () => times(60, () => cell(1, 1)))
+      expect([spans(parts(wide, body)), spans(parts(wide, body, 'tbody'))]).toEqual([60, 60])
+      // 表尾的标签会去掉，里面的行直接放在表里，也自成一组；连着的行仍算一组
+      expect([spans(parts(wide, body, 'tfoot')), spans(el('table', {}, ...[...wide, ...body].map((cells) => el('tr', {}, ...cells))))]).toEqual([60, 0])
+    })
+
+    it('每行 44 格、每格 20 × 50，共 45 行：去掉', () => {
+      expect(spans(table(...times(45, () => times(44, () => cell(20, 50)))))).toBe(0)
+    })
+
+    it('嵌套的表分开算，互不影响', () => {
+      const bad = () => table([cell(100, 2)], [cell(100, 1)])
+      expect(spans(table([cell(2, 1, bad())], [cell(1, 1), cell(1, 1)]))).toBe(1)
+      expect(spans(table([cell(100, 2, table([cell(3, 1)]))], [cell(100, 1)]))).toBe(1)
+      expect(spans(bad(), table([cell(2, 1)]))).toBe(1)
+    })
+  })
+
   it('链接只留 http、https', () => {
     expect(render(el('a', { href: 'https://im.example/spaces/3/entries/9', target: '_self' }, '文件'))).toEqual([
       ['a', { href: 'https://im.example/spaces/3/entries/9', target: '_blank', rel: 'noopener noreferrer' }, '文件'],

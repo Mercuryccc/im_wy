@@ -2,13 +2,18 @@
 import { shallowRef, watch, type Ref, type ShallowRef } from 'vue'
 import type { StoredMessage } from '@im/core'
 
-export function useQuote(convId: Ref<number>): {
+export function useQuote(convId: Ref<number>, messages: Ref<StoredMessage[]>): {
   quoted: ShallowRef<StoredMessage | undefined>
   /** 发送时取走：不是这个会话的不带。 */
   take: () => StoredMessage | undefined
 } {
   const quoted = shallowRef<StoredMessage>()
   watch(convId, () => (quoted.value = undefined))
+  // 引用的那条换了编号（原来的被占用）：跟着换
+  watch(messages, (list) => {
+    const id = quoted.value?.id
+    if (id) quoted.value = list.find((m) => m.p2p?.was === id) ?? quoted.value
+  })
   return {
     quoted,
     take() {

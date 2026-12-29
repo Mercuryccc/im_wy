@@ -20,7 +20,7 @@ export const askOpen = ref(false)
 /** 有文字的才进知识库：PDF、Office、纯文本；图片、压缩包、音视频问了一定被拒。 */
 const hasText = computed(() => !['none', 'image'].includes(previewKind(target.value?.file.name ?? '')))
 /** 文件库里的、能打开的文件才能问。 */
-export const askable = computed(() => !!target.value?.library && hasText.value && state.value.at !== 'gone' && (!!aiStatus.value || !!aiProblem('kb')))
+export const askable = computed(() => !!target.value?.library && hasText.value && !['gone', 'none'].includes(state.value.at) && (!!aiStatus.value || !!aiProblem('kb')))
 watch(
   () => target.value?.file.id,
   (id) => (askOpen.value = !!id && tier.value !== 'narrow'),

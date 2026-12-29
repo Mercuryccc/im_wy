@@ -3,7 +3,7 @@
  * 能存到哪里：有写权限的空间，以及别人共享给我、可以编辑的文件夹。
  */
 import { computed } from 'vue'
-import { ApiError, primaryMembership, spaceCaps, spaceErrorText, spaceTitle } from '@im/core'
+import { ApiError, plainName, primaryMembership, spaceCaps, spaceErrorText, spaceTitle } from '@im/core'
 import type { SpaceAddFileRequest, SpaceEntry } from '@im/protocol'
 import { im } from '../client'
 import { toast } from '../im/notify'
@@ -32,7 +32,7 @@ export const saveTargets = computed<SaveTarget[]>(() => [
     .filter((x) => x.perm === 'edit')
     .map((x) => ({
       key: `d${x.entry.id}`,
-      name: `${x.entry.name}（${x.owner.display_name} 共享）`,
+      name: `${plainName(x.entry.name)}（${x.owner.display_name} 共享）`,
       spaceId: x.space_id,
       dirId: x.entry.id,
       root: '',
@@ -58,12 +58,12 @@ export async function saveToSpace(target: SaveTarget, dirId: number, fileId: num
     entry = await im.spaces.addFile(target.spaceId, req)
   } catch (e) {
     const suggested = e instanceof ApiError && e.code === 'space_name_exists' ? e.details.suggested_name : undefined
-    if (typeof suggested === 'string') return { problem: `这里已经有同名的文件夹，可以存为“${suggested}”`, suggested }
+    if (typeof suggested === 'string') return { problem: `这里已经有同名的文件夹，可以存为“${plainName(suggested)}”`, suggested }
     // 目录刚才还能打开，取不到的多半是文件：消息撤回了，或过了保留期
     if (e instanceof ApiError && e.code === 'not_found') return { problem: '文件已撤回或过期，或者这个文件夹已经删除' }
     return { problem: spaceErrorText(e, '没有存进文件库，请重试') }
   }
-  toast((entry.version ?? 1) > 1 ? `${entry.name} 已更新为第 ${entry.version} 版` : `已存入${target.name}`, 'ok')
+  toast((entry.version ?? 1) > 1 ? `${plainName(entry.name)} 已更新为第 ${entry.version} 版` : `已存入${target.name}`, 'ok')
   refresh()
   return undefined
 }
