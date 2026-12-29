@@ -55,9 +55,9 @@ type Texts interface {
 }
 
 const (
-	filePage  = 200     // 同一内容被很多会话引用时，一次取几条记录
-	bulkBytes = 8 << 20 // 一次批量写入的正文大约到这么多就发出去
-	bulkDocs  = 2000    // 没有正文的也最多攒这么多份
+	filePage  = 200      // 同一内容被很多会话引用时，一次取几条记录
+	bulkBytes = 20 << 20 // 一次批量写入编码后大约到这么多就发出去；Elasticsearch 默认最多收 100 MB
+	bulkDocs  = 2000     // 很小的也最多攒这么多份
 )
 
 // loadFiles 加上消息任务和正文任务涉及的文件：消息任务里的文件随消息一起更新，正文任务更新引用这个 blob 的全部文件，含文件库的。
@@ -152,10 +152,10 @@ type textCache struct {
 }
 
 // field 是补进文档的 text 字段：整份正文，不分页。
-func (c *textCache) field(id, wrapped string, size int64) func() (obj, int, error) {
-	return func() (obj, int, error) {
+func (c *textCache) field(id, wrapped string, size int64) func() (obj, error) {
+	return func() (obj, error) {
 		t, err := c.get(file.BlobID([]byte(id)), []byte(wrapped), size)
-		return obj{"text": strings.ReplaceAll(t, string(file.PageEnd), "\n")}, len(t), err
+		return obj{"text": strings.ReplaceAll(t, string(file.PageEnd), "\n")}, err
 	}
 }
 
@@ -167,6 +167,6 @@ func (c *textCache) get(id file.BlobID, wrapped []byte, size int64) (string, err
 	if err != nil {
 		return "", fmt.Errorf("读抽取好的正文：%w", err)
 	}
-	c.id, c.text = id, clean(t)
+	c.id, c.text = id, plain(t, "\n\t"+string(file.PageEnd))
 	return c.text, nil
 }

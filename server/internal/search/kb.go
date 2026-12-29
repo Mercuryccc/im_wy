@@ -253,11 +253,11 @@ func (s *Indexer) kbDocument(ctx context.Context, r db.EntriesToIndexRow, texts 
 		return d, job, s.kbMissing(ctx, r, job)
 	}
 	d.body = obj{"entry_id": r.ID, "file_id": r.FileID.Int64, "space_id": r.SpaceID, "at": r.UpdatedAt.UnixMilli(), "name": clean(r.Name)}
-	d.load = func() (obj, int, error) {
+	d.load = func() (obj, error) {
 		t, err := texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
 		list := split(t, slices.Contains([]string{"xls", "xlsx", "et"}, file.Ext(r.Name)))
 		job.Chunks = int32(len(list)) //nolint:gosec // 不超过 chunksMax
-		return obj{"chunks": list}, len(t), err
+		return obj{"chunks": list}, err
 	}
 	return d, job, nil
 }

@@ -158,6 +158,6 @@ func messageDocument(r db.MessagesToIndexRow) document {
 	id := msgID(r.ID)
 	return document{family: messages, at: r.CreatedAt, id: id, version: messageVersion(r.RecalledAt.Valid), body: obj{
 		"id": id, "conv_id": r.ConvID, "seq": r.Seq, "sender_kind": r.SenderKind, "sender_id": r.SenderID,
-		"created_at": r.CreatedAt.UnixMilli(), "recalled": r.RecalledAt.Valid, "text": clean(r.ContentText),
+		"created_at": r.CreatedAt.UnixMilli(), "recalled": r.RecalledAt.Valid, "text": plain(r.ContentText, "\n\t"),
 	}}
 }
