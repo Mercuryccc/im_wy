@@ -289,39 +289,26 @@ func (q *Queries) ListP2PDevices(ctx context.Context, arg ListP2PDevicesParams) 
 }
 
 const listRevokedCerts = `-- name: ListRevokedCerts :many
-SELECT serial, user_id, device_id, revoked_at, revoke_reason
+SELECT serial
 FROM device_certs
 WHERE not_after > ? AND revoked_at IS NOT NULL
-ORDER BY revoked_at, serial
+ORDER BY serial
 `
 
-type ListRevokedCertsRow struct {
-	Serial       string
-	UserID       int64
-	DeviceID     string
-	RevokedAt    sql.NullTime
-	RevokeReason sql.NullString
-}
-
-func (q *Queries) ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error) {
+// 只取序列号，也不按吊销时间排：吊销列表发给所有参与降级的终端，看不出是谁、什么时候、为什么。
+func (q *Queries) ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listRevokedCerts, notAfter)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListRevokedCertsRow
+	var items []string
 	for rows.Next() {
-		var i ListRevokedCertsRow
-		if err := rows.Scan(
-			&i.Serial,
-			&i.UserID,
-			&i.DeviceID,
-			&i.RevokedAt,
-			&i.RevokeReason,
-		); err != nil {
+		var serial string
+		if err := rows.Scan(&serial); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, serial)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
