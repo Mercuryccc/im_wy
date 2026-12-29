@@ -22,8 +22,8 @@ function memoryStore(): Store & { data: Map<string, unknown> } {
 }
 
 /** 桌面端：runtime.store 换成可检查的内存实现（应用里是 DPAPI 的秘密存储）。 */
-function desktopClient(extra: { onWipe?: () => Promise<void> } = {}) {
-  const store = memoryStore()
+function desktopClient(extra: { onWipe?: () => Promise<void>; deviceName?: () => Promise<string>; store?: ReturnType<typeof memoryStore> } = {}) {
+  const store = extra.store ?? memoryStore()
   const client = createClient({ clientVersion: '0.1.0', socketFactory, runtime: { ...createRuntime(), kind: 'tauri', store }, ...extra })
   return { client, store }
 }
@@ -108,6 +108,146 @@ describe('远程擦除', () => {
     await expect(client.login('IT0021', 'Test1234')).resolves.toBe('ok')
     expect(bodies.map((b) => b.device.id)).toEqual(['dv_old', undefined])
     expect(store.data.get('im.device_id')).toBe('dv_new')
+  })
+
+  it('没删干净：设备 ID 和刷新令牌留着，如实提示；重新打开程序再删一次，删干净才拿新设备 ID', async () => {
+    const wiped = Response.json({ err: { code: 'device_wiped', msg: '本设备的数据已被管理员清除，请重新登录', details: {} } }, { status: 403 })
+    const refreshed: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.endsWith('/refresh')) refreshed.push(JSON.parse(String(init?.body)))
+      return wiped.clone()
+    }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const store = memoryStore()
+    store.data.set('im.device_id', 'dv_1')
+    store.data.set('im.refresh', { refresh_token: 'rt_1', device_id: 'dv_1' })
+    store.data.set('im.user', { user: { id: 9, username: 'IT0021', display_name: '王强' }, roles: [] })
+    const onWipe = vi.fn(async (): Promise<void> => { throw new Error('文件被占用') })
+    const open = () => {
+      const { client } = desktopClient({ onWipe, store })
+      const notices: string[] = []
+      client.onWiped((msg) => notices.push(msg))
+      return { client, notices }
+    }
+    const first = open()
+    await expect(first.client.loadSession()).resolves.toBe('anonymous')
+    expect(first.notices).toEqual(['本机数据没有清干净，请重启程序再登录一次'])
+    expect(store.data.get('im.device_id')).toBe('dv_1')
+    expect(store.data.has('im.user')).toBe(false) // 不能再凭本机缓存进去
+    await expect(first.client.login('IT0021', 'Test1234')).rejects.toMatchObject({ code: 'device_wiped', msg: '本机数据没有清干净，请重启程序再登录一次' })
+    expect(onWipe).toHaveBeenCalledTimes(2)
+
+    onWipe.mockImplementation(async () => {})
+    const again = open()
+    await expect(again.client.loadSession()).resolves.toBe('anonymous')
+    expect(refreshed).toHaveLength(2)
+    expect(again.notices).toEqual(['本设备的数据已被管理员清除，请重新登录'])
+    expect(onWipe).toHaveBeenCalledTimes(3)
+    expect(store.data.size).toBe(0)
+  })
+
+  it('断网时用本机缓存进入、点了退出，联网后补吊销得到 device_wiped：照样擦除并提示', async () => {
+    vi.useFakeTimers()
+    try {
+      let up = false
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        if (!up) throw new TypeError('Failed to fetch')
+        return Response.json({ err: { code: 'device_wiped', msg: '', details: {} } }, { status: 403 })
+      }))
+      const onWipe = vi.fn(async () => {})
+      const { client, store } = desktopClient({ onWipe })
+      store.data.set('im.device_id', 'dv_1')
+      store.data.set('im.refresh', { refresh_token: 'rt_1', device_id: 'dv_1' })
+      store.data.set('im.user', { user: { id: 9, username: 'IT0021', display_name: '王强' }, roles: [] })
+      const wiped: string[] = []
+      const pending: boolean[] = []
+      client.onWiped((msg) => wiped.push(msg))
+      client.onLogoutPending((p) => pending.push(p))
+      await expect(client.loadSession()).resolves.toBe('ok')
+      await client.logout()
+      expect(onWipe).not.toHaveBeenCalled()
+      up = true
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(onWipe).toHaveBeenCalledTimes(1)
+      expect(wiped).toEqual(['本设备的数据已被管理员清除，请重新登录'])
+      expect(pending).toEqual([true, false])
+      expect(store.data.size).toBe(0)
+      await vi.advanceTimersByTimeAsync(60_000) // 不再补吊销
+      expect(onWipe).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('桌面端换账号登录', () => {
+  interface Sent { id?: string; name?: string; other_ids?: string[] }
+  /** 假服务端：设备 ID 是这个账号的才沿用，否则发新的（同真实服务）。 */
+  function fakeServer() {
+    const owner = new Map<string, string>([['dv_old', 'IT0002']])
+    const logins: Sent[] = []
+    const refreshes: Array<{ device_id: string; other_device_ids?: string[] }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, 'http://x').pathname
+      if (path === '/api/v1/auth/logout') return new Response(null, { status: 204 })
+      if (path === '/api/v1/auth/me') return Response.json({ err: { code: 'internal', msg: '', details: {} } }, { status: 500 })
+      const body = JSON.parse(String(init?.body))
+      if (path === '/api/v1/auth/refresh') {
+        refreshes.push(body)
+        return Response.json({ access_token: 'at_2', access_expires_in: 7200, refresh_token: 'rt_2', refresh_expires_in: 2592000 })
+      }
+      logins.push(body.device)
+      const no = String(body.username).toUpperCase()
+      let id = body.device.id as string | undefined
+      if (!id || owner.get(id) !== no) owner.set((id = `dv_${owner.size}`), no)
+      return Response.json(loginOkBody({ device_id: id, user: { id: owner.size, username: no, display_name: no } }))
+    }))
+    return { logins, refreshes, owner }
+  }
+
+  it('各账号沿用自己的设备 ID，登录和刷新时把别的也报上来；升级前留下的那个也算', async () => {
+    const { logins, refreshes } = fakeServer()
+    const { client, store } = desktopClient()
+    store.data.set('im.device_id', 'dv_old') // 升级前只存了最后一个，不知道是谁的
+    for (const no of ['it0002', 'IT0003', 'IT0002', 'IT0003']) {
+      await client.login(no, 'Test1234')
+      await client.logout()
+    }
+    expect(logins).toEqual([
+      { platform: 'windows', id: 'dv_old' },
+      { platform: 'windows', id: 'dv_old' }, // 没登录过的账号，仍带最近的一个
+      { platform: 'windows', id: 'dv_old', other_ids: ['dv_1'] },
+      { platform: 'windows', id: 'dv_1', other_ids: ['dv_old'] },
+    ])
+    expect(store.data.get('im.devices')).toEqual([{ id: 'dv_1', usernames: ['it0003'] }, { id: 'dv_old', usernames: ['it0002'] }])
+
+    store.data.set('im.refresh', { refresh_token: 'rt_1', device_id: 'dv_1' })
+    await desktopClient({ store }).client.loadSession().catch(() => undefined)
+    expect(refreshes).toEqual([{ refresh_token: 'rt_1', device_id: 'dv_1', other_device_ids: ['dv_old'] }])
+  })
+
+  it('工号换了人用：以后用新的设备 ID，原来那个仍报上来；最多报 20 个，最早的不再报', async () => {
+    const { logins, owner } = fakeServer()
+    const { client, store } = desktopClient()
+    await client.login('IT0003', 'Test1234')
+    owner.set('dv_1', '别人')
+    await client.login('IT0003', 'Test1234')
+    await client.login('IT0003', 'Test1234')
+    expect(logins.map((d) => [d.id, d.other_ids])).toEqual([[undefined, undefined], ['dv_1', undefined], ['dv_2', ['dv_1']]])
+    for (let i = 0; i < 25; i += 1) await client.login(`T${i}`, 'Test1234')
+    expect(logins.at(-1)!.other_ids).toHaveLength(20)
+    expect((store.data.get('im.devices') as unknown[]).length).toBe(21)
+  })
+
+  it('登录和建连时报计算机名；取不到时不报，照样登录', async () => {
+    const { logins } = fakeServer()
+    const named = desktopClient({ deviceName: async () => 'PC-021' })
+    const socket = await online(named.client)
+    expect(logins[0]!.name).toBe('PC-021')
+    expect(socket.sent[0]!.d).toMatchObject({ device_name: 'PC-021' })
+    const unnamed = await online(desktopClient({ deviceName: () => Promise.reject(new Error('没有')) }).client)
+    expect(logins[1]).not.toHaveProperty('name')
+    expect(unnamed.sent[0]!.d).not.toHaveProperty('device_name')
   })
 })
 

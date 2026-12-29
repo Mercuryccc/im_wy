@@ -55,12 +55,44 @@ fn wipe_removes_local_data_only() {
     std::fs::write(dir.join("uploads/a.json"), b"[]").unwrap();
     std::fs::write(dir.join("secrets.bin"), b"blob").unwrap();
     std::fs::create_dir_all(dir.join("EBWebView")).unwrap();
-    store::wipe_at(&dir).unwrap();
+    // 断开直连、清浏览数据没成：本地数据照样删，令牌和设备 ID 留着，下次还能再删一次
+    let failed = store::wipe_at(&dir, vec![Err("清除浏览数据失败".into()), Ok(())]).unwrap_err();
+    assert!(failed.contains("清除浏览数据失败"), "{failed}");
+    assert!(!dir.join("accounts").exists() && !dir.join("uploads").exists());
+    assert!(dir.join("secrets.bin").exists(), "没删干净时不能丢掉设备 ID");
+    store::wipe_at(&dir, vec![Ok(()), Ok(())]).unwrap();
     for gone in ["accounts", "uploads", "secrets.bin"] {
         assert!(!dir.join(gone).exists(), "{gone} 应被删掉");
     }
     assert!(dir.join("EBWebView").exists(), "WebView 的目录由 clear_all_browsing_data 处理，不直接删");
-    store::wipe_at(&dir).unwrap(); // 再擦一次也不报错
+    store::wipe_at(&dir, vec![]).unwrap(); // 再擦一次也不报错
+}
+
+/// 一个文件被别的程序占着：其余账号的、同一目录里的照样删，设备 ID 留着；放开以后再擦就干净了。
+#[cfg(windows)]
+#[test]
+fn wipe_continues_past_a_locked_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = temp_dir("wipe-locked");
+    for account in ["17", "18", "19"] {
+        std::fs::create_dir_all(dir.join("accounts").join(account).join("inbox")).unwrap();
+        for file in ["local.db", "local.key", "inbox/a.docx"] {
+            std::fs::write(dir.join("accounts").join(account).join(file), b"x").unwrap();
+        }
+    }
+    std::fs::create_dir_all(dir.join("uploads")).unwrap();
+    std::fs::write(dir.join("secrets.bin"), b"blob").unwrap();
+    let locked = dir.join("accounts/17/inbox/a.docx");
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&locked).unwrap();
+    let failed = store::wipe_at(&dir, vec![]).unwrap_err();
+    assert!(failed.contains("a.docx"), "{failed}");
+    for gone in ["accounts/17/local.db", "accounts/17/local.key", "accounts/18", "accounts/19", "uploads"] {
+        assert!(!dir.join(gone).exists(), "{gone} 应被删掉");
+    }
+    assert!(locked.exists() && dir.join("secrets.bin").exists());
+    drop(held);
+    store::wipe_at(&dir, vec![]).unwrap();
+    assert!(!dir.join("accounts").exists() && !dir.join("secrets.bin").exists());
 }
 
 #[cfg(windows)]

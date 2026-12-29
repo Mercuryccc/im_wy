@@ -16,7 +16,7 @@
 compile_error!("正式构建必须打开 sqlcipher 特性（--features sqlcipher），否则本地库不加密");
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -127,10 +127,23 @@ pub(crate) fn remove_file(path: &Path) -> Result<(), String> {
     }
 }
 
+/// 有文件被别的程序占着、删不掉时，其余的照样删完再报错。
 fn remove_dir(path: &Path) -> Result<(), String> {
-    match std::fs::remove_dir_all(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删除 {} 失败：{e}", path.display())),
-        _ => Ok(()),
+    let Err(first) = std::fs::remove_dir_all(path) else { return Ok(()) };
+    if first.kind() == std::io::ErrorKind::NotFound {
+        return Ok(());
+    }
+    let mut left = None;
+    for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+        let gone = match entry.file_type() {
+            Ok(t) if t.is_dir() => remove_dir(&entry.path()),
+            _ => remove_file(&entry.path()),
+        };
+        left = left.or(gone.err());
+    }
+    match left {
+        Some(e) => Err(e),
+        None => std::fs::remove_dir_all(path).map_err(|e| format!("删除 {} 失败：{e}", path.display())),
     }
 }
 
@@ -218,10 +231,14 @@ pub fn secret_set_at(dir: &Path, key: &str, value: Value) -> Result<(), String> 
 }
 
 /// 远程擦除（admin.md「device_wipe」）：删全部账号的本地库和库密钥、令牌和设备 ID、上传记录。
-/// 调用方先关库。WebView 的浏览数据由 local_wipe 命令另外清。
-pub fn wipe_at(dir: &Path) -> Result<(), String> {
-    remove_dir(&dir.join(ACCOUNTS_DIR))?;
-    remove_dir(&dir.join(super::journal::UPLOADS_DIR))?;
+/// 调用方先关库。others 是另外几步的结果（断开直连、清 WebView 的浏览数据）。
+/// 一步没成，别的照样做；全都成了才删令牌和设备 ID，否则下次带不来设备 ID，不会再删一次。
+pub fn wipe_at(dir: &Path, others: Vec<Result<(), String>>) -> Result<(), String> {
+    let steps = [remove_dir(&dir.join(ACCOUNTS_DIR)), remove_dir(&dir.join(super::journal::UPLOADS_DIR))];
+    let failed: Vec<String> = others.into_iter().chain(steps).filter_map(Result::err).collect();
+    if !failed.is_empty() {
+        return Err(failed.join("；"));
+    }
     remove_file(&dir.join(SECRETS_FILE))
 }
 
@@ -349,17 +366,15 @@ pub async fn local_db_call(
     call(&db.as_ref().ok_or("本地库没有打开")?.conn, &op, &args)
 }
 
-/// 远程擦除：断开直连，关库，删本地数据，再清 WebView 的浏览数据。
+/// 远程擦除：断开直连，关库，清 WebView 的浏览数据，删本地数据。
 #[tauri::command]
 pub async fn local_wipe(app: AppHandle, webview: Webview, state: State<'_, LocalStore>, p2p: State<'_, P2p>) -> Result<(), String> {
     main_only(&webview)?;
-    p2p.stop(false)?; // 证书和密钥随账号目录一起删
-    *state.db.lock().map_err(|e| e.to_string())? = None;
-    {
-        let _guard = state.secrets.lock().map_err(|e| e.to_string())?;
-        wipe_at(&data_dir(&app)?)?;
-    }
-    webview.clear_all_browsing_data().map_err(|e| format!("清除浏览数据失败：{e}"))
+    let stopped = p2p.stop(false); // 证书和密钥随账号目录一起删
+    *state.db.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let browsing = webview.clear_all_browsing_data().map_err(|e| format!("清除浏览数据失败：{e}"));
+    let _guard = state.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+    wipe_at(&data_dir(&app)?, vec![stopped, browsing])
 }
 
 #[tauri::command]
