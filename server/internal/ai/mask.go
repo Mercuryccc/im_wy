@@ -187,6 +187,9 @@ func secrets(s string) []span {
 	return found
 }
 
+// figures 是金额、日期、时间和小数。
+var figures = regexp.MustCompile(`\b(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d+(?:[.:]\d+)+)\b`)
+
 // WholeCut 是把 r 截到不超过 n 个字的位置：先照 search.WholeCut，落在一个号码中间的退到它前面，切断的号码脱敏时认不出来。
 // 一连串超过 60 个字的不退。
 func WholeCut(r []rune, n int) int {
@@ -196,14 +199,35 @@ func WholeCut(r []rune, n int) int {
 	}
 	from := max(0, at-150) // 前后各看 150 个字，够放下几个号码
 	near, cut := string(r[from:min(len(r), at+150)]), len(string(r[from:at]))
-	for _, x := range secrets(near) {
-		if x.from < cut && cut < x.to {
-			if back := utf8.RuneCountInString(near[x.from:cut]); back <= 60 {
-				return at - back
+	found := secrets(near)
+	// before 是盖住 cut 的号码的开头，没有时就是 cut
+	before := func(cut int) int {
+		for _, x := range found {
+			if x.from < cut && cut < x.to && utf8.RuneCountInString(near[x.from:cut]) <= 60 {
+				return x.from
 			}
 		}
+		return cut
 	}
-	return at
+	first := before(cut)
+	if first == cut {
+		return at
+	}
+	// 表格里几个数凑在一起也会当成号码，开头可能在一个金额、日期中间：再退到这个数前面
+	to := first
+	for range 3 {
+		for _, x := range figures.FindAllStringIndex(near, -1) {
+			if x[0] < to && to < x[1] {
+				to = x[0]
+			}
+		}
+		next := before(to)
+		if next == to {
+			return from + utf8.RuneCountInString(near[:to])
+		}
+		to = next
+	}
+	return from + utf8.RuneCountInString(near[:first])
 }
 
 // name 是 value 的占位符，original 是它原来的写法。

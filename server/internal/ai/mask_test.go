@@ -288,6 +288,10 @@ func TestWholeCut(t *testing.T) {
 		{strings.Repeat("138 0000 1111\n", 6), 80, strings.Repeat("138 0000 1111\n", 5)},
 		{strings.Repeat("3, 41, 138 0000 1111, ", 5), 81, strings.Repeat("3, 41, 138 0000 1111, ", 3) + "3, 41, "},
 		{strings.Repeat("12 1,200 ", 20), 113, strings.Repeat("12 1,200 ", 12) + "12 "},
+		{strings.Repeat("230,145.20 ", 10) + "1,519,176 67371 809,287.73 34117 230,145.20", 120, strings.Repeat("230,145.20 ", 10)},
+		{"本月 1,519,176   6737   1809 合计", 20, "本月 "},
+		{strings.Repeat("138 0000 1111,", 6), 80, strings.Repeat("138 0000 1111,", 5)},
+		{strings.Repeat("138-0000-1111-", 6), 80, strings.Repeat("138-0000-1111-", 5)},
 		{"价格100–200–300", 7, "价格100–"},
 	} {
 		r := []rune(c.text)
