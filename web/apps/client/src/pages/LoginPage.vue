@@ -31,7 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const FEATURES: { icon: IconName; title: string; text: string }[] = [
-  { icon: 'shield-check', title: '数据不出内网', text: '传输和存储全程加密，不依赖任何公网服务' },
+  { icon: 'shield-check', title: '数据存在单位内网', text: '传输和存储全程加密' },
   { icon: 'server', title: '双机主备', text: '两台服务器主备，一台故障另一台自动接管' },
   { icon: 'share', title: '断网也能聊', text: '服务器都连不上时，桌面端自动切到局域网直连' },
 ]

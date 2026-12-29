@@ -25,6 +25,8 @@ describe('下载页', () => {
     expect(w.get('a[download="root.crt"]').attributes('href')).toBe(root_ca.cert_url)
     expect(w.text()).toContain(root_ca.sha256_fingerprint)
     expect(w.findAll('.fp code wbr')).toHaveLength(2)
+    expect(w.get('.fp').text()).toContain('要和信息技术部门公布的一致，不要只和本页比')
+    expect(w.findAll('.fp a').map((a) => [a.text(), a.attributes('href')])).toEqual([['怎么核对指纹', root_ca.guide_url]])
     expect([w.text().includes('内网根证书'), w.text().includes('CN=')]).toEqual([true, false])
     expect(w.text()).not.toContain('接入文档')
     w.unmount()

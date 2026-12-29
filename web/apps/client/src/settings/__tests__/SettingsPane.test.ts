@@ -5,7 +5,7 @@ import type { OrgContact } from '@im/protocol'
 import { contact, track } from '../../test/support'
 
 const h = vi.hoisted(() => ({ save: vi.fn(), password: vi.fn() }))
-vi.mock('../../client', () => ({ APP_VERSION: '0', im: { state: 'online', onStateChange: () => () => {}, onRetry: () => () => {}, onPush: () => () => {}, api: { passwordPolicy: () => new Promise(() => {}) } } }))
+vi.mock('../../client', () => ({ APP_VERSION: '0', im: { state: 'online', onStateChange: () => () => {}, onRetry: () => () => {}, onPush: () => () => {}, api: { passwordPolicy: () => new Promise(() => {}) }, rest: { resolveUrl: (p: string) => p } } }))
 vi.mock('../../im/session', async () => {
   const { computed, ref, shallowRef } = await import('vue')
   return {
@@ -89,4 +89,16 @@ it('快捷键：在浏览器里两个全局快捷键都写明桌面端提供', a
   await flushPromises()
   expect(w.findAll('.prow .pl small').slice(0, 2).map((s) => s.text())).toEqual(['框选后可标注，直接发到当前会话 · 桌面端提供', '桌面端提供'])
   settingsSection.value = 'profile'
+})
+
+it('关于：有版本号和服务器；自动更新做好以前没有“检查更新”', async () => {
+  settingsSection.value = 'about'
+  try {
+    const w = track(mount(SettingsPane, { attachTo: document.body, global: { stubs: { MyPresence: true } } }))
+    await flushPromises()
+    expect(w.text()).toContain('当前版本')
+    expect(w.text()).not.toContain('检查更新')
+  } finally {
+    settingsSection.value = 'profile'
+  }
 })

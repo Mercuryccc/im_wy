@@ -37,12 +37,13 @@ async function load(): Promise<void> {
 }
 onMounted(load)
 
-/** 证书在 80 端口和 HTTPS 上都有。从 HTTPS 页面下载 http 地址的文件会被浏览器拦下，所以换成本页的来源。 */
-const certUrl = computed(() => {
-  const url = data.value?.root_ca?.cert_url
+/** 证书和说明页在 80 端口和 HTTPS 上都有。从 HTTPS 页面下载 http 地址的文件会被浏览器拦下，所以换成本页的来源。 */
+function here(url: string | undefined): string {
   if (!url) return ''
   return location.protocol === 'https:' ? new URL(new URL(url, location.href).pathname, location.href).href : url
-})
+}
+const certUrl = computed(() => here(data.value?.root_ca?.cert_url))
+const guideUrl = computed(() => here(data.value?.root_ca?.guide_url))
 
 /** 主体里只有名称对用的人有意义：“CN=内网根证书”写成“内网根证书”。 */
 const subject = computed(() => {
@@ -196,7 +197,12 @@ async function copy(text: string): Promise<void> {
                 v-for="(b, i) in data.root_ca.sha256_fingerprint.split(':')"
                 :key="i"
               ><template v-if="i">:<wbr></template>{{ b }}</template></code>
-              <span class="c-ink3">导入前和信息技术部门公布的指纹核对，不一致时不要导入。</span>
+              <span class="c-ink3">导入前先算一遍下载好的文件的指纹，要和信息技术部门公布的一致，不要只和本页比；不一致时不要导入。<a
+                v-if="guideUrl"
+                :href="guideUrl"
+                target="_blank"
+                rel="noopener"
+              >怎么核对指纹</a></span>
             </div>
             <ol class="how">
               <li

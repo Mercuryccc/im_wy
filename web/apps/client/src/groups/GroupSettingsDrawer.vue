@@ -298,6 +298,13 @@ async function confirmLeave(): Promise<void> {
   }
 }
 
+/** 开过群空间的写明文件以后谁还能看；没取到开没开过时带上“如果”。 */
+const dissolveText = computed(() => {
+  const files = '解散后只有你还能查看和下载群空间里的文件，其他人都打不开，请先通知大家另存。'
+  const about = space.value ? files : spaceStatus.value === 'ready' ? '' : `如果开过群空间，${files}`
+  return `解散“${conv.value ? conversationTitle(conv.value) : ''}”后所有成员都退出，聊天记录仍按保留期限存档。${about}这一操作不能撤销。`
+})
+
 async function confirmDissolve(): Promise<void> {
   if (await dissolveGroup(props.convId)) {
     dissolving.value = false
@@ -777,7 +784,7 @@ async function confirmDissolve(): Promise<void> {
     <ImDialog
       v-if="dissolving"
       title="解散群聊"
-      :body="`解散“${conversationTitle(conv)}”后所有成员都退出，聊天记录仍按保留期限存档。这一操作不能撤销。`"
+      :body="dissolveText"
       confirm-text="解散"
       danger
       @confirm="confirmDissolve"

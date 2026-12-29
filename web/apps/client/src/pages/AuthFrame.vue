@@ -48,7 +48,7 @@ onBeforeUnmount(() => {
     >
       <div class="bl">
         <AppLogo :size="64" />
-        <span><b>局域网聊天工作台</b><small>单位内网专用 · 不连公网</small></span>
+        <span><b>局域网聊天工作台</b><small>单位内网专用</small></span>
       </div>
       <div class="hero">
         <div>
