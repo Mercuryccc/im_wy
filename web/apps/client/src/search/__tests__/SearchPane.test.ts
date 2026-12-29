@@ -15,7 +15,7 @@ const fake = vi.hoisted(() => ({
     loadMore: vi.fn(async () => {}),
   },
   /** 会话列表里的会话。 */
-  convs: [] as Array<{ id: number; type: string; name?: string; peer_user?: { id: number; display_name: string }; max_seq: number }>,
+  convs: [] as Array<{ id: number; type: string; name?: string; peer_user?: { id: number; display_name: string }; max_seq: number; status?: string; member_count?: number; readonly_reason?: string }>,
   unlisted: [] as Array<{ id: number; type: string; name?: string; member_count?: number; status?: string; max_seq: number }>,
   contacts: [] as OrgContact[],
   bookSearch: vi.fn(),
@@ -31,7 +31,7 @@ const fake = vi.hoisted(() => ({
 }))
 
 vi.mock('../../im/session', async () => {
-  const { computed, ref } = await import('vue')
+  const { customRef, computed, ref } = await import('vue')
   const names: Record<number, string> = { 9: '王强', 21: '李娜', 17: '张伟' }
   return {
     searchKeyword: ref(''),
@@ -55,7 +55,7 @@ vi.mock('../../im/session', async () => {
     book: { search: fake.bookSearch, dept: () => undefined },
     bookTick: computed(() => 0),
     connection: ref('online'),
-    convEntries: computed(() => fake.convs.map((conv) => ({ kind: 'conv' as const, conv, unread: 0 }))),
+    convEntries: customRef(() => ({ get: () => fake.convs.map((conv) => ({ kind: 'conv' as const, conv, unread: 0 })), set: () => undefined })),
     unlistedGroups: computed(() => fake.unlisted),
     convDisplay: (entry: { conv: { name?: string; peer_user?: { display_name: string } } }) => ({
       title: entry.conv.name ?? entry.conv.peer_user?.display_name ?? '',
@@ -309,6 +309,26 @@ describe('搜索页', () => {
     expect(wrapper.find('[role="option"]').exists()).toBe(false)
   })
 
+  it('搜索出错：点“重试”、在关键词框里按回车都再搜一次；输入法选字按的回车不算', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(snap({ messages: bucket<SearchMessageHit>([], { status: 'failed', error: '网络开小差了' }) }))
+    await flushPromises()
+    const calls = () => fake.searcher.search.mock.calls.length
+    const before = calls()
+    await wrapper.findAll('.note .btn').find((b) => b.text() === '重试')!.trigger('click')
+    expect([calls(), fake.searcher.search.mock.lastCall![0]]).toEqual([before + 1, expect.objectContaining({ keyword: KW })])
+    const input = wrapper.get('.sqi input')
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(calls()).toBe(before + 1)
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(calls()).toBe(before + 2)
+    // 再搜也一样的不给重试
+    emit(snap({ messages: bucket<SearchMessageHit>([], { status: 'too-broad' }) }))
+    await flushPromises()
+    expect(wrapper.find('.note .btn').exists()).toBe(false)
+  })
+
   it('文件页签：聊天文件、文件库文件分组显示，带正文里的命中片段', async () => {
     searchKeyword.value = KW
     const wrapper = mountPane()
@@ -464,6 +484,13 @@ describe('搜索页', () => {
     const wrapper = mountPane()
     await wrapper.find('select').setValue('custom')
     const dates = wrapper.findAll('input[type="date"]')
+    // 没填的显示名称，说明和日期框在一起；点进去、填好以后照浏览器的显示
+    const names = () => wrapper.findAll('.sqr .ph').map((p) => p.text())
+    expect([names(), wrapper.get('.sqr .sq-dh').text()]).toEqual([['起始日期', '截止日期'], '两个日期都不填就是全部时间'])
+    await dates[0]!.trigger('focus')
+    expect(names()).toEqual(['截止日期'])
+    await dates[0]!.trigger('blur')
+    expect(names()).toEqual(['起始日期', '截止日期'])
     await dates[0]!.setValue('2026-12-20')
     await dates[1]!.setValue('2026-12-01')
     // 只填了起始日期时搜了一次；截止日期一填变成起始晚于截止，就不再搜
@@ -471,6 +498,7 @@ describe('搜索页', () => {
     const calls = fake.searcher.search.mock.calls.length
     expect(fake.searcher.cancel).toHaveBeenCalled()
     expect(wrapper.find('.sqb').text()).toContain('时间范围不对')
+    expect(names()).toEqual([])
     expect(wrapper.find('.sq-dh').text()).toBe('日期不对，或者起始日期晚于截止日期')
     expect(fake.searcher.search.mock.calls.length).toBe(calls)
 
@@ -496,6 +524,20 @@ describe('搜索页', () => {
     await flushPromises()
     expect(fake.ensureConversation).toHaveBeenCalledExactlyOnceWith(5555)
     expect(wrapper.findAll('.flt button.ipt').map((b) => b.text())).toEqual(['这个会话', '全部'])
+  })
+
+  it('“会话”筛选里，不在里面的群写明原因，不写“0 人”', async () => {
+    const group = { type: 'group', max_seq: 1, member_count: 0 }
+    fake.convs = [
+      { ...group, id: 1, name: '在的群', status: 'active', member_count: 11 },
+      { ...group, id: 2, name: '退出的群', status: 'left', readonly_reason: 'left' },
+      { ...group, id: 3, name: '解散的群', status: 'dissolved', readonly_reason: 'dissolved' },
+    ]
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    await flushPromises()
+    const { source } = wrapper.findAllComponents(FilterPick)[0]!.props() as { source: (q: string) => Array<{ hint?: string }> }
+    expect(source('').map((o) => o.hint)).toEqual(['11 人', '你已退出该群聊', '该群聊已解散'])
   })
 
   it('停在“联系人”“公告”时限定会话：换到“消息”，不留着全部联系人；停在“文件”的不动', async () => {

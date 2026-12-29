@@ -13,8 +13,58 @@ const TAGS = new Set(
 const DROPPED = new Set('script style template noscript iframe object embed svg math title head'.split(' '))
 const EMPTY = new Set(['br', 'hr'])
 const MAX_DEPTH = 100
+/** 一张表格算上跨列、跨行后最多多少列，和服务端 server/internal/notice/body.go 一致。 */
+const MAX_COLUMNS = 100
 
-function attrsOf(tag: string, el: Element): Record<string, string | number> {
+/** 一行里的单元格；嵌套的表另算。 */
+function cellsOf(node: Node, out: Element[] = []): Element[] {
+  for (const child of Array.from(node.childNodes)) {
+    const tag = child.nodeName.toLowerCase()
+    if (tag === 'td' || tag === 'th') out.push(child as Element)
+    else if (tag !== 'table' && !DROPPED.has(tag)) cellsOf(child, out)
+  }
+  return out
+}
+
+/** 一张表里的各行，按组分开：每个 thead、tbody 各是一组，直接放在表里、连着的行是一组（tfoot 的标签会去掉，里面的行也算）。 */
+function rowGroups(node: Node, out: Element[][] = [[]]): Element[][] {
+  for (const child of Array.from(node.childNodes)) {
+    const tag = child.nodeName.toLowerCase()
+    if (tag === 'tr') out.at(-1)!.push(child as Element)
+    else if (tag === 'thead' || tag === 'tbody') {
+      out.push([])
+      rowGroups(child, out).push([])
+    } else if (tag !== 'table' && !DROPPED.has(tag)) rowGroups(child, out)
+  }
+  return out
+}
+
+/**
+ * 这张表的跨列、跨行能不能留：按 HTML 的占位规则逐行算每格落在第几列，跨行只算到本组的最后一行，哪一组超过 MAX_COLUMNS 列就不留。
+ * 只限单个单元格不够：上面各行跨下来的会把后面的往右挤，列数越来越多，浏览器排版很久。
+ */
+function spansFit(table: Node): boolean {
+  return rowGroups(table).every(groupFits)
+}
+
+function groupFits(rows: Element[]): boolean {
+  /** 每一列还被上面的单元格占着几行。 */
+  const held: number[] = []
+  for (const [r, row] of rows.entries()) {
+    let col = 0
+    for (const cell of cellsOf(row)) {
+      const { colspan = 1, rowspan = 1 } = attrsOf('td', cell)
+      while (held[col]) col += 1
+      if (col + Number(colspan) > MAX_COLUMNS) return false
+      for (const end = col + Number(colspan); col < end; col += 1) held[col] = Math.max(held[col] ?? 0, Math.min(Number(rowspan), rows.length - r))
+    }
+    for (let c = 0; c < held.length; c++) if (held[c]) held[c]! -= 1
+  }
+  return true
+}
+
+/** spans：单元格所在的表格能不能留跨列、跨行。 */
+function attrsOf(tag: string, el: Element, spans = true): Record<string, string | number> {
   const number = (name: string, min: number, max: number) => {
     const value = el.getAttribute(name)
     const n = value ? Number(value) : NaN
@@ -25,7 +75,7 @@ function attrsOf(tag: string, el: Element): Record<string, string | number> {
     return href ? { href, target: '_blank', rel: 'noopener noreferrer' } : {}
   }
   if (tag === 'ol') return number('start', 0, 100_000)
-  if (tag === 'th' || tag === 'td') return { ...number('colspan', 2, 100), ...number('rowspan', 2, 1000) }
+  if (spans && (tag === 'th' || tag === 'td')) return { ...number('colspan', 2, 100), ...number('rowspan', 2, 1000) }
   return {}
 }
 
@@ -40,7 +90,7 @@ export function safeHref(value: string | null): string | undefined {
   }
 }
 
-export function renderNodes(nodes: ArrayLike<Node>, depth = 0): VNodeChild[] {
+export function renderNodes(nodes: ArrayLike<Node>, depth = 0, spans = true): VNodeChild[] {
   const out: VNodeChild[] = []
   for (const node of Array.from(nodes)) {
     if (node.nodeType === 3) {
@@ -50,8 +100,8 @@ export function renderNodes(nodes: ArrayLike<Node>, depth = 0): VNodeChild[] {
     if (node.nodeType !== 1 || depth > MAX_DEPTH) continue
     const tag = node.nodeName.toLowerCase()
     if (DROPPED.has(tag)) continue
-    const children = EMPTY.has(tag) ? [] : renderNodes(node.childNodes, depth + 1)
-    if (TAGS.has(tag)) out.push(h(tag, attrsOf(tag, node as Element), children))
+    const children = EMPTY.has(tag) ? [] : renderNodes(node.childNodes, depth + 1, tag === 'table' ? spansFit(node) : spans)
+    if (TAGS.has(tag)) out.push(h(tag, attrsOf(tag, node as Element, spans), children))
     else out.push(...children)
   }
   return out
@@ -70,7 +120,7 @@ const BLOCKS = new Set('p div h1 h2 h3 h4 h5 h6 ul ol li blockquote table thead 
 export const escapeText = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escapeAttr = (s: string): string => escapeText(s).replace(/"/g, '&quot;')
 
-export function nodesToHtml(nodes: ArrayLike<Node>, depth = 0): string {
+export function nodesToHtml(nodes: ArrayLike<Node>, depth = 0, spans = true): string {
   let out = ''
   for (const node of Array.from(nodes)) {
     if (node.nodeType === 3) out += escapeText(node.textContent ?? '')
@@ -80,12 +130,12 @@ export function nodesToHtml(nodes: ArrayLike<Node>, depth = 0): string {
     // 里面还有段落、列表的 div 和 p 只是容器（编辑框里把一段变成列表时，浏览器会把列表留在 p 里）
     const holder = (name === 'div' || name === 'p') && Array.from(node.childNodes).some((c) => BLOCKS.has(c.nodeName.toLowerCase()))
     const tag = holder ? '' : (RENAMED[name] ?? name)
-    const inner = EMPTY.has(tag) ? '' : nodesToHtml(node.childNodes, depth + 1)
+    const inner = EMPTY.has(tag) ? '' : nodesToHtml(node.childNodes, depth + 1, tag === 'table' ? spansFit(node) : spans)
     if (!TAGS.has(tag)) {
       out += inner
       continue
     }
-    const attrs = attrsOf(tag, node as Element)
+    const attrs = attrsOf(tag, node as Element, spans)
     if (tag === 'a' && !attrs.href) {
       out += inner
       continue

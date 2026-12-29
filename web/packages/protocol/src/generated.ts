@@ -9531,7 +9531,7 @@ export interface OfflineImageContent {
   width: number /* int */;
   height: number /* int */;
   /**
-   * Quote 是引用回复，只填 msg_id。
+   * Quote 是引用回复，只填 msg_id 和 sender_id。
    */
   quote?: MsgQuote;
 }
@@ -9544,7 +9544,7 @@ export interface OfflineFileContent {
    */
   file: OfflineFileDesc;
   /**
-   * Quote 是引用回复，只填 msg_id。
+   * Quote 是引用回复，只填 msg_id 和 sender_id。
    */
   quote?: MsgQuote;
 }

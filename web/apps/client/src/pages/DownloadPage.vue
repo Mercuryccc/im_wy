@@ -96,7 +96,7 @@ async function copy(text: string): Promise<void> {
       </div>
       <div
         v-if="error"
-        class="note s-bad"
+        class="note s-bad err"
         role="alert"
       >
         <ImIcon
@@ -236,6 +236,8 @@ async function copy(text: string): Promise<void> {
 </template>
 
 <style scoped>
+.note.err { align-items: center; }
+.note.err > svg { margin-top: 0; }
 .steps, .how { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
 .steps { gap: 20px; }
 .steps li { display: flex; gap: 16px; }

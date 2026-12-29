@@ -70,6 +70,7 @@ import {
   searchKeyword,
   searcher,
 } from '../im/session'
+import DateBox from './DateBox.vue'
 import FilterPick, { type PickOption } from './FilterPick.vue'
 import HighlightText from './HighlightText.vue'
 import NoticeHits from './NoticeHits.vue'
@@ -189,6 +190,11 @@ function run(): void {
   })
 }
 
+/** 条件没变也再搜一次（上次出错、想看有没有新的）；输入法选字按的回车不算。 */
+function onEnter(e: KeyboardEvent): void {
+  if (!e.isComposing) run()
+}
+
 // 会话可能不在会话列表里（从列表移除了的）：取一次资料，才写得出名字
 watch(searchConvId, (id) => id && void ensureConversation(id), { immediate: true })
 // 换了会话，原来选的发送人就不适用了
@@ -217,7 +223,7 @@ const convSource = (query: string): PickOption[] => {
     .map((e) => ({
       id: e.conv.id,
       label: convDisplay(e).title,
-      hint: e.kind === 'ai' ? 'AI 助手' : e.conv.type === 'group' ? `${e.conv.member_count ?? 0} 人` : '',
+      hint: e.kind === 'ai' ? 'AI 助手' : e.conv.type !== 'group' ? '' : isConvActive(e.conv) ? `${e.conv.member_count ?? 0} 人` : readonlyText(e.conv.readonly_reason) || '群聊',
     }))
 }
 
@@ -608,6 +614,7 @@ function clearKeyword(): void {
           autocomplete="off"
           enterkeyhint="search"
           @keydown.esc="onEsc"
+          @keydown.enter="onEnter"
         >
         <button
           v-if="searchKeyword"
@@ -684,23 +691,27 @@ function clearKeyword(): void {
           />
         </span>
       </label>
-      <template v-if="timePreset === 'custom'">
-        <input
+      <span
+        v-if="timePreset === 'custom'"
+        class="sqr"
+      >
+        <DateBox
           v-model="customFrom"
-          type="date"
-          class="ipt ipt-sm sqd"
-          aria-label="起始日期"
-          :max="customTo || undefined"
-        >
-        <span class="sq-to">至</span>
-        <input
+          label="起始日期"
+          :max="customTo"
+        />
+        <span>至</span>
+        <DateBox
           v-model="customTo"
-          type="date"
-          class="ipt ipt-sm sqd"
-          aria-label="截止日期"
-          :min="customFrom || undefined"
-        >
-      </template>
+          label="截止日期"
+          :min="customFrom"
+        />
+        <span
+          v-if="customHint"
+          class="help sq-dh"
+          :class="{ errt: rangeInvalid }"
+        >{{ customHint }}</span>
+      </span>
       <span class="fill" />
       <span
         class="sqn"
@@ -713,13 +724,6 @@ function clearKeyword(): void {
         {{ rangeNote }}
       </span>
     </div>
-    <p
-      v-if="timePreset === 'custom' && customHint"
-      class="help sq-dh"
-      :class="{ errt: rangeInvalid }"
-    >
-      {{ customHint }}
-    </p>
 
     <nav
       ref="tabsEl"
@@ -799,6 +803,7 @@ function clearKeyword(): void {
         <SearchNotice
           v-if="notice"
           :notice="notice"
+          @retry="run"
         />
         <template v-else>
           <SearchNotice
@@ -861,6 +866,7 @@ function clearKeyword(): void {
           v-if="notice"
           :notice="notice"
           icon="files"
+          @retry="run"
         />
         <template v-else>
           <template
@@ -943,6 +949,7 @@ function clearKeyword(): void {
               v-else-if="group.notice && group.notice.kind !== 'empty'"
               :notice="group.notice"
               icon="files"
+              @retry="run"
             />
             <p
               v-else
@@ -960,6 +967,7 @@ function clearKeyword(): void {
           v-if="notice"
           :notice="notice"
           icon="notice-horn"
+          @retry="run"
         />
         <template v-else>
           <NoticeHits
@@ -987,6 +995,7 @@ function clearKeyword(): void {
           v-if="notice"
           :notice="notice"
           icon="contacts"
+          @retry="run"
         />
         <template v-else>
           <div
@@ -1123,22 +1132,18 @@ function clearKeyword(): void {
   width: auto;
   min-width: 120px;
 }
-.sqd {
-  width: 140px;
-}
-.sq-to {
-  margin-left: -8px;
+/* 两个日期和它们的说明在一起，放不下时整个换行 */
+.sqr {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 13px;
   line-height: 20px;
   color: var(--ink3);
-}
-.sq-dh {
-  flex: none;
-  margin: 0;
-  padding: 4px 24px 0;
+  white-space: nowrap;
 }
 .sq-dh.errt {
-  display: block;
+  display: inline;
 }
 /* 空间不够时（选了自定义时间、窗口窄）这句说明换到下一行 */
 .fill {
