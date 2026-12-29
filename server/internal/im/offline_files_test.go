@@ -120,6 +120,9 @@ func TestOfflineFiles(t *testing.T) {
 		t.Errorf("文件记录 = %q、%q，%+v", names(1), names(6), r)
 	}
 	renamed := e.upload(t, 3, conv, "随便写的.txt", "补的")
+	if _, err := e.conn.Exec("UPDATE blobs b JOIN files f ON f.blob_id = b.id SET b.text_status = 'pending' WHERE f.id = ?", renamed); err != nil { // 真的上传时已经按纯文本排了抽取
+		t.Fatal(err)
+	}
 	e.sync(t, 2, with(fileMsg(2, conv, 7, "原名.docx", "补的", 0), 0))
 	if r := e.sync(t, 3, with(fileMsg(2, conv, 7, "原名.docx", "补的", 0), renamed))[0]; !r.FileAttached || names(7) != "0原名.docx "+file.MimeOf("a.docx") {
 		t.Errorf("补绑的文件记录 = %q，%+v", names(7), r)
@@ -136,8 +139,8 @@ func TestOfflineFiles(t *testing.T) {
 		}
 		return s
 	}
-	if a, b, c := derived(renamed), derived(pdf), derived(photos); a != "none none queued file.preview_slow" ||
-		b != "none pending - file.extract_text_slow" || c != "pending none - file.thumbnail" {
+	if a, b, c := derived(renamed), derived(pdf), derived(photos); a != "none pending queued file.preview_slow" ||
+		b != "none pending - file.extract_text_slow" || c != "pending none - file.thumbnail_slow" {
 		t.Errorf("补排 = %q %q %q", a, b, c)
 	}
 	// 签名里的文件名也要符合文件策略，图片消息要是图片。

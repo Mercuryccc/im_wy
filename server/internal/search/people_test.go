@@ -2,11 +2,17 @@ package search
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"im/server/internal/es"
 	"im/server/internal/org"
 )
 
@@ -100,6 +106,32 @@ func TestPeopleIndex(t *testing.T) {
 	x.refresh(t, people)
 	find("网络组", nil, 11)
 	find("运维组", nil)
+}
+
+// 词再多也只看不重复的前 10 个。
+func TestPeopleWords(t *testing.T) {
+	var sent struct {
+		Query struct {
+			Bool struct{ Must []json.RawMessage }
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hits":{"hits":[]}}`))
+	}))
+	defer srv.Close()
+	x := NewIndex(es.New(srv.URL, "", ""), "")
+	many := ""
+	for i := range 1000 {
+		many += fmt.Sprintf("w%d ", i)
+	}
+	for q, want := range map[string]int{many: 10, strings.Repeat("a ", 1000): 1, "王 强 王": 2} {
+		if _, err := x.People(t.Context(), q, nil, 10); err != nil || len(sent.Query.Bool.Must) != want {
+			t.Errorf("%.20s… 发出 %d 个条件 %v，应为 %d", q, len(sent.Query.Bool.Must), err, want)
+		}
+		sent.Query.Bool.Must = nil
+	}
 }
 
 func TestPeopleDocuments(t *testing.T) {

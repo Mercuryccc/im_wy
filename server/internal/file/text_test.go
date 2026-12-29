@@ -3,10 +3,15 @@ package file
 import (
 	"bytes"
 	"compress/flate"
+	"compress/zlib"
 	"context"
 	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -87,6 +92,102 @@ func bombPDF(start, fill string, mb int) []byte {
 		fmt.Sprintf("<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", len(z), z)})
 }
 
+// streamPDF 有 n 页，每页是“Page 序号”；页对象放在压缩的对象流里，每流 200 个，像 Word 导出的那样。
+func streamPDF(n int) []byte {
+	const per = 200
+	type entry struct{ kind, a, b int }
+	xref := []entry{{0, 0, 65535}}
+	var b, kids bytes.Buffer
+	b.WriteString("%PDF-1.5\n")
+	object := func(num int, body string) {
+		xref[num] = entry{1, b.Len(), 0}
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", num, body)
+	}
+	stream := func(dict, body string) string {
+		var z bytes.Buffer
+		w := zlib.NewWriter(&z)
+		_, _ = w.Write([]byte(body))
+		_ = w.Close()
+		return fmt.Sprintf("<< %s /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", dict, z.Len(), z.String())
+	}
+	streams := (n + per - 1) / per
+	first := 4 + streams // 1 目录、2 页树、3 字体、对象流，然后每页的内容、每页的对象
+	xref = append(xref, make([]entry, first-1+2*n)...)
+	for i := range n {
+		fmt.Fprintf(&kids, "%d 0 R ", first+n+i)
+	}
+	object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+	object(2, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids.String(), n))
+	object(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	for s := range streams {
+		var head, body bytes.Buffer
+		count := 0
+		for i := s * per; i < min(n, (s+1)*per); i++ {
+			fmt.Fprintf(&head, "%d %d ", first+n+i, body.Len())
+			fmt.Fprintf(&body, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >> ", first+i)
+			xref[first+n+i] = entry{2, 4 + s, count}
+			count++
+		}
+		object(4+s, stream(fmt.Sprintf("/Type /ObjStm /N %d /First %d", count, head.Len()), head.String()+body.String()))
+	}
+	for i := range n {
+		object(first+i, stream("", fmt.Sprintf("BT /F1 12 Tf 10 100 Td (Page %d) Tj ET", i+1)))
+	}
+	at := b.Len()
+	xref = append(xref, entry{1, at, 0})
+	var table bytes.Buffer
+	for _, e := range xref {
+		_ = binary.Write(&table, binary.BigEndian, struct {
+			Kind uint8
+			A    uint32
+			B    uint16
+		}{uint8(e.kind), uint32(e.a), uint16(e.b)}) //nolint:gosec // 用例里的数不大
+	}
+	fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF\n", len(xref)-1, stream(fmt.Sprintf("/Type /XRef /W [1 4 2] /Size %d /Root 1 0 R", len(xref)), table.String()), at)
+	return b.Bytes()
+}
+
+// 页树从头到尾只走一遍：页数很多的也很快，几层的按顺序，指回上层的不会没完，认不得的跳过。
+func TestPDFPages(t *testing.T) {
+	extract := func(data []byte) []string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := extractPDF(bytes.NewReader(data), &out); err != nil {
+			t.Fatal(err)
+		}
+		pages := strings.Split(out.String(), string(PageEnd))
+		for i := range pages {
+			pages[i] = strings.TrimSpace(pages[i])
+		}
+		return pages[:len(pages)-1]
+	}
+	start := time.Now()
+	if p := extract(streamPDF(800)); len(p) != 800 || p[0] != "Page 1" || p[799] != "Page 800" || time.Since(start) > 5*time.Second {
+		t.Errorf("800 页 = %d 页，用了 %s", len(p), time.Since(start))
+	}
+	page := func(parent, content int) string {
+		return fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 200 200] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>", parent, content)
+	}
+	text := func(s string) string {
+		s = "BT /F1 12 Tf 10 100 Td (" + s + ") Tj ET"
+		return fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(s), s)
+	}
+	tree := func(kids, inner string) []byte {
+		return joinPDF("", []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [" + kids + "] /Count 3 >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+			"<< /Type /Pages /Parent 2 0 R /Kids [" + inner + "] /Count 1 >>", page(2, 6), text("A"), page(4, 8), text("B"), page(2, 10), text("C"), "<< /Type /Other >>"})
+	}
+	if p := extract(tree("5 0 R 11 0 R 4 0 R 99 0 R 9 0 R", "7 0 R")); fmt.Sprint(p) != "[A B C]" {
+		t.Errorf("分层的 = %q", p)
+	}
+	if p := extract(tree("5 0 R 4 0 R", "7 0 R 2 0 R")); len(p) != pdfDepth || p[0] != "A" || p[1] != "B" {
+		t.Errorf("指回上层的 = %d 页 %.20q", len(p), p)
+	}
+	start = time.Now()
+	if p := extract(tree("5 0 R 4 0 R 4 0 R", "2 0 R 2 0 R")); len(p) == 0 || time.Since(start) > 10*time.Second {
+		t.Errorf("每层都分两支指回上层的 = %d 页，用了 %s", len(p), time.Since(start))
+	}
+}
+
 func TestCutUTF8(t *testing.T) {
 	for _, c := range []struct {
 		in   string
@@ -123,9 +224,9 @@ func TestExtract(t *testing.T) {
 		}
 	}
 
-	ctx := context.Background()
+	ctx, limit := context.Background(), time.Minute
 	id, wrapped, size := put(makePDF("Hello PDF text", "", "Page three"))
-	got, err := s.pdfText(ctx, id, wrapped, size)
+	got, err := s.pdfText(ctx, id, wrapped, size, limit)
 	if p := strings.Split(string(got), string(PageEnd)); err != nil || len(p) != 4 || !strings.Contains(p[0], "Hello PDF text") || !strings.Contains(p[2], "Page three") || p[3] != "" {
 		t.Errorf("PDF = %q, %v", got, err)
 	}
@@ -133,7 +234,7 @@ func TestExtract(t *testing.T) {
 	for _, r := range []string{"/V 1 /R 2", "/V 2 /R 3 /Length 128", "/V 2 /R 6 /Length 128", "/V 5 /R 6 /Length 256", "/V 5 /R 5",
 		"/V 4 /R 4 /Length 128 /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF"} {
 		did, dw, ds := put(buildPDF(fmt.Sprintf("/ID [<00> <00>] /Encrypt << /Filter /Standard %s /P -4 /O <%s> /U <%s> >>", r, zeros, zeros), "Secret"))
-		if got, err := s.pdfText(ctx, did, dw, ds); !errors.Is(err, errLocked) {
+		if got, err := s.pdfText(ctx, did, dw, ds, limit); !errors.Is(err, errLocked) {
 			t.Errorf("有密码的 PDF（%s）= %q, %v", r, got, err)
 		}
 	}
@@ -144,29 +245,32 @@ func TestExtract(t *testing.T) {
 			t.Errorf("%s = %v，应记为抽取失败", name, err)
 		}
 	}
-	_, err = s.pdfText(ctx, BlobID{}, nil, pdfMaxBytes+1)
+	_, err = s.pdfText(ctx, BlobID{}, nil, pdfMaxBytes+1, limit)
 	broken("太大", err)
 	bid, bw, bs := put([]byte("%PDF-1.4 坏的"))
-	_, err = s.pdfText(ctx, bid, bw, bs)
+	_, err = s.pdfText(ctx, bid, bw, bs, limit)
 	broken("坏的", err)
 	// 很小的文件解开以后占用很多内存的，子进程自己退出，不等超时。
-	s.pdfCmd, s.pdfTimeout = []string{os.Args[0], "extract-pdf-tight"}, time.Minute
+	s.pdfCmd = []string{os.Args[0], "extract-pdf-tight"}
 	for name, data := range map[string][]byte{"没有结尾的字符串": bombPDF("(", "a", 300), "没有结尾的数组": bombPDF("[", "1 ", 100)} {
 		bid, bw, bs := put(data)
-		_, err = s.pdfText(ctx, bid, bw, bs)
+		_, err = s.pdfText(ctx, bid, bw, bs, limit)
 		if broken(name, err); err == nil || !strings.Contains(err.Error(), "占用内存太多") || len(data) > pdfMaxBytes {
 			t.Errorf("%s（%d 字节）= %v", name, len(data), err)
 		}
 	}
-	if got, err := s.pdfText(ctx, id, wrapped, size); err != nil || !strings.Contains(string(got), "Hello PDF text") {
+	if got, err := s.pdfText(ctx, id, wrapped, size, limit); err != nil || !strings.Contains(string(got), "Hello PDF text") {
 		t.Errorf("正常的 PDF = %q, %v", got, err)
 	}
-	s.pdfTimeout = 300 * time.Millisecond
+	limit = 300 * time.Millisecond
 	for _, mode := range []string{"hang", "crash"} {
 		s.pdfCmd = []string{os.Args[0], mode}
 		start := time.Now()
-		_, err = s.pdfText(ctx, id, wrapped, size)
+		_, err = s.pdfText(ctx, id, wrapped, size, limit)
 		broken(mode, err)
+		if errors.Is(err, errPDFLate) != (mode == "hang") {
+			t.Errorf("%s = %v，是不是超时认错了", mode, err)
+		}
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("%s 用了 %s，应在超时后被杀掉", mode, d)
 		}
@@ -200,10 +304,10 @@ func TestExtractTextTask(t *testing.T) {
 		told = append(told, found)
 		return nil
 	}
-	run := func(blob []byte, isPDF bool) {
+	runJob := func(blob []byte, job textJob) {
 		t.Helper()
 		var tx *sql.Tx
-		err := e.svc.extractText(ctx, BlobID(blob), textJob{PDF: isPDF}, func() (*sql.Tx, error) {
+		err := e.svc.extractText(ctx, BlobID(blob), job, func() (*sql.Tx, error) {
 			var err error
 			tx, err = e.conn.BeginTx(ctx, nil)
 			return tx, err
@@ -219,6 +323,7 @@ func TestExtractTextTask(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	run := func(blob []byte, isPDF bool) { t.Helper(); runJob(blob, textJob{PDF: isPDF}) }
 	status := func(blob []byte) (st string, text sql.NullString) {
 		_ = e.conn.QueryRow("SELECT text_status, text_blob_id FROM blobs WHERE id = ?", blob).Scan(&st, &text)
 		return st, text
@@ -263,6 +368,29 @@ func TestExtractTextTask(t *testing.T) {
 	if st, text := status(empty); st != TextReady || text.Valid {
 		t.Errorf("只有空白的文本 = %s %v，应为 ready 且不存正文", st, text.Valid)
 	}
+	// 解析超时的在慢队列里再试一次，时间给 3 倍；再超时才算失败。
+	cmd, limit, log := e.svc.pdfCmd, e.svc.pdfTimeout, e.svc.log
+	var logs bytes.Buffer
+	e.svc.pdfCmd, e.svc.pdfTimeout, e.svc.log = []string{os.Args[0], "hang"}, 200*time.Millisecond, slog.New(slog.NewTextHandler(&logs, nil))
+	late := upload("很慢.pdf", makePDF("Late"))
+	run(late, true)
+	var again string
+	if err := e.conn.QueryRow("SELECT payload FROM outbox WHERE kind = 'file.extract_text_slow'").Scan(&again); err != nil {
+		t.Fatal(err)
+	}
+	var job textJob
+	if err := json.Unmarshal([]byte(again), &job); err != nil || job != (textJob{Blob: hex.EncodeToString(late), PDF: true, Again: true}) {
+		t.Errorf("再试的任务 = %s", again)
+	}
+	if st, _ := status(late); st != TextPending || len(told) != 3 {
+		t.Errorf("第一次超时 = %s，通知 %v", st, told)
+	}
+	runJob(late, job)
+	if st, _ := status(late); st != TextFailed || e.tasks("file.extract_text_slow") != 1 || !strings.Contains(logs.String(), "超过 200ms") || !strings.Contains(logs.String(), "超过 600ms") {
+		t.Errorf("又超时 = %s，慢队列 %d 个，日志 %s", st, e.tasks("file.extract_text_slow"), &logs)
+	}
+	e.svc.pdfCmd, e.svc.pdfTimeout, e.svc.log = cmd, limit, log
+
 	bad := upload("坏.pdf", []byte("%PDF-1.4 坏的"))
 	run(bad, true)
 	if st, _ := status(bad); st != TextFailed {
@@ -274,7 +402,41 @@ func TestExtractTextTask(t *testing.T) {
 	if st, _ := status(secret); st != TextLocked {
 		t.Errorf("有密码的 PDF = %s", st)
 	}
-	if want := []bool{true, true, false, false, false}; !slices.Equal(told, want) {
+	if want := []bool{true, true, false, false, false, false}; !slices.Equal(told, want) {
 		t.Errorf("通知 = %v，应为 %v", told, want)
+	}
+
+	// 扩展名写成 .txt 的 PDF 照样按 PDF 抽取；Office 文件不当文本解，转成 PDF 以后从那里抽取。
+	read := func(blob []byte) string {
+		t.Helper()
+		if err := e.conn.QueryRow("SELECT t.id, t.dek_wrapped, t.size FROM blobs b JOIN blobs t ON t.id = b.text_blob_id WHERE b.id = ?", blob).Scan(&text, &wrapped, &size); err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.svc.ReadText(BlobID([]byte(text.String)), wrapped, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(got)
+	}
+	told = nil
+	wrong := upload("其实是 PDF.txt", makePDF("Duty roster"))
+	if run(wrong, false); read(wrong) != "Duty roster" {
+		t.Errorf("写成 .txt 的 PDF = %q", read(wrong))
+	}
+	for i, magic := range []string{zipMagic, oleMagic} {
+		office := upload(fmt.Sprintf("其实是 Office %d.txt", i), []byte(magic+" 不是文本"))
+		run(office, false)
+		if st, text := status(office); st != TextFailed || text.Valid {
+			t.Errorf("写成 .txt 的 Office 文件 = %s %v", st, text.Valid)
+		}
+		if _, err := e.conn.Exec("UPDATE blobs SET text_status = 'pending', preview_status = 'ready', preview_blob_id = ? WHERE id = ?", wrong, office); err != nil {
+			t.Fatal(err)
+		}
+		if run(office, false); read(office) != "Duty roster" {
+			t.Errorf("先转好的 Office 文件 = %q", read(office))
+		}
+	}
+	if !slices.Equal(told, []bool{true, false, true, false, true}) {
+		t.Errorf("通知 = %v", told)
 	}
 }

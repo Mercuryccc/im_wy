@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -136,6 +137,56 @@ func TestSearchRecalledQuote(t *testing.T) {
 	noSummary(t, res.Items[0])
 }
 
+// 一页都是很大的聊天记录时，结果里只有标题；文字照样给全文。退回 MySQL 时一样。
+func TestSearchBrief(t *testing.T) {
+	conn := mysqltest.New(t)
+	e := &env{conn: conn, store: im.NewStore(conn)}
+	a := e.group(t, 1)
+	long := "评审" + strings.Repeat("长", 4990)
+	text := e.send(t, a, 1, protocol.MsgKindText, long)
+	e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at)
+		WITH RECURSIVE n (i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
+		SELECT ?, i, UUID_TO_BIN(CONCAT('0193f2c4-0000-7000-8000-', LPAD(HEX(i), 12, '0'))), 'user', 1, IF(i = 2, 'markdown', 'chat_record'),
+			JSON_OBJECT('title', '评审', 'text', IF(i = 2, REPEAT('长', 5000), ''), 'items', JSON_ARRAY(REPEAT('x', 250000))), '评审', i, ? FROM n`, a, t0)
+	rows, err := conn.Query("SELECT BIN_TO_UUID(id) FROM messages ORDER BY seq DESC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // 测试
+	var hits []obj
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		hits = append(hits, obj{"_id": id, "sort": []int{1}})
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(obj{"hits": obj{"total": obj{"value": len(hits), "relation": "eq"}, "hits": hits}})
+	}))
+	defer srv.Close()
+	for name, x := range map[string]*Index{"Elasticsearch": NewIndex(es.New(srv.URL, "", ""), ""), "退回 MySQL": nil} {
+		e.x = x
+		res, fail := e.search(t, 1, "q=评审&limit=50&conv_id="+strconv.FormatInt(a, 10))
+		if fail != "" || len(res.Items) != 50 || res.Degraded != (x == nil) {
+			t.Fatalf("%s：%d 条，%s", name, len(res.Items), fail)
+		}
+		if b, _ := json.Marshal(res); len(b) > 1<<20 || string(res.Items[0].Message.Content) != `{"title":"评审"}` {
+			t.Errorf("%s：一页 %d 字节，第一条 %.100s", name, len(b), res.Items[0].Message.Content)
+		}
+		if m := res.Items[48].Message; m.Kind != protocol.MsgKindMarkdown || strings.Count(string(m.Content), "长") != 200 {
+			t.Errorf("%s：Markdown = %.100s", name, m.Content)
+		}
+		if m := res.Items[49].Message; m.ID != text.ID.String() || !strings.Contains(string(m.Content), long) {
+			t.Errorf("%s：文字 = %.100s", name, m.Content)
+		}
+	}
+}
+
 func cursorOf(r request, after ...string) string {
 	c := cursor{Digest: r.digest()}
 	for _, a := range after {
@@ -218,13 +269,44 @@ func TestScanCursor(t *testing.T) {
 	step("恢复了", 0, again, 1)
 
 	down.Store(true)
-	s.sawAt, s.scanTime = time.Time{}, -1 // 一开始就到了时间
+	s.sawAt, s.scanTime = time.Time{}, -time.Second // 一开始就到期
 	step("扫描太久", 0, "search_too_broadmap[suggest:[sender_id time]]", 1)
 	s.scanTime = scanTime
 	leave := s.scans.enter(t.Context(), 1, 0)
 	step("本人的上一个还没有完", 0, "rate_limitedmap[retry_after:2]", 0)
 	leave()
 	step("完了", 1, "", 0)
+}
+
+// 只有消息索引不能用时，别的索引搜得到也不影响会话内搜索接着翻页。
+func TestScanCursorOtherIndex(t *testing.T) {
+	conn := mysqltest.New(t)
+	e := &env{conn: conn, store: im.NewStore(conn)}
+	a := e.group(t, 1)
+	e.send(t, a, 1, protocol.MsgKindText, "评审一")
+	e.send(t, a, 1, protocol.MsgKindText, "评审二")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		failed := 0
+		if strings.HasPrefix(r.URL.Path, "/"+messages.name) {
+			failed = 1
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"_shards":{"failed":%d},"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`, failed)
+	}))
+	defer srv.Close()
+	s := NewService(conn, NewIndex(es.New(srv.URL, "", ""), ""), e.store, nil)
+	c := condition{q: "评审", sort: protocol.SearchSortTime, limit: 1}
+	first, err := s.Messages(t.Context(), 1, a, 0, c)
+	if err != nil || len(first.Items) != 1 || first.NextCursor == "" {
+		t.Fatalf("首页 = %+v %v", first, err)
+	}
+	if _, err := s.Files(t.Context(), 1, a, 0, c); err != nil {
+		t.Fatalf("搜文件 = %v", err)
+	}
+	c.cursor = first.NextCursor
+	if next, err := s.Messages(t.Context(), 1, a, 0, c); err != nil || len(next.Items) != 1 || next.Items[0].Message.ID == first.Items[0].Message.ID {
+		t.Errorf("下一页 = %+v %v", next, err)
+	}
 }
 
 // 每人一个、一共 4 个；满了等着，有人结束就轮到。
@@ -268,10 +350,10 @@ func TestScanSkipsContent(t *testing.T) {
 	}
 	before := sent()
 	res, fail := e.search(t, 1, "q=评审&conv_id="+strconv.FormatInt(a, 10))
-	if fail != "" || res.Scanned != 300 || len(res.Items) != 1 || res.Items[0].Message.Seq != 7 || len(res.Items[0].Message.Content) < 100000 {
+	if fail != "" || res.Scanned != 300 || len(res.Items) != 1 || res.Items[0].Message.Seq != 7 || string(res.Items[0].Message.Content) != `{"title":"评审"}` {
 		t.Fatalf("搜到 %.300s，%s", fmt.Sprintf("%+v", res), fail)
 	}
-	if n := sent() - before; n > 300_000 {
+	if n := sent() - before; n > 90_000 {
 		t.Errorf("扫描读了 %d 字节", n)
 	}
 }

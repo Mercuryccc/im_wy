@@ -70,6 +70,9 @@ func (s *Service) PutAvatar(ctx context.Context, userID int64, mime string, data
 	case cfg.Width < avatarMinSide || cfg.Width > avatarMaxSide:
 		return nil, invalidRequest(map[string]string{"body": "size_out_of_range"})
 	}
+	if mime == "image/jpeg" {
+		data = mainImage(data)
+	}
 	fileID, err := s.avatars.SaveAvatar(ctx, userID, mime, data)
 	if err != nil {
 		return nil, err
@@ -81,6 +84,23 @@ func (s *Service) PutAvatar(ctx context.Context, userID int64, mime string, data
 	s.dropAvatar(ctx, old)
 	s.notifier.OrgChanged(ctx)
 	return &protocol.OrgAvatarResponse{AvatarVer: ver}, nil
+}
+
+// mainImage 返回只剩主图的 JPEG：附加的图（例如 HDR 增益图）在文件里什么位置，写在 APP2 段开头的 MPF 标记后面，
+// 把标记的第一个字节改成 0，显示的一方就不认了。长度不变，不重新编码，拍摄方向等信息都在。
+func mainImage(data []byte) []byte {
+	mark := []byte("MPF\x00")
+	out := bytes.Clone(data)
+	for i := 0; ; i++ {
+		n := bytes.Index(out[i:], mark)
+		if n < 0 {
+			return out
+		}
+		// 标记前面是 ff e2 和两个字节的段长。别处碰巧一样的不能动
+		if i += n; i >= 4 && out[i-4] == 0xff && out[i-3] == 0xe2 {
+			out[i] = 0
+		}
+	}
 }
 
 // DeleteAvatar 删除本人的头像，恢复姓氏首字头像；本来就没有的不推送。

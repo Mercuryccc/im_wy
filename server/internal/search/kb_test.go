@@ -308,8 +308,8 @@ func TestKBSkips(t *testing.T) {
 			blob = file.BlobID(b)
 		}
 	}
-	e.take(t, QueueIndex)
-	if err := TextReady(context.Background(), db.New(e.conn), blob, false); err != nil || len(e.take(t, QueueIndex)) != 0 || len(e.take(t, QueueKB)) != 1 {
+	e.take(t, QueueText)
+	if err := TextReady(context.Background(), db.New(e.conn), blob, false); err != nil || len(e.take(t, QueueText)) != 0 || len(e.take(t, QueueKB)) != 1 {
 		t.Errorf("没有文字时应只更新知识库：%v", err)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
@@ -554,6 +555,9 @@ func office(cfg config.Config) file.Converter {
 // worker 运行 im-worker：消费各任务队列和死信队列、投递 outbox、按时投递定时任务。
 // 收到退出信号后不再取新任务，正在处理的做完再退出。
 func worker(ctx context.Context, cfg config.Config) error {
+	if cfg.WorkerMemory > 0 {
+		debug.SetMemoryLimit(cfg.WorkerMemory)
+	}
 	db, err := openDB(ctx, cfg)
 	if err != nil {
 		return err
@@ -576,7 +580,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	log := slog.Default()
 	params := settings.New(db)
 	auditLog := audit.New(db, log)
-	fileCfg := file.Config{DB: db, Disk: disk, Auditor: auditLog, Office: office(cfg), Settings: params}
+	fileCfg := file.Config{DB: db, Disk: disk, Auditor: auditLog, KV: kvc, Office: office(cfg), Settings: params}
 	if cfg.ESURL != "" {
 		fileCfg.OnText = search.TextReady
 	}
@@ -615,17 +619,17 @@ func worker(ctx context.Context, cfg config.Config) error {
 	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
 		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, signOn, indexer)
 	topo := topology
-	if indexer != nil {
-		indexer.Backlog = func(ctx context.Context) (int64, error) {
-			return task.Backlog(ctx, mqc, db, topo, search.QueueIndex, search.QueueKB)
-		}
-	}
 	pub := task.NewPublisher(db, mqc, topo, log)
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
 	sched.AddCleanup("forward_requests", cleaner.Cleanup)
 	sched.AddCleanup("alerts", monitor.CleanupAlerts(db))
 	sched.AddCleanup("monitor_events", monitor.CleanupEvents(db))
 	w := task.NewWorker(db, mqc, topo, reg, log)
+	if indexer != nil {
+		indexer.Backlog = func(ctx context.Context) (int64, error) {
+			return w.Backlog(ctx, search.QueueIndex, search.QueueText, search.QueueKB)
+		}
+	}
 
 	slog.Info("im-worker started", "version", version.Version, "queues", len(reg.Queues()), "jobs", len(reg.Jobs()))
 	var wg sync.WaitGroup

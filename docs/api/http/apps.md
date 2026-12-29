@@ -250,11 +250,11 @@
 上传或替换图标。
 
 - 请求体是图片本身，`Content-Type: image/png` 或 `image/jpeg`，最大 256 KB。
-- 边长最大 2048 像素（很小的文件解开后可以占很多内存）；超过时返回 `invalid_request`（`fields.body` 为 `size_out_of_range`）。
+- 边长最大 2048 像素（很小的文件解开后可以占很多内存）；超过时返回 `invalid_request`（`fields.body` 为 `size_out_of_range`）。渐进式 JPEG 最多扫描 100 次（正常只有十几次）。
 - 服务端从中间裁成正方形、缩放到 128×128 像素、转成 PNG 保存。
 - 响应 200：`{"icon_url": "/api/v1/apps/7/icon?v=3"}`。
 
-错误：`invalid_request`（`Content-Type` 不是 `image/png`、`image/jpeg` 时 `fields.content_type` 为 `invalid`；内容不是能识别的 PNG 或 JPEG、无法解码时 `fields.body` 为 `invalid_image`）、`payload_too_large`。
+错误：`invalid_request`（`Content-Type` 不是 `image/png`、`image/jpeg` 时 `fields.content_type` 为 `invalid`；内容不是能识别的 PNG 或 JPEG、无法解码、扫描次数太多时 `fields.body` 为 `invalid_image`）、`payload_too_large`。
 
 ### DELETE /api/v1/admin/apps/{id}/icon
 

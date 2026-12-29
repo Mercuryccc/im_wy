@@ -111,6 +111,15 @@ func TestFromEnvRedisAndRabbitMQ(t *testing.T) {
 	}
 }
 
+func TestWorkerMemory(t *testing.T) {
+	for v, want := range map[string]int64{"": 4096, "512": 512, "8192": 8192, "511": 0, "4GB": 0, "-1": 0} {
+		t.Setenv("IM_WORKER_MEMORY_MB", v)
+		if c, err := FromEnv(); (err == nil) != (want > 0) || c.WorkerMemory != want<<20 {
+			t.Errorf("%q = %d %v", v, c.WorkerMemory, err)
+		}
+	}
+}
+
 func TestP2PPlatforms(t *testing.T) {
 	for v, want := range map[string]int{"": 1, "windows,android": 2, "windows,web": 0, "windows,": 0} {
 		t.Setenv("IM_P2P_PLATFORMS", v)

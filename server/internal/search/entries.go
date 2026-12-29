@@ -55,9 +55,13 @@ func EntriesChanged(ctx context.Context, q *db.Queries, entries []int64) error {
 	return nil
 }
 
-// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，不用动。
+// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，已经有状态的不用动；没有状态的要补：
+// 上级目录刚从回收站恢复、还没做到这里时，移走以后就不在它下面了。
 func DirMoved(ctx context.Context, q *db.Queries, dir int64) error {
-	_, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: []int64{dir}}, time.Now())
+	if _, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: []int64{dir}}, time.Now()); err != nil {
+		return err
+	}
+	_, err := task.EnqueueTo(ctx, q, KindKB, kbJob{Entries: []int64{dir}, Missing: true}, time.Now())
 	return err
 }
 
@@ -83,15 +87,17 @@ func (s *Indexer) loadEntries(ctx context.Context, b *batch) error {
 		}
 		n.add(i, j.Entries, j.After)
 	}
-	return s.addEntries(ctx, b, n, s.quota, fileEntries(b, &textCache{texts: s.texts}))
+	return s.addEntries(ctx, b, n, s.quota, fileEntries(b, nil))
 }
 
-// fileEntries 写进文件搜索的索引。
+// fileEntries 写进文件搜索的索引；texts 为 nil 时不带正文。
 func fileEntries(b *batch, texts *textCache) entryWriter {
-	return entryWriter{KindEntry, func(r db.EntriesToIndexRow, owners []int) error {
-		b.add(entryDocument(r, texts), owners...)
-		return nil
-	}, func(id int64) document { return document{family: files, id: entryKey(id), version: deleteVersion} }}
+	return entryWriter{kind: KindEntry, file: func(r db.EntriesToIndexRow, owners []int) (int64, error) {
+		if d := entryDocument(r, texts); b.add(d, owners...) && d.load != nil {
+			return r.TextSize.Int64, nil
+		}
+		return 0, nil
+	}, gone: func(id int64) document { return document{family: files, id: entryKey(id), version: deleteVersion} }}
 }
 
 // entryVersion 是文件库文件的文档版本：修订号变了一定变大，同一修订号里有了正文加 1。
@@ -103,12 +109,14 @@ func entryVersion(rev int64, text bool) int64 {
 	return v
 }
 
+// entryDocument 是一个文件库文件的索引文档；texts 为 nil 时不带正文。
 func entryDocument(r db.EntriesToIndexRow, texts *textCache) document {
-	d := document{family: files, at: r.UpdatedAt, id: entryKey(r.ID), version: entryVersion(r.Rev, r.TextID.Valid), body: obj{
+	full := r.TextID.Valid && texts != nil
+	d := document{family: files, at: r.UpdatedAt, id: entryKey(r.ID), version: entryVersion(r.Rev, full), bare: r.TextID.Valid && !full, body: obj{
 		"scope": protocol.SearchFileScopeSpace, "file_id": r.FileID.Int64, "space_id": r.SpaceID, "dirs": space.PathIDs(r.Path),
 		"at": r.UpdatedAt.UnixMilli(), "recalled": r.TrashID.Valid, "name": clean(r.Name),
 	}}
-	if r.TextID.Valid {
+	if full {
 		d.load = texts.field(r.TextID.String, r.TextDek.String, r.TextSize.Int64)
 	}
 	return d

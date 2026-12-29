@@ -40,8 +40,9 @@ var KindKB = task.Kind{Name: "ai.kb_index", Queue: QueueKB, Summary: func(p []by
 
 type kbJob struct {
 	Entries []int64 `json:"entries,omitempty"`
-	Blob    string  `json:"blob,omitempty"`  // 或者当前版本是这个 blob 的文件，32 位十六进制
-	After   int64   `json:"after,omitempty"` // 上一段做到这个文件
+	Blob    string  `json:"blob,omitempty"`    // 或者当前版本是这个 blob 的文件，32 位十六进制
+	After   int64   `json:"after,omitempty"`   // 上一段做到这个文件
+	Missing bool    `json:"missing,omitempty"` // 目录里只补还没有状态的文件
 }
 
 var kb = &family{name: "im-kb", timeField: "at", tieField: "entry_id", mappings: properties(obj{
@@ -180,7 +181,7 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 		owner int
 	}
 	var jobs []blobJob
-	n := newNeed()
+	n, missing := newNeed(), newNeed()
 	for i, t := range tasks {
 		var j kbJob
 		if b.errs[i] = t.Decode(&j); b.errs[i] != nil {
@@ -195,13 +196,22 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 			jobs = append(jobs, blobJob{j, blob, i})
 			continue
 		}
+		if j.Missing {
+			missing.add(i, j.Entries, j.After)
+			continue
+		}
 		n.add(i, j.Entries, j.After)
 	}
 	w := s.kbEntries(ctx, b)
 	if err := s.addEntries(ctx, b, n, s.quota, w); err != nil {
 		return nil, err
 	}
-	if err := s.quota.split(len(jobs), func(k int, left *quota) error {
+	some := w
+	some.missing = true
+	if err := s.addEntries(ctx, b, missing, s.quota, some); err != nil {
+		return nil, err
+	}
+	if err := s.quota.split(len(jobs), 1, func(k int, left *quota) error {
 		j := jobs[k]
 		after, done, err := s.entriesOfBlob(ctx, j.id, j.After, left, w, j.owner)
 		if err == nil && !done {
@@ -217,19 +227,23 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 // kbEntries 写进知识库的索引。正文还没抽取好的，上一个版本的片段也删掉；抽取好以后会再来一次。
 func (s *Indexer) kbEntries(ctx context.Context, b *batch) entryWriter {
 	texts := &textCache{texts: s.texts}
-	return entryWriter{KindKB, func(r db.EntriesToIndexRow, owners []int) error {
+	return entryWriter{kind: KindKB, file: func(r db.EntriesToIndexRow, owners []int) (int64, error) {
 		d := document{family: kb, id: entryKey(r.ID)}
-		if _, ok := b.at[d.key()]; !ok {
-			var job *db.SaveIndexJobParams
-			var err error
-			if d, job, err = s.kbDocument(ctx, r, texts); err != nil {
-				return err
-			}
-			d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
+		if _, ok := b.at[d.key()]; ok {
+			b.add(d, owners...)
+			return 0, nil
 		}
+		d, job, err := s.kbDocument(ctx, r, texts)
+		if err != nil {
+			return 0, err
+		}
+		d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
 		b.add(d, owners...)
-		return nil
-	}, func(id int64) document {
+		if d.load == nil { // 在回收站里的、还没有正文的
+			return 0, nil
+		}
+		return r.TextSize.Int64, nil
+	}, gone: func(id int64) document {
 		return document{family: kb, id: entryKey(id), version: deleteVersion, after: func(ctx context.Context, err error) error { return s.saveKB(ctx, id, nil, err) }}
 	}}
 }
@@ -253,11 +267,11 @@ func (s *Indexer) kbDocument(ctx context.Context, r db.EntriesToIndexRow, texts 
 		return d, job, s.kbMissing(ctx, r, job)
 	}
 	d.body = obj{"entry_id": r.ID, "file_id": r.FileID.Int64, "space_id": r.SpaceID, "at": r.UpdatedAt.UnixMilli(), "name": clean(r.Name)}
-	d.load = func() (obj, int, error) {
+	d.load = func() (obj, error) {
 		t, err := texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
 		list := split(t, slices.Contains([]string{"xls", "xlsx", "et"}, file.Ext(r.Name)))
 		job.Chunks = int32(len(list)) //nolint:gosec // 不超过 chunksMax
-		return obj{"chunks": list}, len(t), err
+		return obj{"chunks": list}, err
 	}
 	return d, job, nil
 }

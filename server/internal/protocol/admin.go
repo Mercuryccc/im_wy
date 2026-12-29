@@ -276,7 +276,7 @@ type AdminLockedUserListResponse struct {
 
 // AdminUserSearchRequest 是 GET /api/v1/admin/user-search 的查询参数。
 type AdminUserSearchRequest struct {
-	// Q 是关键词：姓名、全拼、拼音首字母、工号或部门名，至少 1 个字符。
+	// Q 是关键词：姓名、全拼、拼音首字母、工号或部门名，1 到 100 字。
 	Q string `json:"q" form:"q"`
 	// Limit 是最多返回几条，默认 20，最大 50。
 	Limit int `json:"limit,omitempty" form:"limit"`

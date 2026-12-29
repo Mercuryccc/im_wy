@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,7 +24,7 @@ const (
 	scanSlots = 4     // 全部人同时最多几个扫描，每人最多一个
 	scanWait  = 2 * time.Second
 	scanTime  = 5 * time.Second
-	aliveFor  = 5 * time.Second // Elasticsearch 能不能用，按这段时间里最近一次查询的结果
+	aliveFor  = 5 * time.Second // 消息索引能不能用，按这段时间里最近一次查它的结果
 )
 
 // scans 是正在进行的扫描。
@@ -71,7 +70,7 @@ func (s *Service) fallback(ctx context.Context, userID, convID, joined, senderID
 	defer leave()
 	limited, cancel := context.WithTimeout(ctx, s.scanTime)
 	defer cancel()
-	resp, err := s.scan(limited, convID, joined, senderID, before, c, digest)
+	resp, err := s.scan(limited, userID, convID, joined, senderID, before, c, digest)
 	if err != nil && limited.Err() != nil && ctx.Err() == nil {
 		return nil, tooBroad(suggest)
 	}
@@ -79,7 +78,7 @@ func (s *Service) fallback(ctx context.Context, userID, convID, joined, senderID
 }
 
 // scan 在会话最近 1 万条、序号大于 joined 的消息里按字面找，只按时间倒序。before 不为 0 时从这个序号之前接着翻。
-func (s *Service) scan(ctx context.Context, convID, joined, senderID, before int64, c condition, digest string) (*protocol.SearchMessagesResponse, error) {
+func (s *Service) scan(ctx context.Context, userID, convID, joined, senderID, before int64, c condition, digest string) (*protocol.SearchMessagesResponse, error) {
 	resp := &protocol.SearchMessagesResponse{Items: []protocol.SearchMessageHit{}, Degraded: true}
 	words := strings.Fields(strings.ToLower(c.q))
 	match := func(m db.ScanMessagesRow) bool {
@@ -126,19 +125,21 @@ func (s *Service) scan(ctx context.Context, convID, joined, senderID, before int
 	if more {
 		resp.NextCursor = cursor{Digest: digest, Seq: last}.encode()
 	}
-	found, err := s.store.MessagesByIDs(ctx, convID, ids)
+	msgs, err := s.store.SearchableMessages(ctx, userID, ids)
 	if err != nil {
 		return nil, err
 	}
-	found = slices.DeleteFunc(found, func(m im.Message) bool { return m.RecalledAt != nil }) // 刚撤回的
-	slices.Reverse(found)
-	for _, m := range found {
-		resp.Items = append(resp.Items, protocol.SearchMessageHit{Highlight: marks[m.ID]})
+	var found []im.Message
+	for _, id := range ids {
+		if m, ok := msgs[id]; ok { // 没有的是刚撤回的
+			found = append(found, m)
+			resp.Items = append(resp.Items, protocol.SearchMessageHit{Highlight: marks[id]})
+		}
 	}
 	return resp, s.show(ctx, resp.Items, found)
 }
 
-// saw 记下一次查询以后 Elasticsearch 能不能用；别的错误（对方断开、游标不对）看不出来。
+// saw 记下一次查询以后消息索引能不能用；别的错误（对方断开、游标不对）看不出来。
 func (s *Service) saw(err error) {
 	down := errors.Is(err, es.ErrUnavailable) || errors.Is(err, errNoReply)
 	if err != nil && !down && !errors.Is(err, errTooBroad) {
@@ -149,7 +150,7 @@ func (s *Service) saw(err error) {
 	s.up, s.sawAt = !down, time.Now()
 }
 
-// alive 判断 Elasticsearch 现在能不能用，最近没有查过时查一次 r 的首页。
+// alive 判断消息索引现在能不能用，最近没有查过时查一次 r 的首页。
 func (s *Service) alive(ctx context.Context, r request) bool {
 	s.mu.Lock()
 	up, at := s.up, s.sawAt

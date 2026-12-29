@@ -68,7 +68,7 @@ type SearchMessagesResponse struct {
 
 // SearchMessageHit 是一条命中的消息。
 type SearchMessageHit struct {
-	// Message 是消息，结构见 docs/api/messages.md。
+	// Message 是消息，结构见 docs/api/messages.md。文字（text）的 content 是完整的，别的类型和 Conv.LastMsg 一样只带摘要，不能当作消息存下来。
 	Message Message `json:"message"`
 	// Highlight 是命中片段，命中处用 SearchHighlightStart、SearchHighlightEnd 标出。
 	Highlight string `json:"highlight"`

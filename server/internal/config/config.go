@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,6 +80,9 @@ type Config struct {
 	// DataDir 是数据目录（技术设计「加密存储」）：keys/kek 主密钥、tmp/ 上传中的块、blobs/ 加密后的文件；
 	// 环境变量 IM_DATA_DIR，默认 /data。im-server 和 im-worker 用同一个目录；主密钥由 imctl install 生成，不存在时拒绝启动。
 	DataDir string
+	// WorkerMemory 是 im-worker 的内存软上限，字节，环境变量 IM_WORKER_MEMORY_MB（只写数字，单位 MB），默认 4096：接近它时多回收，
+	// 不是硬限制。解大图、转文件用掉的内存回收得慢，不设会越占越多。容器的内存上限要比它多留出抽 PDF 正文的子进程用的（最多两个，每个约 1.5 GB）。
+	WorkerMemory int64
 }
 
 // FromEnv 读取环境变量，未设置的项用默认值。
@@ -88,6 +92,14 @@ func FromEnv() (Config, error) {
 		ShutdownTimeout: 15 * time.Second,
 		DataDir:         "/data",
 		ESUser:          "elastic",
+		WorkerMemory:    4096 << 20,
+	}
+	if v := os.Getenv("IM_WORKER_MEMORY_MB"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 32)
+		if err != nil || n < 512 {
+			return Config{}, fmt.Errorf("IM_WORKER_MEMORY_MB 只写数字，单位 MB，不小于 512，当前为 %q", v)
+		}
+		c.WorkerMemory = n << 20
 	}
 	if v := os.Getenv("IM_HTTP_ADDR"); v != "" {
 		c.HTTPAddr = v

@@ -33,7 +33,7 @@ type Service struct {
 	scanTime time.Duration // 一次扫描最多这么久
 
 	mu    sync.Mutex
-	up    bool // Elasticsearch 最近一次查询时能不能用
+	up    bool // 最近一次查消息索引时能不能用
 	sawAt time.Time
 }
 
@@ -70,8 +70,9 @@ func (s *Service) query(ctx context.Context, r request, suggest ...string) (page
 	var p page
 	err := es.ErrUnavailable
 	if s.x != nil {
-		p, err = s.x.search(ctx, r)
-		s.saw(err)
+		if p, err = s.x.search(ctx, r); r.family == messages { // 别的索引好不好，说明不了消息索引
+			s.saw(err)
+		}
 	}
 	switch {
 	case errors.Is(err, errTooBroad), errors.Is(err, errNoReply):
@@ -199,10 +200,13 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 	return resp, s.show(ctx, resp.Items, found)
 }
 
-// show 把 items 的消息填成 msgs，两个一一对应。
+// show 把 items 的消息填成 msgs，两个一一对应。文字给全文，别的只给显示摘要要用的：一条可以有几百 KB。
 func (s *Service) show(ctx context.Context, items []protocol.SearchMessageHit, msgs []im.Message) error {
 	views, err := s.store.Views(ctx, msgs...)
 	for i, v := range views {
+		if v.Kind != protocol.MsgKindText {
+			v = *protocol.LastMsgOf(v)
+		}
 		items[i].Message = v
 	}
 	return err

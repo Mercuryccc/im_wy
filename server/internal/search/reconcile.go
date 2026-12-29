@@ -58,7 +58,7 @@ const deleteVersion = 1 << 62
 func needsReindex(gap, total int64) bool { return gap > repairAlways && tooMany(gap, total) }
 
 // drained 等建索引队列里的任务做完，做完了返回 true，等了 drainMax 还没做完返回 false。平时队列是空的；Elasticsearch
-// 停过以后可能积压很久以前的消息，它们会自己补上，不能算成缺失。every 是隔多久看一次。im-worker 要停时不等了，下次启动后再对。
+// 停过以后可能积压很久以前的消息，它们会自己补上，不能算成缺失；分段做的大目录，正在写的和剩下的也都算没做完。every 是隔多久看一次。im-worker 要停时不等了，下次启动后再对。
 func (s *Indexer) drained(ctx context.Context, every time.Duration) (bool, error) {
 	if s.Backlog == nil {
 		return true, nil
@@ -372,10 +372,11 @@ func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map
 		return s.repairEntries(ctx, b, entries, s.kbEntries(ctx, b))
 	case files:
 		msgs, entries := splitKeys(keys)
-		if err := s.loadFiles(ctx, b, byKey, msgs); err != nil || len(entries) == 0 {
+		texts := &textCache{texts: s.texts}
+		if err := s.msgFiles(ctx, b, byKey, msgs, texts); err != nil || len(entries) == 0 {
 			return err
 		}
-		return s.repairEntries(ctx, b, entries, fileEntries(b, &textCache{texts: s.texts}))
+		return s.repairEntries(ctx, b, entries, fileEntries(b, texts))
 	case notices:
 		ids := make([]int64, len(keys))
 		for i, k := range keys {

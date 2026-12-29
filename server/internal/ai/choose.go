@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"im/server/internal/db"
+	"im/server/internal/hanzi"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -206,9 +207,9 @@ func (c *catalog) addWords(words []string) {
 	}
 }
 
-// foldWord 把词和内容换成便于比较的样子，两头的空白去掉；narrow 里分开的横线和破折号、句号和点在这里算一样。
+// foldWord 把词和内容换成便于比较的样子，两头的空白去掉，部首编码的字换成正常汉字；narrow 里分开的横线和破折号、句号和点在这里算一样。
 func foldWord(s string) string {
-	plain, _ := narrow(s)
+	plain, _ := narrow(hanzi.Unradical(s))
 	return strings.TrimSpace(strings.NewReplacer("\x01", "-", "。", ".").Replace(strings.ToLower(string(plain))))
 }
 
@@ -219,8 +220,9 @@ const (
 )
 
 // tight 去掉两个汉字之间连续不超过 gapMax 个的 gaps，内容是 foldWord 换过的。逗号、顿号、句号隔开的不去；不在两个汉字之间的不动。
+// 群消息的材料里每个换行后面都加了竖线和空格（marks），先去掉，不算进间隔。
 func tight(s string) string {
-	in := []rune(s)
+	in := []rune(strings.ReplaceAll(s, "\n| ", "\n"))
 	out := make([]rune, 0, len(in))
 	for i := 0; i < len(in); i++ {
 		out = append(out, in[i])

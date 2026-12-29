@@ -35,10 +35,13 @@ func (q *quota) used() bool { return q.files <= 0 || q.bytes <= 0 }
 
 func (q *quota) take(size int64) { q.files, q.bytes = q.files-1, q.bytes-size }
 
-// split 把额度平分给 n 份工作，前面没用完的留给后面。每一份至少能做一个文件，所以都在往前走，大的挡不住小的。
-func (q quota) split(n int, do func(i int, left *quota) error) error {
+// split 把额度平分给 n 份工作，前面没用完的留给后面，大的挡不住小的。每一份至少能做 least 个文件；是 0 时，用完以后的分不到。
+func (q quota) split(n, least int, do func(i int, left *quota) error) error {
 	for i := range n {
-		share := quota{max(1, q.files/(n-i)), max(1, q.bytes/int64(n-i))}
+		share := quota{least, int64(least)}
+		if !q.used() {
+			share = quota{(q.files-1)/(n-i) + 1, (q.bytes-1)/int64(n-i) + 1}
+		}
 		left := share
 		if err := do(i, &left); err != nil {
 			return err
@@ -81,6 +84,8 @@ type batch struct {
 	at    map[string]int // 文档在 docs 里的位置
 	rest  []rest
 	cut   map[int]bool // 只做了一段的任务
+	many  map[int]bool // 点名了几个文件、各补各的正文的任务
+	texts bool         // 是正文队列的
 }
 
 // rest 是没做完、要重新排队的一段，属于 owners 这些任务。
@@ -88,12 +93,13 @@ type rest struct {
 	kind    task.Kind
 	payload any
 	owners  []int
+	always  bool // 任务失败、还会再来，也照样排
 }
 
 func (d document) key() string { return d.family.name + " " + d.id }
 
-// add 加一份文档。已经有了的只记下任务，版本更大时换成新的。
-func (b *batch) add(d document, owners ...int) {
+// add 加一份文档，返回是不是新加的。已经有了的只记下任务，版本更大时换成新的。
+func (b *batch) add(d document, owners ...int) bool {
 	i, ok := b.at[d.key()]
 	if !ok {
 		if b.at == nil {
@@ -101,12 +107,13 @@ func (b *batch) add(d document, owners ...int) {
 		}
 		b.at[d.key()] = len(b.docs)
 		b.docs, b.owner = append(b.docs, d), append(b.owner, owners)
-		return
+		return true
 	}
 	if d.version > b.docs[i].version {
 		b.docs[i] = d
 	}
 	b.owner[i] = merge(b.owner[i], owners)
+	return false
 }
 
 func merge(a, b []int) []int {
@@ -122,21 +129,29 @@ func (b *batch) later(kind task.Kind, payload any, owners []int) {
 	for _, o := range owners {
 		b.cut[o] = true
 	}
-	b.rest = append(b.rest, rest{kind, payload, owners})
+	b.rest = append(b.rest, rest{kind: kind, payload: payload, owners: owners})
 }
 
-// settle 把写每份文档的结果记给它的任务。只做了一段的任务不因为里面的文件重来（那样剩下的又要排一遍），写不进去的文件自己排一个任务重试。
+// settle 把写每份文档的结果记给它的任务。只做了一段的任务不因为里面的文件重来（那样剩下的又要排一遍），写不进去的文件自己排一个任务重试；
+// 补正文的任务点名了几个不相干的文件，也只重试写不进去的，全都写不进去才算它失败。
 func (b *batch) settle(errs []error) {
-	again := map[*family]*rest{}
-	ids := map[*family][]int64{}
+	fine := map[int]bool{}
+	for i, err := range errs {
+		if err == nil {
+			for _, o := range b.owner[i] {
+				fine[o] = true
+			}
+		}
+	}
+	var again [2]names // 文件搜索的、知识库的
+	var owners [2][]int
 	for i, err := range errs {
 		if err == nil {
 			continue
 		}
-		key, entry := strings.CutPrefix(b.docs[i].id, entryPrefix)
 		var handed []int
 		for _, o := range b.owner[i] {
-			if entry && b.cut[o] {
+			if b.cut[o] || b.many[o] && fine[o] {
 				handed = append(handed, o)
 				continue
 			}
@@ -145,22 +160,61 @@ func (b *batch) settle(errs []error) {
 		if len(handed) == 0 {
 			continue
 		}
-		f := b.docs[i].family
-		if again[f] == nil {
-			again[f] = &rest{}
+		k := 0
+		if b.docs[i].family == kb {
+			k = 1
 		}
-		again[f].owners = merge(again[f].owners, handed)
-		id, _ := strconv.ParseInt(key, 10, 64)
-		ids[f] = append(ids[f], id)
+		again[k].add(b.docs[i].id)
+		owners[k] = merge(owners[k], handed)
 	}
-	for f, r := range again {
-		kind := KindEntry
-		if f == kb {
-			kind = KindKB
+	if b.texts {
+		b.fill(again[0], owners[0])
+		return
+	}
+	for k, kind := range []task.Kind{KindEntry, KindKB} { // 分段的都是文件库的目录
+		for part := range slices.Chunk(again[k].entries, entryBatch) {
+			b.later(kind, entryJob{Entries: part}, owners[k])
 		}
-		for part := range slices.Chunk(ids[f], entryBatch) {
-			b.later(kind, entryJob{Entries: part}, r.owners)
+	}
+}
+
+// names 是文件索引里的一些文档：聊天的文件记录 ID，和文件库的目录项 ID。
+type names struct{ files, entries []int64 }
+
+func (n *names) add(doc string) {
+	key, entry := strings.CutPrefix(doc, entryPrefix)
+	id, _ := strconv.ParseInt(key, 10, 64)
+	if entry {
+		n.entries = append(n.entries, id)
+		return
+	}
+	n.files = append(n.files, id)
+}
+
+// fill 排好补这些文件正文的任务。
+func (b *batch) fill(n names, owners []int) {
+	for part := range slices.Chunk(n.files, entryBatch) {
+		b.later(KindFile, fileJob{Files: part}, owners)
+	}
+	for part := range slices.Chunk(n.entries, entryBatch) {
+		b.later(KindFile, fileJob{Entries: part}, owners)
+	}
+}
+
+// fillBare 给写好了、但这次没带正文的文件排补正文的任务。同一个任务里别的文件没写进去也照排：它要是一直写不进去，不能连累这些。
+func (b *batch) fillBare(errs []error) {
+	var n names
+	var owners []int
+	for i, d := range b.docs {
+		if d.bare && errs[i] == nil {
+			n.add(d.id)
+			owners = append(owners, b.owner[i]...)
 		}
+	}
+	from := len(b.rest)
+	b.fill(n, merge(owners, nil))
+	for i := range b.rest[from:] {
+		b.rest[from+i].always = true
 	}
 }
 
@@ -182,8 +236,9 @@ func (s *Indexer) finish(ctx context.Context, b *batch) ([]error, error) {
 		return nil, err
 	}
 	b.settle(errs)
+	b.fillBare(errs)
 	for _, r := range b.rest { // 写好这一段以后才排，不然每重试一次就多排一个
-		if !slices.ContainsFunc(r.owners, func(o int) bool { return b.errs[o] == nil }) {
+		if !r.always && !slices.ContainsFunc(r.owners, func(o int) bool { return b.errs[o] == nil }) {
 			continue // 任务还会再来
 		}
 		if _, err := task.EnqueueTo(ctx, s.q, r.kind, r.payload, time.Now()); err != nil {
@@ -221,8 +276,23 @@ func (n *need) add(i int, ids []int64, after int64) {
 // entryWriter 说明文件库的文件在一类索引里怎么写。
 type entryWriter struct {
 	kind task.Kind
-	file func(r db.EntriesToIndexRow, owners []int) error
-	gone func(id int64) document // 已经彻底删除的
+	file func(r db.EntriesToIndexRow, owners []int) (size int64, err error) // size 是要写多少字节正文
+	gone func(id int64) document                                            // 已经彻底删除的
+
+	missing bool // 目录里只做还没有知识库状态的文件
+}
+
+// under 取目录下各级的文件，w.missing 时只要还没有知识库状态的。
+func (s *Indexer) under(ctx context.Context, p db.EntriesUnderParams, w entryWriter) ([]db.EntriesUnderRow, error) {
+	if !w.missing {
+		return s.q.EntriesUnder(ctx, p)
+	}
+	rows, err := s.q.EntriesUnindexed(ctx, db.EntriesUnindexedParams(p))
+	out := make([]db.EntriesUnderRow, len(rows))
+	for i, r := range rows {
+		out[i] = db.EntriesUnderRow(r)
+	}
+	return out, err
 }
 
 // addEntries 加上这些目录项里的文件，含目录下各级的。直接点名的文件和目录各有一份额度；只带一个文件的任务总是当批做完。
@@ -244,10 +314,11 @@ func (s *Indexer) addEntries(ctx context.Context, b *batch, n *need, q quota, w 
 			case left.used() && !n.alone[r.ID]:
 				wait = append(wait, r.ID)
 			default:
-				left.take(r.TextSize.Int64)
-				if err := w.file(r, n.owners[r.ID]); err != nil {
+				size, err := w.file(r, n.owners[r.ID])
+				if err != nil {
 					return err
 				}
+				left.take(size)
 			}
 		}
 		for _, id := range ids {
@@ -263,16 +334,21 @@ func (s *Indexer) addEntries(ctx context.Context, b *batch, n *need, q quota, w 
 		}
 		b.later(w.kind, entryJob{Entries: ids}, owners)
 	}
-	return q.split(len(dirs), func(i int, left *quota) error {
+	return q.split(len(dirs), 1, func(i int, left *quota) error {
 		dir := dirs[i]
 		owners, under := n.owners[dir.ID], space.ChildPath(dir.Path, dir.ID)+"%"
 		after, done, err := pages(n.after[dir.ID], left, func(after int64) ([]db.EntriesUnderRow, error) {
-			return s.q.EntriesUnder(ctx, db.EntriesUnderParams{SpaceID: dir.SpaceID, Under: under, AfterID: after, Limit: filePage})
+			return s.under(ctx, db.EntriesUnderParams{SpaceID: dir.SpaceID, Under: under, AfterID: after, Limit: filePage}, w)
 		}, func(r db.EntriesUnderRow) (int64, int64, error) {
-			return r.ID, r.TextSize.Int64, w.file(db.EntriesToIndexRow(r), owners)
+			size, err := w.file(db.EntriesToIndexRow(r), owners)
+			return r.ID, size, err
 		})
 		if err == nil && !done {
-			b.later(w.kind, entryJob{Entries: []int64{dir.ID}, After: after}, owners)
+			var next any = entryJob{Entries: []int64{dir.ID}, After: after}
+			if w.missing {
+				next = kbJob{Entries: []int64{dir.ID}, After: after, Missing: true}
+			}
+			b.later(w.kind, next, owners)
 		}
 		return err
 	})
@@ -283,6 +359,7 @@ func (s *Indexer) entriesOfBlob(ctx context.Context, blob []byte, after int64, l
 	return pages(after, left, func(after int64) ([]db.EntriesByBlobRow, error) {
 		return s.q.EntriesByBlob(ctx, db.EntriesByBlobParams{BlobID: blob, AfterID: after, Limit: filePage})
 	}, func(r db.EntriesByBlobRow) (int64, int64, error) {
-		return r.ID, r.TextSize.Int64, w.file(db.EntriesToIndexRow(r), []int{owner})
+		size, err := w.file(db.EntriesToIndexRow(r), []int{owner})
+		return r.ID, size, err
 	})
 }

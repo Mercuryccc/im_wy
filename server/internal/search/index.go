@@ -3,12 +3,15 @@
 package search
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -163,8 +166,10 @@ type document struct {
 	id      string
 	version int64
 	body    any // nil 表示删除
-	// load 在写之前才调用，返回要补进 body（此时是 obj）的内容和它的字节数，写完就不再占着内存；可空。
-	load func() (obj, int, error)
+	// load 在写之前才调用，返回要补进 body（此时是 obj）的内容，写完就不再占着内存；可空。
+	load func() (obj, error)
+	// bare 表示文件有正文，但这次没带，写好以后要补（见 batch.fillBare）。
+	bare bool
 	// after 在写完以后调用，err 是写这份文档的结果；它返回的错误也算这份文档的。可空。
 	after func(ctx context.Context, err error) error
 }
@@ -196,14 +201,14 @@ func (x *Index) bulk(ctx context.Context, docs []document, targets func(context.
 	errs := make([]error, len(docs))
 	var ops []es.Op
 	var owner []int // ops[i] 属于第几份文档
-	var size int    // ops 里正文的字节数
+	var size int    // ops 编码后的字节数
 	done := func(i int, err error) {
 		if errs[i] = err; docs[i].after != nil {
 			errs[i] = errors.Join(err, docs[i].after(ctx, err))
 		}
 	}
 	flush := func() error {
-		res, err := x.es.Bulk(ctx, ops)
+		res, err := x.send(ctx, ops, owner)
 		for i := 0; i < len(res); { // 同一份文档写进几个索引的，是挨着的
 			n := i + 1
 			for n < len(res) && owner[n] == owner[i] {
@@ -220,16 +225,14 @@ func (x *Index) bulk(ctx context.Context, docs []document, targets func(context.
 		if err != nil {
 			return nil, err
 		}
-		body := d.body
-		if d.load != nil {
-			more, n, err := d.load()
+		var body any // 先编码好：同样长的文字，编码后可以差到 6 倍
+		if d.body != nil {
+			raw, err := d.encode()
 			if err != nil {
 				done(i, err)
 				continue
 			}
-			full := maps.Clone(d.body.(obj))
-			maps.Copy(full, more)
-			body, size = full, size+n*len(names)
+			body, size = raw, size+len(raw)*len(names)
 		}
 		for _, name := range names {
 			ops = append(ops, es.Op{Index: name, ID: d.id, Version: d.version, Doc: body})
@@ -242,6 +245,45 @@ func (x *Index) bulk(ctx context.Context, docs []document, targets func(context.
 		}
 	}
 	return errs, flush()
+}
+
+// encode 是写给 Elasticsearch 的 JSON。
+func (d document) encode() (json.RawMessage, error) {
+	body := d.body
+	if d.load != nil {
+		more, err := d.load()
+		if err != nil {
+			return nil, err
+		}
+		full := maps.Clone(d.body.(obj))
+		maps.Copy(full, more)
+		body = full
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(body)
+	return bytes.TrimSpace(buf.Bytes()), err
+}
+
+// send 写一批，owner[i] 是 ops[i] 属于第几份文档，从小到大。Elasticsearch 嫌请求太大时对半拆开再写，同一份文档写进几个索引的不拆开；
+// 只有一份仍然太大的，只算这一份失败。
+func (x *Index) send(ctx context.Context, ops []es.Op, owner []int) ([]error, error) {
+	res, err := x.es.Bulk(ctx, ops)
+	if !es.IsStatus(err, http.StatusRequestEntityTooLarge) {
+		return res, err
+	}
+	first, last := owner[0], owner[len(owner)-1]
+	if first == last {
+		return slices.Repeat([]error{fmt.Errorf("文档 %s 太大：%w", ops[0].ID, err)}, len(ops)), nil
+	}
+	mid, _ := slices.BinarySearch(owner, max(owner[len(owner)/2], first+1))
+	a, err := x.send(ctx, ops[:mid], owner[:mid])
+	if err != nil {
+		return nil, err
+	}
+	b, err := x.send(ctx, ops[mid:], owner[mid:])
+	return append(a, b...), err
 }
 
 // targets 返回这个月份要写的索引，没有的现在建。

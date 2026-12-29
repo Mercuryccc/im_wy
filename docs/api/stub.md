@@ -319,7 +319,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/notices/{notice_id}/recipients` | 只有发布人能调；`status` 必填。`read` 按阅读时间排，`unread`、`unacked` 按主部门、姓名拼音排；`dept_id` 按主部门筛选，`dept_id=0` 是没有主部门的人（示例人员都有主部门，所以是空列表） |
 | `POST /api/v1/notices/{notice_id}/remind` | 只发给此刻未读的人：公告助手给每人发一张“提醒/warn”卡片。1 小时内再提醒返回 `rate_limited`，带 `details.last_reminded_at` 和 `Retry-After`。已撤回返回 `notice_recalled` |
 | `POST /api/v1/notices/{notice_id}/recall` | 卡片和提醒卡片一并撤回：标记 `recalled.by_kind=app`，并在应用会话里追加 `system` 撤回事件（`actor_kind=app`）；然后推 `notice_recalled` 给接收人。重复撤回返回 `notice_recalled` |
-| `GET /api/v1/search/messages` | 在本人所在会话里、序号大于 `joined_seq` 的消息中匹配，不区分大小写，空格分开的词都要出现。不返回已撤回的消息和 `system` 消息。<br>检索文本：文字正文；文件、图片的文件名；Markdown 的标题和正文；链接的标题和描述；卡片标题；聊天记录的标题和其中的文字。片段最长 100 字，围绕第一个命中。<br>`conv_id` 不是本人所在的会话返回 `not_member`。<br>示例：王强搜“评审”命中 1024 第 356 条；搜“示例消息”共 461 条，可测翻页 |
+| `GET /api/v1/search/messages` | 在本人所在会话里、序号大于 `joined_seq` 的消息中匹配，不区分大小写，空格分开的词都要出现。不返回已撤回的消息和 `system` 消息。<br>结果里除文字外只带摘要（同会话的 `last_msg`）。<br>检索文本：文字正文；文件、图片的文件名；Markdown 的标题和正文；链接的标题和描述；卡片标题；聊天记录的标题和其中的文字。片段最长 100 字，围绕第一个命中。<br>`conv_id` 不是本人所在的会话返回 `not_member`。<br>示例：王强搜“评审”命中 1024 第 356 条；搜“示例消息”共 461 条，可测翻页 |
 | `GET /api/v1/search/files` | `scope` 必填，参数与 `scope` 不匹配返回 `invalid_request`。<br>`scope=chat`：搜本人看得到的文件、图片消息里的聊天文件，匹配文件名，纯文本文件（`text/*`）还匹配内容，最多 2 个片段。示例文件 5200–5204 没有对应的消息，按文件所在会话、上传人、上传时间返回，不带 `msg_id`、`seq`。<br>`scope=space`：按文件库模块的权限搜本人能访问的文件（含共享给本人的文件夹里的），只搜当前版本、不含回收站里的；匹配规则同上；带 `space_id`、`entry_id`、`path`（如“技术方案/2026”）、`modified_by`、`modified_at`。`space_id` 是看不到的空间时返回 `not_found` |
 | `GET /api/v1/search/notices` | 搜本人收到或发布的、没撤回的公告，匹配标题和纯文本正文。`title_highlight` 是带标记的整个标题；正文最多 2 个片段 |
 | 搜索的翻页 | `sort` 支持 `time`、`relevance`；相关度就是命中次数，标题和文件名的命中算两次。`limit` 默认 50、最大 50。游标里记着上一页最后一条的排序值和查询条件的摘要，换了条件再用旧游标返回 `invalid_request`（`cursor`） |
@@ -757,7 +757,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | POST /admin/users/batch | 逐人执行，结果放在 `items[].ok`/`err`；`move_dept` 时部门不在范围内，整个请求返回 403 |
 | POST /admin/users/export | 真的 xlsx（文件名“人员-YYYYMMDD.xlsx”）；超过 5000 人返回 400 |
 | GET /admin/locked-users | 根据登录接口的输错计数生成列表 |
-| GET /admin/user-search | 按姓名、拼音、首字母、工号、部门名匹配，按相关度排序，默认 20 条，最多 50 条 |
+| GET /admin/user-search | 关键词最多 100 字。按姓名、拼音、首字母、工号、部门名匹配，按相关度排序，默认 20 条，最多 50 条 |
 | GET /admin/roles | 系统管理员在前，部门管理员在后 |
 | PUT /admin/users/{user_id}/roles | 整体替换；校验 `invalid_role`、`dept_required`、`dept_not_found`、`not_direct_member`、`account_disabled`；撤销系统管理员角色时依次检查内置、最后一名、本人；部门群里的群管理员身份随之调整 |
 | GET /admin/depts | 平铺返回；部门管理员拿到范围内的部门，所管部门的上级只给 id、parent_id、name、sort |

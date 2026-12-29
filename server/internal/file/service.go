@@ -35,7 +35,7 @@ type Notices interface {
 	CheckUpload(ctx context.Context, userID int64) error
 }
 
-// Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频；KV 不填时不能签发下载票据、操作日志不合并；
+// Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频；KV 不填时不能签发下载票据、操作日志不合并、不记 Office 转换用掉的时间；
 // Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB      *sql.DB
@@ -71,7 +71,9 @@ type Service struct {
 	office  Converter
 	// officeSlot 让快慢两条队列的 Office 转换一次只做一个，见 office.go。
 	officeSlot chan struct{}
-	now        func() time.Time
+	// thumbSlot 让占内存多的图一次只解一张，见 thumb.go。
+	thumbSlot chan struct{}
+	now       func() time.Time
 
 	settings settings.Messages
 
@@ -85,7 +87,7 @@ type Service struct {
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor, pusher: cfg.Pusher,
 		onText: cfg.OnText, office: cfg.Office, now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout, thumbLimit: thumbDecode,
-		officeSlot: make(chan struct{}, 1)}
+		officeSlot: make(chan struct{}, 1), thumbSlot: make(chan struct{}, 1)}
 	if s.settings = cfg.Settings; s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())
 	}

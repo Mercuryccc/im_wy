@@ -486,7 +486,7 @@ export interface AdminLockedUserListResponse {
  */
 export interface AdminUserSearchRequest {
   /**
-   * Q 是关键词：姓名、全拼、拼音首字母、工号或部门名，至少 1 个字符。
+   * Q 是关键词：姓名、全拼、拼音首字母、工号或部门名，1 到 100 字。
    */
   q: string;
   /**
@@ -7064,7 +7064,7 @@ export interface MonitorSearch {
    */
   doc_count: number /* int64 */;
   /**
-   * LagSeconds 是索引延迟：最早一条还没写进索引的变更距今的秒数，没有积压为 0。
+   * LagSeconds 是索引延迟：最早一条还没写进索引的变更（含文件的正文）距今的秒数，没有积压为 0。
    */
   lag_seconds: number /* int64 */;
 }
@@ -11633,7 +11633,7 @@ export interface SearchMessagesResponse {
  */
 export interface SearchMessageHit {
   /**
-   * Message 是消息，结构见 docs/api/messages.md。
+   * Message 是消息，结构见 docs/api/messages.md。文字（text）的 content 是完整的，别的类型和 Conv.LastMsg 一样只带摘要，不能当作消息存下来。
    */
   message: Message;
   /**

@@ -80,15 +80,16 @@ func TestEntryDocuments(t *testing.T) {
 	}
 	e.in = NewIndexer(e.conn, nil, file.New(file.Config{DB: e.conn, Disk: e.disk}), nil, nil)
 	dir, a, b, c := e.tree(t)
-	bySetText := e.tasks(t)
-	// docs 是这些任务读出来的文档：“文档 ID 版本”，正文真的能读出来。
+	bySetText := e.take(t, QueueText)
+	// docs 是这些任务读出来的文档：“文档 ID 版本”，正文真的能读出来；只知道有正文、没带上的标“缺正文”。
 	docs := func(tasks []*task.Task) (out []string, first document) {
 		t.Helper()
 		bt := &batch{tasks: tasks, errs: make([]error, len(tasks))}
-		if err := e.in.loadFiles(ctx, bt, nil, nil); err != nil {
-			t.Fatal(err)
+		load := e.in.loadEntries
+		if tasks[0].Kind == KindFile.Name {
+			load, bt.many = e.in.loadTexts, map[int]bool{}
 		}
-		if err := e.in.loadEntries(ctx, bt); err != nil {
+		if err := load(ctx, bt); err != nil {
 			t.Fatal(err)
 		}
 		for i, d := range bt.docs {
@@ -100,8 +101,11 @@ func TestEntryDocuments(t *testing.T) {
 				s = d.id + " 删除"
 			}
 			if d.load != nil {
-				more, _, err := d.load()
+				more, err := d.load()
 				s += fmt.Sprint(" ", more["text"], err)
+			}
+			if d.bare {
+				s += " 缺正文"
 			}
 			out = append(out, s)
 		}
@@ -118,32 +122,40 @@ func TestEntryDocuments(t *testing.T) {
 		return first
 	}
 	withText := func(id, version int64) string { return fmt.Sprintf("space-%d %d 锅炉房巡检<nil>", id, version) }
+	bare := func(id, version int64) string { return fmt.Sprintf("space-%d %d 缺正文", id, version) }
+	named := func(ids ...int64) []*task.Task {
+		p, _ := json.Marshal(fileJob{Entries: ids})
+		return []*task.Task{{Kind: KindFile.Name, Payload: p}}
+	}
 	want("正文抽取好了", bySetText, withText(a, 2), withText(c, 2))
+	want("补这几个的正文", named(a, b, 1<<40), withText(a, 2), fmt.Sprintf("space-%d 1", b))
 
 	e.entriesChanged(t, a)
 	tasks := e.tasks(t)
 	if s := KindEntry.Summary(tasks[0].Payload); s != fmt.Sprintf("目录项 %d", a) {
 		t.Errorf("任务说明 = %q", s)
 	}
-	doc := want("一个文件", tasks, withText(a, 2)).body.(obj)
+	doc := want("一个文件", tasks, bare(a, 1)).body.(obj)
 	if doc["name"] != "a.txt" || doc["scope"] != "space" || doc["space_id"] != int64(7) || doc["recalled"] != false || len(doc["dirs"].([]int64)) != 2 ||
 		doc["dirs"].([]int64)[0] != dir || doc["text"] != nil {
 		t.Errorf("文档 = %v", doc)
 	}
-	if err := DirMoved(ctx, db.New(e.conn), dir); err != nil { // 移动目录：只更新搜索索引，知识库里没有位置
+	if err := DirMoved(ctx, db.New(e.conn), dir); err != nil { // 移动目录：更新搜索索引，知识库里没有位置，只补没有状态的
 		t.Fatal(err)
 	}
 	var moved string
-	if err := e.conn.QueryRow("SELECT CONCAT_WS(' ', kind, payload) FROM outbox ORDER BY id DESC LIMIT 1").Scan(&moved); err != nil || moved != fmt.Sprintf(`search.index_entry {"entries": [%d]}`, dir) {
+	if err := e.conn.QueryRow("SELECT GROUP_CONCAT(kind, ' ', payload ORDER BY id SEPARATOR '；') FROM outbox").Scan(&moved); err != nil ||
+		moved != fmt.Sprintf(`search.index_entry {"entries": [%d]}；ai.kb_index {"entries": [%d], "missing": true}`, dir, dir) {
 		t.Errorf("移动目录安排的任务 = %s，%v", moved, err)
 	}
 	e.tasks(t)
 	// 目录：更新下面各级的文件；修订号变了，版本更大
 	e.exec(t, "UPDATE space_entries SET trash_id = ?, rev = 3 WHERE id IN (?, ?)", dir, a, b)
 	e.entriesChanged(t, dir)
-	if d := want("目录", e.tasks(t), withText(a, 8), fmt.Sprintf("space-%d 7", b)); d.body.(obj)["recalled"] != true {
+	if d := want("目录", e.tasks(t), bare(a, 7), fmt.Sprintf("space-%d 7", b)); d.body.(obj)["recalled"] != true {
 		t.Errorf("回收站里的文档 = %v", d.body)
 	}
+	want("补目录里的", named(a), withText(a, 8))
 
 	to := noticeT0
 	days, err := e.in.wantDays(ctx, files, time.Time{}, to)
@@ -168,10 +180,10 @@ func TestEntryDocuments(t *testing.T) {
 	// 彻底删除以后
 	e.exec(t, "DELETE FROM space_entries WHERE id = ?", a)
 	e.entriesChanged(t, a, c)
-	want("彻底删除的", e.tasks(t), fmt.Sprintf("space-%d 删除", a), withText(c, 2))
+	want("彻底删除的", e.tasks(t), fmt.Sprintf("space-%d 删除", a), bare(c, 1))
 	fixed := &batch{}
 	if err := e.in.loadBroken(ctx, files, fixed, map[string][]int{}, [][]byte{[]byte(entryKey(a)), []byte(entryKey(c))}); err != nil || len(fixed.docs) != 2 ||
-		fixed.docs[0].id != entryKey(c) || fixed.docs[1].body != nil {
+		fixed.docs[0].id != entryKey(c) || fixed.docs[0].load == nil || fixed.docs[1].body != nil {
 		t.Errorf("补写 = %v，%v", fixed.docs, err)
 	}
 

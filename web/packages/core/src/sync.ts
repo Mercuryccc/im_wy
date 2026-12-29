@@ -102,6 +102,8 @@ export interface DirectSender {
   moved?(from: string, msg: StoredMessage): void
   /** 收到过的一条直连消息由发送者换了编号存档：old 已经去掉，以后是 msg。 */
   merged?(old: StoredMessage, msg: StoredMessage): void
+  /** 服务端来的一条直连消息，本机第一次有了序号。 */
+  stored?(): void
 }
 
 /** 本地数据变了以后往外发的两种通知。 */
@@ -455,6 +457,7 @@ export class SyncEngine {
     this.recalledAhead.clear()
     this.received = undefined
     this.adopted.clear()
+    this.replaced.clear()
     this.renumbered = undefined
     this.profiledTo.clear()
     this.settingsHere.clear()
@@ -866,6 +869,13 @@ export class SyncEngine {
   private received?: Promise<Map<number, Map<string, ReceivedKey>>>
   /** 并过去了的，“会话:新的编号”：并的途中两条都查不到。 */
   private readonly adopted = new Set<string>()
+  /** 别人发来的、编号被占用的，发送者换成了哪一个：“会话:原来的编号” → 新的编号。 */
+  private readonly replaced = new Map<string, string>()
+
+  /** 别人发来的一条编号被占用，发送者换了编号、已经存档的话，现在的编号。 */
+  replacedBy(convId: number, msgId: string): string | undefined {
+    return this.replaced.get(`${convId}:${msgId}`)
+  }
 
   private receivedAll(): Promise<Map<number, Map<string, ReceivedKey>>> {
     if (this.received) return this.received
@@ -945,6 +955,8 @@ export class SyncEngine {
   private async dropTwin(old: StoredMessage, msg: StoredMessage, out: Notify): Promise<void> {
     const gen = this.gen
     this.adopted.add(`${msg.conv_id}:${msg.id}`)
+    // 撤回了的没有内容可比：时间也不完全一样的可能是另一条，引用不能跟过去
+    if (!msg.recalled || sentHlc(old) === msg.hlc) for (const id of [old.id, old.p2p?.was]) if (id) this.replaced.set(`${old.conv_id}:${id}`, msg.id)
     await this.store.removeMessage(old.conv_id, old.id)
     await this.noteReceived(old.conv_id, old.id)
     if (gen !== this.gen) return
@@ -1384,6 +1396,7 @@ export class SyncEngine {
     msg = this.merged(known, msg)
     await this.store.putMessage(msg)
     if (msg.seq !== undefined && known?.id === msg.id && (known.p2p?.saving || known.p2p?.stale)) this.direct?.archived?.(known)
+    if (msg.seq !== undefined && msg.origin === 'p2p' && known?.seq === undefined) this.direct?.stored?.()
     this.hlc.observe(msg.hlc)
     await this.setMissing(msg.id, lacksFile(msg) ? { convId: msg.conv_id, seq: msg.seq! } : undefined)
     if (msg.seq !== undefined) {

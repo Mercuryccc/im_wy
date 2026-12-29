@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,6 +213,8 @@ func TestUserSearch(t *testing.T) {
 	e.svc.people = f
 	want(t, "没有关键词", e.call(t, root, "GET", "/user-search?q=%20&limit=51", nil, nil),
 		`400 invalid_request {"fields":{"limit":"out_of_range","q":"required"}}`)
+	want(t, "关键词 101 字", e.call(t, root, "GET", "/user-search?q="+url.QueryEscape(strings.Repeat("王", 101)), nil, nil), `400 invalid_request {"fields":{"q":"too_long"}}`)
+	want(t, "关键词 100 字", e.call(t, root, "GET", "/user-search?q="+url.QueryEscape(strings.Repeat("王", 100)), nil, nil), "200")
 	var resp protocol.AdminUserSearchResponse
 	ids := func() (out []int64) {
 		for _, h := range resp.Items {

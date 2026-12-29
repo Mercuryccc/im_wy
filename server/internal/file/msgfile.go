@@ -85,7 +85,7 @@ func (s *Service) Rename(ctx context.Context, q *db.Queries, id int64, msgID []b
 	if err := q.RenameMsgFile(ctx, db.RenameMsgFileParams{Name: name, Mime: MimeOf(name), ID: id, MsgID: sql.NullString{String: string(msgID), Valid: true}}); err != nil {
 		return err
 	}
-	return s.queueDerived(ctx, q, id, name, always(true))
+	return s.queueDerived(ctx, q, id, name, allSlow)
 }
 
 func stickerExt(ext string) bool { return slices.Contains(stickerExts, ext) }

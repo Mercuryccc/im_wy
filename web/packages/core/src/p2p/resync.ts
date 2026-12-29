@@ -39,6 +39,10 @@ const SOON_MS = 1_000
 /** 还连着、但有的没补成（文件传到一半断了、服务端出错）：隔这么久再补一次，每次加倍，最多 10 分钟。 */
 const AGAIN_MS = 30_000
 const AGAIN_MAX_MS = 10 * 60_000
+/** 引用的那条编号被占用、或本机没有：连着的时候最多等这么久，等它的发送者或别人来交。 */
+const QUOTE_WAIT_MS = 30_000
+/** 引用了同一批里某条的放到下一批，一串引用最多这样分这么多层，再深的和被引用的同一批交：不会变成一批一条。 */
+const MAX_QUOTE_DEPTH = 10
 
 export interface ResyncProgress {
   messages: number
@@ -68,13 +72,27 @@ const keyOf = (m: StoredMessage, id = m.id): string => `${m.conv_id}:${id}`
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const quotedBy = (m: StoredMessage): string | undefined => {
-  const id = (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
-  return id && keyOf(m, id)
+interface Quote {
+  msg_id: string
+  sender_id?: number
+}
+const quoteOf = (content: unknown): Quote | undefined => (content as { quote?: Quote } | undefined)?.quote
+
+/** 一条消息引用了谁的“会话:编号”。 */
+type QuotedBy = (m: StoredMessage) => string | undefined
+
+/** 被引用的放到引用它的前面：发送者的时钟快很多时，回复的时间反而早。走过的不再走，互相引用、成环的也走得完。 */
+function quotedFirst(todo: StoredMessage[], quotedBy: QuotedBy): StoredMessage[] {
+  const left = new Map(todo.map((m) => [keyOf(m), m]))
+  return todo.flatMap((m) => {
+    const chain: StoredMessage[] = []
+    for (let at: StoredMessage | undefined = m; at && left.delete(keyOf(at)); at = left.get(quotedBy(at) ?? '')) chain.push(at)
+    return chain.reverse()
+  })
 }
 
 /** 被限过的发送者的消息放到最后；引用了它们的跟在后面，服务端才找得到被引用的。 */
-function limitedLast(todo: StoredMessage[], limited: Map<number, number>): StoredMessage[] {
+function limitedLast(todo: StoredMessage[], limited: Map<number, number>, quotedBy: QuotedBy): StoredMessage[] {
   if (!limited.size) return todo
   const late = new Set<string>()
   for (const m of todo) if (limited.has(m.sender_id ?? 0) || late.has(quotedBy(m) ?? '')) late.add(keyOf(m))
@@ -99,6 +117,8 @@ export class Resync {
   private againMs = AGAIN_MS
   private reporting?: Promise<void>
   private reportAgain = false
+  /** 引用的那条编号被占用、或本机没有，在等的：“会话:编号” → 等到什么时候。 */
+  private readonly waits = new Map<string, number>()
 
   constructor(private readonly opts: ResyncOptions) {}
 
@@ -107,6 +127,7 @@ export class Resync {
     this.round += 1
     this.running = false
     this.progress = undefined
+    this.waits.clear() // 断着的时间不算在等的里面
     if (this.soonTimer) clearTimeout(this.soonTimer)
     this.soonTimer = undefined
     if (this.againTimer) clearTimeout(this.againTimer)
@@ -121,6 +142,11 @@ export class Resync {
       if (this.running) this.soon()
       else void this.run()
     }, SOON_MS)
+  }
+
+  /** 有一条直连消息存档了，或发送者换好了编号：在等的可能可以接着交。 */
+  joined(): void {
+    if (this.waits.size) this.soon()
   }
 
   async run(): Promise<void> {
@@ -147,7 +173,10 @@ export class Resync {
     this.againTimer = undefined
     if (!left) this.againMs = AGAIN_MS
     else {
-      this.againTimer = setTimeout(() => void this.run(), this.againMs)
+      // 在等的到时候就交，不等加倍以后的间隔；过了时候还没交成的不算，免得一直空跑
+      const now = Date.now()
+      const due = [...this.waits.values()].filter((t) => t > now).map((t) => t - now + 1)
+      this.againTimer = setTimeout(() => void this.run(), Math.min(this.againMs, ...due))
       this.againMs = Math.min(this.againMs * 2, AGAIN_MAX_MS)
     }
   }
@@ -159,25 +188,44 @@ export class Resync {
   private async submitAll(round: number): Promise<void> {
     const { sync } = this.opts
     // 先拉一次：别人已经补传过的，本机不用再交
-    const convs = new Set((await sync.store.listPending()).map((m) => m.conv_id))
+    const pending = await sync.store.listPending()
+    const keys = new Set(pending.map((m) => keyOf(m)))
+    for (const key of this.waits.keys()) if (!keys.has(key)) this.waits.delete(key)
+    const convs = new Set(pending.map((m) => m.conv_id))
     for (const id of convs) await this.pull(round, id)
     // 降级时看过、别人已经补传的：马上报，免得未读和 @ 标记一直亮到全部传完
     await this.reportRead()
     /** 交过、有结果的：补传期间又收到的消息会接着交，已有结果的不重复交。 */
     const finished = new Set<string>()
-    /** 文件这一次没传上去的，和引用了它们的：留到下次一起交。 */
+    /** 文件这一次没传上去的、引用的那条在等发送者换编号的，和引用了它们的：留到下次一起交。 */
     const postponed = new Set<string>()
     const noFile = new Set<string>()
     const files = new Map<string, number | undefined>()
     /** 额度用完的发送者 → 等到什么时候。等过的留在表里，以后都排在最后，不耽误别人的。 */
     const limited = new Map<number, number>()
+    /** 签名原文里的引用：本机没有被引用的那条时，content 里没有引用。每条原文只解一次。 */
+    const signed = new Map<string, Quote | undefined>()
+    const quoteIn = (m: StoredMessage): Quote | undefined => {
+      const shown = quoteOf(m.content)
+      if (shown) return shown
+      if (!signed.has(keyOf(m))) signed.set(keyOf(m), quoteOf(decodeRaw(m.p2p?.raw)?.content))
+      return signed.get(keyOf(m))
+    }
+    const quotedBy: QuotedBy = (m) => {
+      const id = quoteIn(m)?.msg_id
+      return id && keyOf(m, id)
+    }
+    /** 会话 → 发送者换编号以前的 → 现在的，用到时读一遍会话。 */
+    const renewed = new Map<number, Map<string, string>>()
+    /** 交过的各条，在一串引用里是第几层。 */
+    const depth = new Map<string, number>()
     for (;;) {
       const todo = (await sync.store.listPending()).filter((m) => m.p2p?.raw && m.p2p.sig && !finished.has(keyOf(m)))
       this.check(round)
       if (!todo.length) return
-      const renewed = todo.filter((m) => m.p2p?.resign)
-      if (renewed.length) {
-        for (const m of renewed) {
+      const resigning = todo.filter((m) => m.p2p?.resign)
+      if (resigning.length) {
+        for (const m of resigning) {
           // 换编号以前传过的文件不用再传；那时没传上去的，这一次还是不交
           const [key, was] = [keyOf(m), keyOf(m, m.p2p!.was ?? '')]
           if (files.has(was)) files.set(key, files.get(was))
@@ -198,8 +246,11 @@ export class Resync {
       const sent: StoredMessage[] = []
       // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息；别人已经交过、有了序号的不用等）：等没有别的可交了再传文件
       const held = new Set<string>()
+      /** 这一批里的：引用了它们的等下一批，它们的编号可能被占用，要换了编号再引用。 */
+      const sending = new Set<string>()
+      let requoted = false
       const now = Date.now()
-      for (const m of limitedLast(todo, limited)) {
+      for (const m of limitedLast(quotedFirst(todo, quotedBy), limited, quotedBy)) {
         const key = keyOf(m)
         const quoted = quotedBy(m)
         if (quoted && postponed.has(quoted)) {
@@ -207,19 +258,35 @@ export class Resync {
           finished.add(key)
           continue
         }
-        if ((limited.get(m.sender_id ?? 0) ?? 0) > now || (m.p2p?.path && !files.has(key)) || (quoted && held.has(quoted))) {
+        const next = !!quoted && sending.has(quoted) && (depth.get(quoted) ?? 0) < MAX_QUOTE_DEPTH
+        if ((limited.get(m.sender_id ?? 0) ?? 0) > now || (m.p2p?.path && !files.has(key)) || (quoted && held.has(quoted)) || next) {
           if (m.seq === undefined) held.add(key)
           continue
         }
         const size = m.p2p!.raw!.length + m.p2p!.sig!.length + 64
         if (batch.length === BATCH_ITEMS || (batch.length && bytes + size > BATCH_BYTES)) break
+        const quote = quoted && m.seq === undefined ? await this.checkQuote(m, quoteIn(m)!, renewed) : 'ok'
+        this.check(round)
+        if (quote === 'wait') {
+          postponed.add(key)
+          finished.add(key)
+          continue
+        }
+        if (quote === 'changed') {
+          held.add(key)
+          requoted = true
+          continue
+        }
         const fileId = noFile.has(key) ? undefined : files.get(key)
         batch.push({ raw: m.p2p!.raw!, sig: m.p2p!.sig!, ...(fileId ? { file_id: fileId } : {}) })
         bytes += size
         sent.push(m)
+        if (m.seq === undefined) sending.add(key)
+        depth.set(key, quoted && depth.has(quoted) ? depth.get(quoted)! + 1 : 0)
       }
 
       if (!batch.length) {
+        if (requoted) continue // 先重新签名
         const upload = todo.filter((m) => m.p2p?.path && !files.has(keyOf(m)))
         if (upload.length) await this.uploadSome(round, upload, files, finished, postponed)
         else {
@@ -266,6 +333,41 @@ export class Resync {
       for (const [m, r] of settled) if (!idTaken(m, r)) await this.settle(m, r, files.get(keyOf(m)))
       await this.reportRead()
     }
+  }
+
+  /**
+   * 引用的那条编号被占用时不能照着交，服务端会去掉引用。本机发的，等那条的发送者换好编号，改成引用新的再签名（changed）；
+   * 别人发的只有他自己能重新签名，等他来交。别人发的、引用的那条本机没有，服务端可能也还没有，等有的人来交；
+   * 引用的是早就存了档、只是本机没拉到的旧消息时也会等，分不出来。
+   * 等得太久的照原样交，不带引用总比不存档好。
+   */
+  private async checkQuote(m: StoredMessage, quote: Quote, renewed: Map<number, Map<string, string>>): Promise<'ok' | 'changed' | 'wait'> {
+    const { sync } = this.opts
+    const mine = m.sender_id === sync.myId && !m.p2p?.received_at
+    const known = await sync.store.getMessage(m.conv_id, quote.msg_id)
+    const other = known && quote.sender_id !== undefined && known.sender_id !== quote.sender_id
+    let to = sync.replacedBy(m.conv_id, quote.msg_id)
+    // 新编号到了以后重启过、退出过登录：本机库里还记着原来的编号
+    if (!to && mine && (!known || other)) {
+      let table = renewed.get(m.conv_id)
+      if (!table) {
+        const list = await sync.store.listMessages(m.conv_id)
+        table = new Map(list.flatMap((x) => (x.p2p?.was && x.seq !== undefined && !x.recalled ? [[x.p2p.was, x.id] as const] : [])))
+        renewed.set(m.conv_id, table)
+      }
+      to = table.get(quote.msg_id)
+    }
+    if (to && mine) {
+      await sync.patchMessage(m.conv_id, m.id, (now) => (now.p2p ? { ...now, content: { ...(now.content as object), quote: { ...quote, msg_id: to } }, p2p: { ...now.p2p, resign: true } } : undefined))
+      return 'changed'
+    }
+    // 本机发的那条换了编号，别人的回复签的还是原来的
+    const behind = !mine && quoteOf(decodeRaw(m.p2p?.raw)?.content)?.msg_id !== quote.msg_id
+    const taken = known?.p2p?.state === 'rejected' && known.p2p.reason === OfflineRejectIDConflict
+    if (!to && !behind && !other && !taken && (known || mine)) return 'ok'
+    const until = this.waits.get(keyOf(m)) ?? Date.now() + QUOTE_WAIT_MS
+    this.waits.set(keyOf(m), until)
+    return Date.now() < until ? 'wait' : 'ok'
   }
 
   /** 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次，引用了它的也等（服务端已经有的不用等）。 */

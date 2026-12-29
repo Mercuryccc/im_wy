@@ -100,6 +100,9 @@ func TestFoldWord(t *testing.T) {
 		{"项目X", "项目 X", false},
 		{"X项目", "X 项目", false},
 		{"五〇一项目", "五 〇 一 项 目", true},
+		{"工资", "五月⼯资表", true},
+		{"长期", "⻓期合同", true},
+		{"⼯资", "工资", true},
 	} {
 		c0 := &catalog{}
 		c0.addWords([]string{c.word})
@@ -115,6 +118,11 @@ func TestFoldWord(t *testing.T) {
 	}
 	if at := time.Date(2026, 12, 29, 9, 0, 0, 0, time.Local); !c.hit(material(im.Line{Name: "张三", At: at, Text: "这是机\r\n密文件"}, at, 200)) {
 		t.Error("群消息里被换行断开的词没有认出来")
+	}
+	for text, want := range map[string]bool{"机\n\n密": true, "机 \n 密": true, "机\n \n密": true, "机\n\n\n\n密": true, "机\n\n\n\n\n密": false} {
+		if at := time.Now(); c.hit(material(im.Line{Name: "张三", At: at, Text: text}, at, 200)) != want {
+			t.Errorf("群消息 %q，应为 %v", text, want)
+		}
 	}
 	// 词表改没改按管理员填的算。
 	old := &catalog{words: []string{"机 密"}}

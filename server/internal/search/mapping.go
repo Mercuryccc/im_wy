@@ -1,6 +1,9 @@
 package search
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 type obj = map[string]any
 
@@ -92,4 +95,14 @@ func clean(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// plain 用在消息和文件的正文上：在 clean 以外，把 keep 以外的控制字符换成空格。它们搜不到，编码成 JSON 却要占 6 个字节。
+func plain(s, keep string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !strings.ContainsRune(keep, r) {
+			return ' '
+		}
+		return r
+	}, clean(s))
 }

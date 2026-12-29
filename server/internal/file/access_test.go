@@ -38,6 +38,17 @@ func (k memKV) SetNX(_ context.Context, key, v string, _ time.Duration) (bool, e
 	return true, nil
 }
 
+func (k memKV) Get(_ context.Context, key string) (string, bool, error) {
+	v, ok := k[key]
+	return v, ok, nil
+}
+
+func (k memKV) AddWithin(_ context.Context, key string, delta int64, _ time.Duration) error {
+	n, _ := strconv.ParseInt(k[key], 10, 64)
+	k[key] = strconv.FormatInt(n+delta, 10)
+	return nil
+}
+
 type recAuditor struct{ got []auth.AuditEntry }
 
 func (a *recAuditor) Record(_ context.Context, e auth.AuditEntry) { a.got = append(a.got, e) }
