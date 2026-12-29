@@ -17,7 +17,7 @@ import (
 // statsTimeout 是看一遍各队列最多用多久。
 const statsTimeout = 5 * time.Second
 
-// Backlog 返回这几个队列一共还有多少任务没做：没投递的（outbox 不分队列，全算上）、等待的和等着重试的，不含正在处理的。
+// Backlog 返回这几个队列一共还有多少任务没做：没投递的（outbox 不分队列，全算上）、等待的和等着重试的，不含正在处理的（见 Worker.Backlog）。
 func Backlog(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, queues ...string) (int64, error) {
 	// 先数 outbox 再看队列：中间投递过去的最多多算，不会漏
 	n, err := db.New(sqlDB).CountOutbox(ctx)
@@ -33,6 +33,14 @@ func Backlog(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, q
 		n += q.Ready + q.Retrying
 	}
 	return n, err
+}
+
+// Backlog 同上，再算上本进程手上的，包括凑批的和正在处理的。做完一段再把剩下的排进来的任务，两段之间也不会数成 0。
+func (w *Worker) Backlog(ctx context.Context, queues ...string) (int64, error) {
+	// 前后各数一次手上的：任务回到队列又被取走时，总有一次数得到
+	n := w.inHand(queues...)
+	waiting, err := Backlog(ctx, w.conn, w.db, w.topo, queues...)
+	return n + waiting + w.inHand(queues...), err
 }
 
 // QueueStats 返回登记的各队列的积压和死信数（docs/api/http/monitor.md 运行概览的 queues），按登记顺序。

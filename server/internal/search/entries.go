@@ -55,9 +55,13 @@ func EntriesChanged(ctx context.Context, q *db.Queries, entries []int64) error {
 	return nil
 }
 
-// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，不用动。
+// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，已经有状态的不用动；没有状态的要补：
+// 上级目录刚从回收站恢复、还没做到这里时，移走以后就不在它下面了。
 func DirMoved(ctx context.Context, q *db.Queries, dir int64) error {
-	_, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: []int64{dir}}, time.Now())
+	if _, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: []int64{dir}}, time.Now()); err != nil {
+		return err
+	}
+	_, err := task.EnqueueTo(ctx, q, KindKB, kbJob{Entries: []int64{dir}, Missing: true}, time.Now())
 	return err
 }
 
@@ -88,12 +92,12 @@ func (s *Indexer) loadEntries(ctx context.Context, b *batch) error {
 
 // fileEntries 写进文件搜索的索引；texts 为 nil 时不带正文。
 func fileEntries(b *batch, texts *textCache) entryWriter {
-	return entryWriter{KindEntry, func(r db.EntriesToIndexRow, owners []int) (int64, error) {
+	return entryWriter{kind: KindEntry, file: func(r db.EntriesToIndexRow, owners []int) (int64, error) {
 		if d := entryDocument(r, texts); b.add(d, owners...) && d.load != nil {
 			return r.TextSize.Int64, nil
 		}
 		return 0, nil
-	}, func(id int64) document { return document{family: files, id: entryKey(id), version: deleteVersion} }}
+	}, gone: func(id int64) document { return document{family: files, id: entryKey(id), version: deleteVersion} }}
 }
 
 // entryVersion 是文件库文件的文档版本：修订号变了一定变大，同一修订号里有了正文加 1。

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+
+	"im/server/internal/db"
 )
 
 var kindBatch = Kind{Name: "test.batch", Queue: "test.batch"}
@@ -120,12 +122,18 @@ func TestBatchProgress(t *testing.T) {
 	send(2 * time.Minute)
 	name := w.topo.Queue(q.Name)
 	waitFor(t, 5*time.Second, "后两个也记上", func() bool { return w.progress.reports(t0)[name].Unacked == 5 })
+	if n := w.inHand("other", q.Name); n != 5 {
+		t.Errorf("手上有 %d 个", n)
+	}
 	if r := w.progress.reports(t0)[name]; r.Since != t0.UnixMilli() || r.Waiting != t0.Add(time.Minute).UnixMilli() || r.Picked != t0.Add(2*time.Minute).UnixMilli() {
 		t.Errorf("进度 = %+v", r)
 	}
 	close(release)
 	close(in)
 	<-done
+	if n := w.inHand(q.Name); n != 0 {
+		t.Errorf("做完以后手上还有 %d 个", n)
+	}
 	if r := w.progress.reports(t0)[name]; r.Unacked != 0 || r.Since != 0 || r.Waiting != 0 || ack.n.Load() != 5 {
 		t.Errorf("做完以后 = %+v，确认了 %d 个", r, ack.n.Load())
 	}
@@ -184,6 +192,42 @@ func TestConsumerBatch(t *testing.T) {
 			t.Errorf("任务 %d 做了 %d 次", v, c)
 		}
 	}
+}
+
+// 做完一段再把剩下的排进来的任务：直到最后一段做完，积压一直不是 0。
+func TestWorkerBacklog(t *testing.T) {
+	e := newEnv(t, kindBatch.Queue)
+	reg := NewRegistry()
+	var last atomic.Bool
+	reg.HandleBatch(QueueConfig{Name: kindBatch.Queue, BatchWait: 10 * time.Millisecond}, func(ctx context.Context, ts []*Task) ([]error, error) {
+		time.Sleep(200 * time.Millisecond)
+		left, _ := strconv.Atoi(string(ts[0].Payload))
+		if left == 0 {
+			last.Store(true)
+			return make([]error, len(ts)), nil
+		}
+		_, err := EnqueueTo(ctx, db.New(e.db), kindBatch, left-1, time.Now())
+		return make([]error, len(ts)), err
+	}, kindBatch)
+	e.enqueue(t, kindBatch, 5)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	pub := NewPublisher(e.db, e.conn, e.topo, nil)
+	go func() { defer close(stopped); pub.Run(ctx) }()
+	defer func() { cancel(); <-stopped }()
+	w := NewWorker(e.db, e.conn, e.topo, reg, nil)
+	startWorker(t, w)
+	waitFor(t, 30*time.Second, "都做完", func() bool {
+		n, err := w.Backlog(ctx, kindBatch.Queue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := last.Load()
+		if n == 0 && !done {
+			t.Fatal("还没做完，积压却是 0")
+		}
+		return n == 0 && done
+	})
 }
 
 // 停止时手里还没处理成的一批退回队列，不丢。

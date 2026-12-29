@@ -551,6 +551,7 @@
 | 即时通讯 · 历史，开放平台，降级模式，接口桩 | http/convs.md、open.md、offline.md、stub.md | 接口不变。补上按 ID 取消息时 `has_more` 的说明；降级消息的 `mentions` 不重复，只有群聊能带 |
 | 公告与文件库 · 文件库 | http/spaces.md | 接口不变。写接口合计每人每分钟 600 次，移动、删除、恢复文件夹合计每人每分钟 30 次，超过返回 `rate_limited` |
 | 搜索 · 索引写入 | http/search.md、http/ai.md | 接口不变。写明建索引的任务合并、分段的办法，和写不完时怎么重试 |
+| AI · 知识库、管理后台 · 对账 | http/ai.md、http/monitor.md | 接口不变。从回收站恢复大目录时把里面的子目录移走，里面的文件照样进知识库；对账开始前也等 im-worker 正在处理的任务 |
 | 降级模式 · 补传 | offline.md、ws.md、stub.md | `sync.offline` 新入库的消息按签名里的发送者限频：持续每秒 20 条，突发 1000 条，超出时整帧返回 `rate_limited` 和 `retry_after`。客户端按 `retry_after` 等，不计入失败次数；`details.sender_id` 是超出的那个发送者，别人的消息先交，不用等他 |
 | 搜索 · 建索引、管理后台 · 运行概览 | http/search.md、http/monitor.md | 接口不变。文件的正文改在单独的队列 `im.search.index_text` 里写，积压时不耽误新消息、新公告和文件名；文件改名、移动后，正文要等重新写进索引才搜得到。`lag_seconds` 算上这个队列 |
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |

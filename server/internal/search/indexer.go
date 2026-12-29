@@ -57,7 +57,7 @@ type Indexer struct {
 
 	// Auditor 写操作日志；不设时写进服务日志。
 	Auditor auth.Auditor
-	// Backlog 返回搜索索引、文件正文索引、知识库索引三个队列里还没做的任务数，对账前等它做完；nil 表示不等。
+	// Backlog 返回搜索索引、文件正文索引、知识库索引三个队列里还没做完的任务数，含 im-worker 手上的，对账前等它做完；nil 表示不等。
 	Backlog func(ctx context.Context) (int64, error)
 
 	quota             quota
