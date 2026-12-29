@@ -30,7 +30,7 @@ const h = vi.hoisted(() => {
     own.state = s
     emit('onStateChange', s)
   }
-  return { im, own, calls, emit, setState, shown: [] as string[], notices: [] as Array<{ title: string; body: string; group: boolean; reply: boolean }> }
+  return { im, own, calls, emit, setState, windowEvents: {} as Record<string, () => void>, shown: [] as string[], notices: [] as Array<{ title: string; body: string; group: boolean; reply: boolean }> }
 })
 vi.mock('../../client', () => ({ im: h.im, APP_VERSION: '0', MOCK_ENABLED: false }))
 vi.mock('@im/ui', () => ({ avatarColorVar: () => '', avatarInitial: () => '' }))
@@ -45,7 +45,7 @@ vi.stubGlobal('document', {
   },
   hasFocus: () => false,
 })
-vi.stubGlobal('window', { ...target })
+vi.stubGlobal('window', { ...target, addEventListener: (t: string, cb: () => void) => void (h.windowEvents[t] = cb) })
 vi.stubGlobal('location', { hash: '', href: 'http://localhost/' })
 vi.stubGlobal('history', { replaceState: () => undefined, pushState: () => undefined })
 
@@ -832,6 +832,46 @@ describe('提醒、在线状态、和自己的会话', () => {
     h.setState('resyncing')
     h.setState('online')
     expect(reported()).toEqual([true])
+    await settle()
+  })
+
+  it('桌面端按整台电脑算空闲：隐藏窗口不报，锁屏或 10 分钟没有操作才报，回来了取消', async () => {
+    const idle = vi.fn(async (_: { idle: boolean }) => undefined)
+    h.own.org = { idle }
+    const system = { idle_ms: 0, locked: false }
+    const invoke = vi.fn(async (cmd: string) => (cmd === 'system_idle' ? { ...system } : undefined))
+    const reported = () => idle.mock.calls.splice(0).map(([v]) => v.idle)
+    const check = async (now: Partial<typeof system>) => {
+      Object.assign(system, now)
+      h.windowEvents['im-keepalive']!()
+      await settle()
+      return reported()
+    }
+    page.visibilityState = 'visible'
+    page.change()
+    reported()
+    Object.assign(window, { __TAURI_INTERNALS__: { invoke } })
+    page.visibilityState = 'hidden'
+    page.change()
+    expect([...reported(), ...(await check({ idle_ms: 599_999 }))]).toEqual([])
+    expect(await check({ idle_ms: 600_000 })).toEqual([true])
+    expect(await check({ idle_ms: 10 })).toEqual([false])
+    expect(await check({ locked: true })).toEqual([true])
+    // 重新连上后服务端清掉了，人还没回来的再报一次
+    for (const s of ['reconnecting', 'resyncing', 'online']) h.setState(s)
+    await settle()
+    expect(reported()).toEqual([true])
+    expect(await check({ locked: false })).toEqual([false])
+    // 取不到时按页面算；等的时候退出登录了就不报
+    invoke.mockRejectedValueOnce('没有取到')
+    expect(await check({})).toEqual([true])
+    system.idle_ms = 0
+    h.windowEvents['im-keepalive']!()
+    session.stop()
+    await settle()
+    expect(reported()).toEqual([])
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__')
+    session.start()
     await settle()
   })
 

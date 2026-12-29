@@ -37,6 +37,7 @@ import {
   isConnected,
 } from '@im/core'
 import { im } from '../client'
+import { invoke, isDesktop } from '../desktop/bridge'
 import { desktopStore } from '../desktop/local-store'
 import { aiAppId, askKb, keepAiApp, resumeAi, startAi, stopAi } from './ai'
 import { appSender, clearApps, keepApps, refreshApps } from './apps'
@@ -301,6 +302,8 @@ export function start(): void {
   document.addEventListener('visibilitychange', onVisibility)
   for (const type of ACTIVITY_EVENTS) window.addEventListener(type, activityListener, { passive: true })
   window.addEventListener('online', networkRestored)
+  // 桌面端隐藏后页面的定时器会变慢，Rust 每 25 秒叫一次（desktop/keepalive.ts）
+  window.addEventListener('im-keepalive', checkIdle)
   idleChecker = setInterval(checkIdle, 30_000)
   loadAdmin()
   readHash()
@@ -351,6 +354,7 @@ export function stop(): void {
   document.removeEventListener('visibilitychange', onVisibility)
   for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, activityListener)
   window.removeEventListener('online', networkRestored)
+  window.removeEventListener('im-keepalive', checkIdle)
   resetTransfers()
   desktopHooks.loggedOut?.()
   resetStickers()
@@ -1346,7 +1350,7 @@ export async function loadMessageContext(convId: number, seq: number, radius = 2
   return res.items
 }
 
-// ---- 空闲上报 ----
+// ---- 空闲上报（org.md：浏览器端是页面不可见或 10 分钟没有操作；桌面端是整台电脑 10 分钟没有键盘鼠标操作，或锁屏） ----
 
 const IDLE_MS = 10 * 60_000
 const ACTIVITY_EVENTS = ['mousemove', 'keydown', 'pointerdown', 'wheel'] as const
@@ -1371,13 +1375,26 @@ function activityListener(): void {
 }
 
 function checkIdle(): void {
+  if (isDesktop()) void checkSystemIdle()
+  else checkPageIdle()
+}
+
+function checkPageIdle(): void {
   if (document.visibilityState === 'hidden' || Date.now() - lastActive >= IDLE_MS) setIdle(true)
 }
 
-/** 页面隐藏：不再看任何会话（conv.watch 0）并补报已读；回到前台重新声明。 */
+async function checkSystemIdle(): Promise<void> {
+  const mine = idleChecker
+  const system = await invoke<{ idle_ms: number; locked: boolean }>('system_idle').catch(() => undefined)
+  if (mine !== idleChecker) return // 等的时候退出登录了
+  if (system) setIdle(system.locked || system.idle_ms >= IDLE_MS)
+  else checkPageIdle()
+}
+
+/** 页面隐藏：不再看任何会话（conv.watch 0）并补报已读；回到前台重新声明。桌面端隐藏了窗口人可能还在，不算空闲。 */
 function onVisibility(): void {
   if (document.visibilityState === 'hidden') {
-    setIdle(true)
+    if (!isDesktop()) setIdle(true)
     void engine.closeConversation()
   } else {
     lastActive = Date.now()
