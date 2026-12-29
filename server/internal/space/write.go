@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"im/server/internal/auth"
@@ -122,6 +123,14 @@ func (c *change) view(ctx context.Context, id int64) (*protocol.SpaceEntry, erro
 		return nil, err
 	}
 	return &out[0], nil
+}
+
+// dropBidi 去掉改变文字方向的字符，给 strings.Map 用。
+func dropBidi(r rune) rune {
+	if unicode.Is(unicode.Bidi_Control, r) {
+		return -1
+	}
+	return r
 }
 
 // cleanName 去掉首尾空白后按名称规则检查；fields 里的字段名固定是 name。

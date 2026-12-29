@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -217,12 +218,11 @@ func (s *Service) OrderStickers(ctx context.Context, userID int64, ids []int64) 
 			return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "表情列表已变化，请刷新后再调整顺序",
 				map[string]any{"fields": map[string]string{"ids": reason}, "expected": expected})
 		}
+		order := make([]string, len(ids))
 		for i, id := range ids {
-			if err := q.SetStickerPosition(ctx, db.SetStickerPositionParams{Position: int64(i), ID: id, UserID: userID}); err != nil {
-				return err
-			}
+			order[i] = strconv.FormatInt(id, 10)
 		}
-		return nil
+		return q.OrderStickers(ctx, db.OrderStickersParams{Ids: strings.Join(order, ","), UserID: userID})
 	})
 	if err == nil {
 		s.stickersChanged(userID)
@@ -230,13 +230,16 @@ func (s *Service) OrderStickers(ctx context.Context, userID int64, ids []int64) 
 	return err
 }
 
+const stickerConcurrency = 6 // 每人同时改收藏的请求：每个占一条数据库连接，还要排队等本人的收藏
+
 func (h *Handler) registerStickers(r *gin.Engine) {
 	g := r.Group("/api/v1/stickers", h.requireLogin)
+	w := g.Group("", h.rl.ConcurrentBy("sticker.write", stickerConcurrency, time.Minute, func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }))
 	g.GET("", func(c *gin.Context) {
 		list, err := h.svc.Stickers(c.Request.Context(), h.userID(c))
 		h.reply(c, http.StatusOK, list, err)
 	})
-	g.POST("", func(c *gin.Context) {
+	w.POST("", func(c *gin.Context) {
 		var req protocol.StickerAddRequest
 		if !h.bindJSON(c, &req) {
 			return
@@ -248,7 +251,7 @@ func (h *Handler) registerStickers(r *gin.Engine) {
 		}
 		h.reply(c, status, st, err)
 	})
-	g.DELETE("/:sticker_id", func(c *gin.Context) {
+	w.DELETE("/:sticker_id", func(c *gin.Context) {
 		id, err := strconv.ParseInt(c.Param("sticker_id"), 10, 64)
 		if err != nil || id <= 0 {
 			h.fail(c, fail(http.StatusNotFound, protocol.CodeNotFound, "收藏表情不存在", nil))
@@ -256,7 +259,7 @@ func (h *Handler) registerStickers(r *gin.Engine) {
 		}
 		h.noContent(c, h.svc.DeleteSticker(c.Request.Context(), h.userID(c), id))
 	})
-	g.PUT("/order", func(c *gin.Context) {
+	w.PUT("/order", func(c *gin.Context) {
 		var req protocol.StickerOrderRequest
 		if h.bindJSON(c, &req) {
 			h.noContent(c, h.svc.OrderStickers(c.Request.Context(), h.userID(c), req.IDs))
