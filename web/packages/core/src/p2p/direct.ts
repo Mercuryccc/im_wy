@@ -8,7 +8,7 @@ import type { Frame, P2PPeer } from '@im/protocol'
 import { isConnected, type ImClient, type ImState } from '../client'
 import { uuid7 } from '../uuid7'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
-import type { DirectSender, OutgoingMessage, SyncEngine } from '../sync'
+import { sameDirect, type DirectSender, type OutgoingMessage, type SyncEngine } from '../sync'
 import { parseHlc } from '../hlc'
 import { DirectFiles, type DirectInbox } from './files'
 import { MessageRate } from './limits'
@@ -529,7 +529,12 @@ export class DirectEngine implements DirectSender {
     const quoteId = (msg.content as { quote?: { msg_id: string } }).quote?.msg_id
     const quoted = quoteId ? await this.sync.store.getMessage(msg.conv_id, quoteId) : undefined
     const added = await this.sync.insertDirect(toStored(msg, { raw: raw!, sig }, { now, received: true, quoted }))
-    if (!added && !(await this.sync.store.getMessage(msg.conv_id, msg.id))) throw new DirectError('busy') // 正在退出登录
+    if (!added) {
+      const known = await this.sync.store.getMessage(msg.conv_id, msg.id)
+      if (!known) throw new DirectError('busy') // 正在退出登录
+      // 这个编号在本机是另一条：没有存下，不能确认；等恢复后发送者补传、换编号
+      if (!sameDirect(known, msg)) throw new DirectError('id_conflict')
+    }
     if (added) this.resync.pending = true
     if (added && isConnected(this.client.state)) this.resync.soon()
     return { id: msg.id }
