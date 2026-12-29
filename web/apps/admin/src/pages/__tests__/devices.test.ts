@@ -171,7 +171,7 @@ describe('登录与终端管控', () => {
     }
     expect(row('孙悦').textContent).toContain('已退出 · 最近 ')
     await inRow('孙悦', '清除本地数据')
-    for (const part of ['请先和此人核对是哪一台（最近登录 ', '，最近在线 ', '不论是谁的，选最近登录时间最晚的那一行', '到“包括离线的”里找', '其他内网系统也会退出']) expect(box()).toContain(part)
+    for (const part of ['请先和此人核对是哪一台（最近登录 ', '，最近在线 ', '不论是谁的，选最近登录时间最晚的那一行', '到“包括离线的”里找', '此人的统一认证登录同时作废，其他内网系统有的也会退出']) expect(box()).toContain(part)
     expect(box()).not.toContain('并让它下线')
     expect(box()).toContain('或者有人在上面登录时才执行，不论用哪个账号；用别的账号登录的，这里仍显示等待。要进原来那个 Windows 账号、用桌面端登录，用浏览器登录的不算')
     await type('IT0005')
