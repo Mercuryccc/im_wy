@@ -35,9 +35,9 @@ func TestLockedWrites(t *testing.T) {
 		ids = append(ids, strconv.Itoa(300-i))
 	}
 	r := gin.New()
-	h := NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
+	h := NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string, []byte) {
 		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)
-		return id, "dv_1"
+		return id, "dv_1", nil
 	})
 	h.SetLimiter(ratelimittest.New())
 	h.Register(r)
