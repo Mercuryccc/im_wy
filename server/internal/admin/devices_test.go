@@ -314,7 +314,7 @@ func TestLoggedOutDevices(t *testing.T) {
 		t.Errorf("送达以后 = %s", got)
 	}
 
-	// 换过账号登录的电脑：桌面端只带最后一次的设备 ID，前面账号名下的那一行清除不了，进度不变；清除最后登录的那个账号名下的才有用。
+	// 换过账号登录、又没有报上别的设备 ID 的（清过数据，或者各用各的 Windows 账号）：前面账号名下的那一行清除不了，进度不变；清除最后登录的那个账号名下的才有用。
 	e.setPassword(t, liu, "Passw0rd")
 	first, _ := signIn("T0009", "windows", "")
 	last, _ := signIn("T0041", "windows", first.DeviceID)
