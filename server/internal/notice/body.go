@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/microcosm-cc/bluemonday"
 )
@@ -39,7 +40,10 @@ var tags = regexp.MustCompile(`<[^>]*>`)
 
 // cleanBody 按白名单净化正文，返回净化后的 HTML 和它的纯文本（去掉标签、合并空白）。
 func cleanBody(in string) (body, plain string) {
-	body = limitTables(strings.TrimSpace(bodyPolicy.Sanitize(in)))
+	body = strings.TrimSpace(bodyPolicy.Sanitize(in))
+	if utf8.RuneCountInString(body) <= maxBody { // 更长的由 check 退回，不用再改表格：改表格要解析整篇
+		body = limitTables(body)
+	}
 	return body, plainText(body, "")
 }
 
