@@ -42,7 +42,7 @@ type kbJob struct {
 	Entries []int64 `json:"entries,omitempty"`
 	Blob    string  `json:"blob,omitempty"`    // 或者当前版本是这个 blob 的文件，32 位十六进制
 	After   int64   `json:"after,omitempty"`   // 上一段做到这个文件
-	Missing bool    `json:"missing,omitempty"` // 目录里只补还没有状态的文件
+	Missing bool    `json:"missing,omitempty"` // 目录里只补还没有状态的、上次没进去的文件
 	Since   int64   `json:"since,omitempty"`   // 重新排队的：最早那次的时间，见 task.Since
 }
 

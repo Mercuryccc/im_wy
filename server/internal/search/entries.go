@@ -56,8 +56,8 @@ func EntriesChanged(ctx context.Context, q *db.Queries, entries []int64) error {
 	return nil
 }
 
-// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，已经有状态的不用动；没有状态的要补：
-// 上级目录刚从回收站恢复、还没做到这里时，移走以后就不在它下面了。
+// DirMoved 在移动目录的事务里安排更新索引，接在 space.Config.OnMoveDir 上。知识库里没有位置，已经进去的不用动；没有状态的、上次没进去的
+// 要补：上级目录刚从回收站恢复，还没做到这里，或者有文件没写进去、等着重试时，移走以后就不在它下面了。
 func DirMoved(ctx context.Context, q *db.Queries, dir int64) error {
 	if _, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: []int64{dir}}, time.Now()); err != nil {
 		return err
