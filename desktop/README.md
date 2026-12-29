@@ -4,7 +4,7 @@ Windows 桌面客户端：加载 `web/apps/client` 的 Vue 界面，Rust 只做�
 
 ## 环境
 
-- 本交付项的「前端统一入口」（web/packages/core 里判断浏览器/Tauri 的 transport、store、notifier 适配）依赖 eng-web-skeleton 的 pnpm 工作区；其未合并前，本目录先用壳内占位页开发壳本身。
+- 本交付项的「前端统一入口」（web/packages/core 里判断浏览器/Tauri 的 transport、store、notifier 适配）依赖 eng-web-skeleton 的 pnpm 工作区。
 
 - Rust stable（打包与正式开发用 `x86_64-pc-windows-msvc`，需要 Visual Studio Build Tools；本机只有 gnu 工具链时可做开发期编译，打包在 CI 的 windows 任务上完成）。
 - WebView2 Runtime（Win10/11 一般自带）。
@@ -35,7 +35,7 @@ cd desktop/src-tauri && cargo run --no-default-features
 
 ## 打包（「安装包、自动更新与下载页」（ops-installer）实现）
 
-`tauri.conf.json` 的 `bundle.targets` 目前是 `["msi"]`；MSI 需 MSVC 工具链和 WiX，正式打包命令、根证书装入、代码签名和自动更新在 C-08 做。
+`tauri.conf.json` 的 `bundle.targets` 目前是 `["msi"]`；MSI 需 MSVC 工具链和 WiX，正式打包命令、根证书装入、代码签名和自动更新在「安装包、自动更新与下载页」里做，等依赖获批。
 
 ## 待确认
 
