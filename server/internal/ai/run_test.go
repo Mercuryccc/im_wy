@@ -195,6 +195,32 @@ func TestRunOverload(t *testing.T) {
 	}
 }
 
+// 首选马上出错，备选要排队：轮到备选时已经没有别的可换，等满时限，不是只等一半。
+func TestHalfAfterQueue(t *testing.T) {
+	e := newEnv(t)
+	first, second := e.provider(t, "First", "intranet", "big"), e.provider(t, "Second", "intranet", "old")
+	e.setRoute(t, "chat", ref{first, "big"}.id(), ref{second, "old"}.id(), "")
+	e.at(t, first, newModel(t, status4(http.StatusInternalServerError, "")), "")
+	e.at(t, second, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(1600 * time.Millisecond)
+		says("乙")(w, r)
+	}), `,"max_concurrency":1`)
+	e.svc.pool.take(second, 1)
+	var got string
+	err := e.svc.Run(t.Context(), Call{UserID: li, Feature: "chat", Messages: []Message{{"user", "问题"}}, Limit: 2500 * time.Millisecond, half: true}, Sink{
+		Queued: func(pos int) {
+			if pos == 1 {
+				e.svc.pool.release(second)
+			}
+		},
+		Start: func(protocol.AIModelUsed, taint) {},
+		Text:  func(s string) { got += s },
+	})
+	if err != nil || got != "乙" {
+		t.Errorf("备选慢一些 = %q %v", got, err)
+	}
+}
+
 // 生成太久时按出错结束，不算提供方的失败。
 func TestTooLong(t *testing.T) {
 	e := newEnv(t)

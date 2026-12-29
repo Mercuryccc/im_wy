@@ -46,7 +46,7 @@ var maskRules = []maskRule{
 	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[^0-9A-Fa-f](` + hex4 + `(?::` + hex4 + `){0,6}::|(?:` + hex4 + `)?(?:::?` + hex4 + `){1,7})[^0-9A-Fa-f]`), isIntranet},
 	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d_|\(1[3-9]\d\)~)\d{4}~\d{4}`), nil},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{3}~\d{3}~\d{4}~\d{2}~\d{2}~\d{4}(?:_\d{4}){3,99}(?:_\d{1,3})?`), func(v string) bool { return isID(v[:18]) && isCard(v[14:]) }}, // 分不清身份证号和卡号从哪里断开的，一起换掉
-	{protocol.AIRedactBankCard, "银行卡号", number(`[3-6]\d{3}(?:_\d{4}){3,99}(?:_\d{1,3})?`), isCard},
+	{protocol.AIRedactBankCard, "银行卡号", number(`(?:[3-6]\d{3}|9558)(?:_\d{4}){3,99}(?:_\d{1,3})?`), isCard},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d(?:~\d){16}~[\dXx]`), isID},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{4}~\d{2}~\d{2}~\d{3}~[\dXx]`), func(v string) bool { return isDate(v[6:14]) }},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return v[0] != '0' && birthday("060102", v[6:12]) }},

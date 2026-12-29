@@ -122,20 +122,23 @@ func WholeCut(r []rune, n int) int {
 	return n
 }
 
-// joined 报告从 r[i] 前面切开会不会切断一串。level 是 0 时，隔着一两个空白、逗号的两个数字也算一串，如 138 0000 0000、12,000；
+// joined 报告从 r[i] 前面切开会不会切断一串。level 是 0 时，隔着最多 3 个空白、逗号或各种横线的两个数字也算一串，如 138 0000 0000、
+// 138 - 0000 - 0000、12,000，和脱敏认的间隔一样，零宽字符也算在 3 个里；
 // 是 1 时只多认千分位的逗号；是 2 时都不认，免得“100,200,300,…”这样整行都像千分位的切在数字中间。
 func joined(r []rune, i, level int) bool {
-	a, b := i-1, i
 	if level == 0 {
-		gap := func(c rune) bool { return c == ',' || unicode.IsSpace(c) }
-		for a > max(0, i-3) && gap(r[a]) {
+		a, b := i-1, i
+		gap := func(c rune) bool {
+			return c == ',' || c == '\u2212' || unicode.IsSpace(c) || unicode.In(c, unicode.Pd, unicode.Cf)
+		}
+		for a > max(0, i-4) && gap(r[a]) {
 			a--
 		}
-		for b < min(len(r)-1, i+2) && gap(r[b]) {
+		for b < min(len(r)-1, i+3) && gap(r[b]) {
 			b++
 		}
-		if b-a > 1 {
-			return b-a <= 3 && unicode.IsDigit(r[a]) && unicode.IsDigit(r[b])
+		if b-a > 1 && b-a <= 4 && unicode.IsDigit(r[a]) && unicode.IsDigit(r[b]) {
+			return true
 		}
 	}
 	digit := func(k int) bool { return k >= 0 && k < len(r) && unicode.IsDigit(r[k]) }
@@ -146,7 +149,7 @@ func joined(r []rune, i, level int) bool {
 		}
 		return unicode.IsDigit(c) || c < unicode.MaxASCII && unicode.IsLetter(c) || strings.ContainsRune(".@-_+%:", c)
 	}
-	return in(a) && in(b)
+	return in(i-1) && in(i)
 }
 
 // squeeze 合并一页里的空白。PDF 每换一行、换一次字体都有一个换行：挨着中文的去掉，免得把词断开；表格的格子之间也只有换行，换成空格。

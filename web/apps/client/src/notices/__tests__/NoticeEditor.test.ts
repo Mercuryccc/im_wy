@@ -327,6 +327,47 @@ describe('换掉选中的文字', () => {
     }
   })
 
+  it('分几条命令换掉的：撤销一次就回到原样，重做一次就换好，再撤销更早的也一样', async () => {
+    const from = '<ol><li>见<a href="http://a.b"><b>附件</b></a></li></ol>'
+    const e = open(from)
+    await flushPromises()
+    const past: string[] = []
+    const later: string[] = []
+    const input = (inputType: string) => e.ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }))
+    const travel = (back: string[], ahead: string[], type: string) => {
+      const html = back.pop()
+      if (html === undefined) return false
+      ahead.push(e.ed.innerHTML)
+      e.ed.innerHTML = html
+      input(type)
+      return true
+    }
+    document.execCommand = (cmd, _, value = '') => {
+      if (cmd === 'undo') return travel(past, later, 'historyUndo')
+      if (cmd === 'redo') return travel(later, past, 'historyRedo')
+      past.push(e.ed.innerHTML)
+      if (cmd === 'insertText') e.ed.querySelector('li')!.textContent = `见${value}`
+      else for (const el of Array.from(e.ed.querySelectorAll(cmd === 'unlink' ? 'a' : 'b'))) el.replaceWith(...Array.from(el.childNodes))
+      input(cmd)
+      return true
+    }
+    const press = async (cmd: string) => {
+      document.execCommand(cmd)
+      await new Promise((done) => setTimeout(done, 20))
+      return e.ed.innerHTML
+    }
+    e.ed.querySelector('li')!.append('！')
+    past.push(from)
+    input('insertText')
+    const typed = e.ed.innerHTML
+    const word = e.ed.querySelector('b')!.firstChild!
+    e.vm.replacePicked(e.pick(word, 0, word, 2), '制度')
+    expect([past.length, e.ed.innerHTML]).toEqual([4, '<ol><li>见制度</li></ol>'])
+    expect([await press('undo'), e.body()]).toEqual([typed, typed])
+    expect(await press('redo')).toBe('<ol><li>见制度</li></ol>')
+    expect([await press('undo'), await press('undo'), await press('undo')]).toEqual([typed, from, from])
+  })
+
   it('跨着列表、小标题、表格的说明格式不保留；在一个里面选的不用', async () => {
     const e = open('<p>如下</p><ol><li>交表</li><li>畅通</li></ol><h2>标题</h2><table><tbody><tr><td>甲</td><td>乙</td></tr></tbody></table><p>完</p>')
     await flushPromises()

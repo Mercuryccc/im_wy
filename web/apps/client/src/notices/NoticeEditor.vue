@@ -30,6 +30,10 @@ let saved: Range | undefined
 /** 光标最后在哪：点右边的“AI 起草”时焦点已经不在这里。 */
 let caret: Range | undefined
 const tracker = draftTracker()
+/** 刚算出来的正文。 */
+let shown = ''
+/** 润色分几条命令换掉时，中间几步的正文：撤销、重做不停在这里，不然文字回来了、格式还没回来。 */
+const midway = new Set<string>()
 /** 正在放进来的一稿；into 是放进原来的哪个框，没有就是新的一框。 */
 let placing: { source: string; into?: HTMLElement; before: HTMLElement[] } | undefined
 
@@ -73,16 +77,25 @@ function changed(e?: Event): void {
     at.classList.toggle('aiins', !!one)
     drafted = one ?? drafted
   }
-  const nodes = Array.from(box.value.childNodes)
-  // 起草内容后面留给接着写的空段落，没写就不算进正文
-  if (boxes.includes(nodes.at(-2) as HTMLElement) && isBlank(nodes.at(-1)!)) nodes.pop()
   // 改完马上读 model 还是改之前的，要用刚算出来的判断
-  const html = nodesToHtml(nodes)
+  const html = shown = contentOf(box.value)
   model.value = html
   empty.value = !hasText(html) && !box.value.querySelector('li, table, hr')
   emit('drafted', drafted)
-  if ((e as InputEvent | undefined)?.inputType?.startsWith('history')) nextStep()
+  const type = (e as InputEvent | undefined)?.inputType
+  if (type?.startsWith('history')) {
+    nextStep()
+    // 等浏览器做完这一步再接着走
+    if (midway.has(html)) setTimeout(() => box.value && midway.has(shown) && document.execCommand(type === 'historyUndo' ? 'undo' : 'redo'))
+  }
   refreshState()
+}
+
+function contentOf(root: HTMLElement): string {
+  const nodes = Array.from(root.childNodes)
+  // 起草内容后面留给接着写的空段落，没写就不算进正文
+  if (draftBoxes().includes(nodes.at(-2) as HTMLElement) && isBlank(nodes.at(-1)!)) nodes.pop()
+  return nodesToHtml(nodes)
 }
 
 /** 放起草内容的框；data-ai 一直在，底色（.aiins）只在里面还是起草内容时有。留着前一稿另外插入时不止一个，换稿换最后一个。 */
@@ -210,8 +223,13 @@ function replacePicked(target: Picked, text: string): string | undefined {
   else if (!has(BLOCK)) run('insertHTML', textToHtml(next))
   else if (!next.includes('\n') && !part.querySelector(BLOCK) && !at?.closest('a')) run('insertHTML', escapeText(next))
   else {
-    if (has('a')) run('unlink')
-    if (has(MARKS)) run('removeFormat')
+    const before = contentOf(box.value)
+    const [linked, marked] = [has('a'), has(MARKS)]
+    for (const cmd of [linked && 'unlink', marked && 'removeFormat']) {
+      if (!cmd) continue
+      run(cmd)
+      if (shown !== before) midway.add(shown)
+    }
     run('insertText', next)
   }
   return undefined
