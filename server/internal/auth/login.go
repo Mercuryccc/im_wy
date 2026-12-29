@@ -162,6 +162,7 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 	st protocol.AdminLoginSettings, ip, ssoCookie string) (*LoginResult, []kicked, *Error, error) {
 	now := s.now()
 	// 沿用设备 ID：属于同一账号、同一终端类型时沿用，否则新建。已被远程擦除的设备不论属于谁都拒绝：那台机器上要先清数据。
+	// 但只有它自己的账号登录才算送达：设备 ID 不保密，别人带着它登录说明不了那台机器收到了。
 	deviceID := ""
 	if dev.ID != "" {
 		d, err := tx.Device(ctx, dev.ID)
@@ -169,6 +170,8 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 		case errors.Is(err, ErrNotFound):
 		case err != nil:
 			return nil, nil, nil, err
+		case d.WipePending && d.UserID != u.ID:
+			return nil, nil, errDeviceWiped(d.ID), nil
 		case d.WipePending:
 			fail, err := s.wipedDevice(ctx, tx, d.ID)
 			return nil, nil, fail, err

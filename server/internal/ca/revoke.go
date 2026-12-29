@@ -92,9 +92,8 @@ func (s *Service) CRL(ctx context.Context) (*protocol.CACRLResponse, error) {
 		return nil, err
 	}
 	out := &protocol.CACRLResponse{CRLNumber: st.CrlNumber, UpdatedAt: st.UpdatedAt.UTC(), Revoked: make([]protocol.CARevokedCert, 0, len(rows))}
-	for _, r := range rows {
-		out.Revoked = append(out.Revoked, protocol.CARevokedCert{Serial: r.Serial, UserID: r.UserID, DeviceID: r.DeviceID,
-			RevokedAt: r.RevokedAt.Time.UTC(), Reason: r.RevokeReason.String})
+	for _, serial := range rows {
+		out.Revoked = append(out.Revoked, protocol.CARevokedCert{Serial: serial})
 	}
 	s.crlMu.Lock()
 	s.crl, s.crlAt = out, now

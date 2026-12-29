@@ -70,6 +70,7 @@
 | `file_too_large` | 413 | 图片超过 1 MB | `max_size`：上限，字节 |
 | `not_found` | 404 | 文件不存在，或你无权下载 | — |
 | `sticker_full` | 409 | 收藏的表情已达上限 | `max_count`：上限 |
+| `rate_limited` | 429 | 本人同时进行的添加、删除、排序超过 6 个 | `retry_after`：秒 |
 
 ## DELETE /api/v1/stickers/{sticker_id}
 
@@ -78,7 +79,7 @@
 - 只删收藏，不影响已经发出的表情消息。
 - 删除后这条 `sticker` 文件记录不再被引用，按 [files.md](files.md) 的无引用清理规则处理。
 
-错误：`not_found`（404）不是你的收藏表情。
+错误：`not_found`（404）不是你的收藏表情；`rate_limited`（429）见「规则」。
 
 ## PUT /api/v1/stickers/order
 
@@ -92,7 +93,7 @@
 
 响应 204。
 
-错误：`invalid_request`（400）列表不完整、有重复或有不是你的 ID，`details.expected` 为当前全部 ID（按当前顺序）。
+错误：`invalid_request`（400）列表不完整、有重复或有不是你的 ID，`details.expected` 为当前全部 ID（按当前顺序）；`rate_limited`（429）见「规则」。
 
 ## stickers\_changed
 
@@ -111,7 +112,7 @@
 
 ## 规则
 
-- **频率限制**：没有单独的限额。
+- **频率限制**：添加、删除、排序每人同时最多 6 个请求，超过时返回 429 `rate_limited`，`details.retry_after` 为要等的秒数；取列表不限。
 - **降级模式**：服务端不可达时不能添加、删除、排序；桌面端可以用本地缓存的列表显示表情面板，但表情消息要等恢复连接后才能发（降级直连只发文字、图片、文件，见 [../offline.md](../offline.md)）。
 
 ## 实现说明

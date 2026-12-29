@@ -15,7 +15,7 @@ const (
 	EventCARenew = "ca_renew" // 要求本终端立即续期设备证书，d 为 CARenewEvent
 )
 
-// 证书吊销原因（CARevokedCert.Reason）。
+// 证书吊销原因，记在 device_certs 表里，不发给终端。
 const (
 	CARevokeAccountDisabled = "account_disabled" // 账号被禁用
 	CARevokeDeviceRemoved   = "device_removed"   // 管理员移除了终端
@@ -71,18 +71,10 @@ type CADeviceCertResponse struct {
 	RenewAfter time.Time `json:"renew_after"`
 }
 
-// CARevokedCert 是吊销列表里的一张证书。
+// CARevokedCert 是吊销列表里的一张证书。只给序列号：列表发给所有参与降级的终端，不能看出是谁、什么时候、为什么被吊销。
 type CARevokedCert struct {
 	// Serial 是证书序列号。
 	Serial string `json:"serial"`
-	// UserID 是证书所属用户。
-	UserID int64 `json:"user_id"`
-	// DeviceID 是证书所属设备。
-	DeviceID string `json:"device_id"`
-	// RevokedAt 是吊销时间。
-	RevokedAt time.Time `json:"revoked_at"`
-	// Reason 是吊销原因，见 CARevoke… 常量。
-	Reason string `json:"reason"`
 }
 
 // CACRLResponse 是 GET /api/v1/ca/crl 的响应：当前的吊销列表（全量）。
@@ -215,7 +207,7 @@ type OfflineImageContent struct {
 	// Width、Height 是原图像素尺寸。
 	Width  int `json:"width"`
 	Height int `json:"height"`
-	// Quote 是引用回复，只填 msg_id。
+	// Quote 是引用回复，只填 msg_id 和 sender_id。
 	Quote *MsgQuote `json:"quote,omitempty"`
 }
 
@@ -223,7 +215,7 @@ type OfflineImageContent struct {
 type OfflineFileContent struct {
 	// File 是文件描述。
 	File OfflineFileDesc `json:"file"`
-	// Quote 是引用回复，只填 msg_id。
+	// Quote 是引用回复，只填 msg_id 和 sender_id。
 	Quote *MsgQuote `json:"quote,omitempty"`
 }
 

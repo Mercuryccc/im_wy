@@ -311,22 +311,16 @@ func (s *Server) offlineCRL(c *gin.Context) {
 	reply(c, http.StatusOK, protocol.CACRLResponse{CRLNumber: st.crlNumber, UpdatedAt: st.crlUpdated, Revoked: s.offlineRevoked()}, nil)
 }
 
-// offlineRevoked 是吊销列表：只含还没过期（含 3 天宽限）的证书，按吊销时间排序。调用方持有 mu。
+// offlineRevoked 是吊销列表：只含还没过期（含 3 天宽限）的证书，只给序列号。调用方持有 mu。
 func (s *Server) offlineRevoked() []protocol.CARevokedCert {
 	now := s.now()
 	list := []protocol.CARevokedCert{}
 	for _, ct := range offlineMod(s).certs {
 		if !ct.revokedAt.IsZero() && !now.After(ct.notAfter.Add(offlineGrace)) {
-			list = append(list, protocol.CARevokedCert{Serial: ct.serial, UserID: ct.userID, DeviceID: ct.deviceID,
-				RevokedAt: ct.revokedAt, Reason: ct.reason})
+			list = append(list, protocol.CARevokedCert{Serial: ct.serial})
 		}
 	}
-	sort.Slice(list, func(i, j int) bool {
-		if !list[i].RevokedAt.Equal(list[j].RevokedAt) {
-			return list[i].RevokedAt.Before(list[j].RevokedAt)
-		}
-		return list[i].Serial < list[j].Serial
-	})
+	sort.Slice(list, func(i, j int) bool { return list[i].Serial < list[j].Serial })
 	return list
 }
 
@@ -653,14 +647,14 @@ type offlineBody struct {
 }
 
 // offlineContent 按 msg.send 的规则校验内容（身份和群设置按当前状态），不合规时返回 nil；
-// 引用的消息找不到时去掉引用。调用方持有 mu。
+// 引用的消息找不到，或者不是签名里写的那个人发的，去掉引用。调用方持有 mu。
 func (s *Server) offlineContent(c *conv, sm protocol.OfflineSignedMessage) *offlineBody {
 	sender := c.members[sm.SenderID]
 	if c.typ == protocol.ConvTypeGroup && c.muteAll && sender.role == protocol.ConvRoleMember {
 		return nil
 	}
 	b := &offlineBody{}
-	var quoteID string
+	var quote *protocol.MsgQuote
 	switch sm.Kind {
 	case protocol.MsgKindText:
 		var t protocol.TextContent
@@ -678,30 +672,26 @@ func (s *Server) offlineContent(c *conv, sm protocol.OfflineSignedMessage) *offl
 		if t.MentionAll {
 			b.mentioned = convActiveIDs(c)
 		}
-		if t.Quote != nil {
-			quoteID = t.Quote.MsgID
-		}
+		quote = t.Quote
 	case protocol.MsgKindImage:
 		var ic protocol.OfflineImageContent
 		if json.Unmarshal(sm.Content, &ic) != nil || ic.Width <= 0 || ic.Height <= 0 || !offlineDescOK(ic.File) {
 			return nil
 		}
 		b.desc, b.width, b.height = ic.File, ic.Width, ic.Height
-		if ic.Quote != nil {
-			quoteID = ic.Quote.MsgID
-		}
+		quote = ic.Quote
 	default:
 		var fc protocol.OfflineFileContent
 		if json.Unmarshal(sm.Content, &fc) != nil || !offlineDescOK(fc.File) {
 			return nil
 		}
 		b.desc = fc.File
-		if fc.Quote != nil {
-			quoteID = fc.Quote.MsgID
-		}
+		quote = fc.Quote
 	}
-	if quoteID != "" {
-		b.quote = s.convQuote(c, sender, quoteID)
+	if quote != nil {
+		if b.quote = s.convQuote(c, sender, quote.MsgID); b.quote != nil && quote.SenderID != 0 && quote.SenderID != b.quote.SenderID {
+			b.quote = nil
+		}
 		if b.text != nil {
 			b.text.Quote = b.quote
 		}
@@ -710,7 +700,7 @@ func (s *Server) offlineContent(c *conv, sm protocol.OfflineSignedMessage) *offl
 }
 
 func offlineDescOK(d protocol.OfflineFileDesc) bool {
-	return d.Name != "" && d.Size > 0 && offlineSHA256.MatchString(d.SHA256)
+	return fileNameProblem(d.Name, fileNameMax) == "" && d.Size > 0 && offlineSHA256.MatchString(d.SHA256)
 }
 
 // offlineFile 找补传时绑定的文件：必须由提交者上传、用途为 chat、属于同一会话，SHA-256 和大小与文件描述一致；

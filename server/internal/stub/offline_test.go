@@ -187,8 +187,7 @@ func TestOfflineCRLAndPeers(t *testing.T) {
 		t.Fatalf("logout = %d", r.status)
 	}
 	crl = convOK[protocol.CACRLResponse](t, call(t, srv, http.MethodGet, "/api/v1/ca/crl", wl.AccessToken, "", nil), http.StatusOK)
-	if crl.CRLNumber != 2 || len(crl.Revoked) != 1 || crl.Revoked[0].Serial != zc.Serial || crl.Revoked[0].UserID != 17 ||
-		crl.Revoked[0].Reason != protocol.CARevokeLoggedOut {
+	if crl.CRLNumber != 2 || len(crl.Revoked) != 1 || crl.Revoked[0].Serial != zc.Serial {
 		t.Fatalf("crl after logout = %+v", crl)
 	}
 	if ev := decode[protocol.CACRLEvent](t, a.read().D); ev.CRLNumber != 2 || len(ev.Revoked) != 1 {
@@ -289,6 +288,8 @@ func TestOfflineSync(t *testing.T) {
 		return protocol.OfflineSignedMessage{ID: offlineMsgID(n), ConvID: 2049, SenderID: 21, DeviceID: ll.DeviceID, CertSerial: lc.Serial,
 			Kind: protocol.MsgKindText, Content: mustJSON(text("李娜降级时发的")), HLC: offlineHLC(at)}
 	}
+	turned := desc
+	turned.Name = "工资表\u202excod.docx" // 改变文字方向的字符
 	mismatch := offlineSign(t, wKey, wq(11, 1101, protocol.MsgKindFile, map[string]any{"file": desc}, now))
 	mismatch.FileID = 5203
 	fileItem := offlineSign(t, wKey, wq(12, 1101, protocol.MsgKindFile, map[string]any{"file": desc}, now))
@@ -303,6 +304,7 @@ func TestOfflineSync(t *testing.T) {
 		mismatch, fileItem,
 		offlineSign(t, wKey, wq(13, 2048, protocol.MsgKindText, mention, now)),
 		offlineSign(t, lKey, lnMsg(1, revokedAt.Add(-time.Minute))), // ID 已被王强在另一个会话里用了
+		offlineSign(t, wKey, wq(14, 1101, protocol.MsgKindFile, map[string]any{"file": turned}, now)),
 	}
 	res = ok[protocol.OfflineSyncResponse](t, c.request(protocol.FrameSyncOffline, protocol.OfflineSyncRequest{Items: items}))
 	var got []string
@@ -310,7 +312,7 @@ func TestOfflineSync(t *testing.T) {
 		got = append(got, r.Result+":"+r.Reason)
 	}
 	want := "[created: exists: rejected:bad_format rejected:bad_signature rejected:cert_unknown rejected:not_member rejected:invalid_content " +
-		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content rejected:id_conflict]"
+		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content rejected:id_conflict rejected:invalid_content]"
 	if fmt.Sprint(got) != want {
 		t.Fatalf("results = %v", got)
 	}
@@ -335,6 +337,20 @@ func TestOfflineSync(t *testing.T) {
 	h := convOK[protocol.ConvHistoryResponse](t, convDo(t, srv, wl.AccessToken, http.MethodGet, "/1101/messages?msg_ids="+offlineMsgID(12), nil), http.StatusOK)
 	if fc := decode[protocol.FileContent](t, h.Items[0].Content); fc.File.ID != 5204 || fc.File.Name != "现场照片.zip" {
 		t.Fatalf("file = %+v", fc)
+	}
+
+	// 引用的消息不是签名里写的那个人发的，去掉引用。
+	quote := func(n int, sender int64) protocol.OfflineSyncItem {
+		return offlineSign(t, wKey, wq(n, 2048, protocol.MsgKindText, protocol.TextContent{Text: "同意", Quote: &protocol.MsgQuote{MsgID: offlineMsgID(1), SenderID: sender}}, now))
+	}
+	ok[protocol.OfflineSyncResponse](t, c.request(protocol.FrameSyncOffline, protocol.OfflineSyncRequest{Items: []protocol.OfflineSyncItem{quote(40, 9), quote(41, 0), quote(42, 21)}}))
+	h = convOK[protocol.ConvHistoryResponse](t, convDo(t, srv, wl.AccessToken, http.MethodGet, "/2048/messages?msg_ids="+offlineMsgID(40)+","+offlineMsgID(41)+","+offlineMsgID(42), nil), http.StatusOK)
+	quoted := map[string]bool{}
+	for _, m := range h.Items {
+		quoted[m.ID] = decode[protocol.TextContent](t, m.Content).Quote != nil
+	}
+	if len(quoted) != 3 || !quoted[offlineMsgID(40)] || !quoted[offlineMsgID(41)] || quoted[offlineMsgID(42)] {
+		t.Fatalf("带引用的 = %v", quoted)
 	}
 
 	// 文件名用签名里的，不允许的类型不收；发送者离开以后只收仍在会话里的人代交的。

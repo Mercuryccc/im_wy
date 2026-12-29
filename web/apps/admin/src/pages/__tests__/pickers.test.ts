@@ -2,6 +2,7 @@ import type { UserRef } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import DeptPicker from '../org/DeptPicker.vue'
+import GroupPicker from '../open/GroupPicker.vue'
 import MemberPicker from '../org/MemberPicker.vue'
 import PeoplePicker from '../org/PeoplePicker.vue'
 import { useDepts } from '../org/useDepts'
@@ -74,6 +75,23 @@ describe('选人框：只选进点过的人', () => {
     await press('领导', 'Enter')
     await press('领导', 'Enter')
     expect(ids.value).toEqual([2, 1])
+  })
+
+  it.each([
+    ['人员', 'GET /admin/user-search', '张', () => h(PeoplePicker, { label: '人员', modelValue: [] })],
+    ['领导', 'GET /admin/users', '张', () => h(MemberPicker, { deptId: 3, picked: [], placeholder: '领导', modelValue: [] })],
+    ['可以发消息的群', 'GET /admin/apps/group-options', '群', () => h(GroupPicker, { label: '可以发消息的群', modelValue: [] })],
+  ])('%s：关键词超过 100 字的不检索，写明最多多少字；删短了照常检索', async (label, api, word, view) => {
+    const asked: string[] = []
+    on(api, (query: { q?: string }) => (asked.push(query.q ?? ''), { items: [], total: 0 }))
+    await open(defineComponent(() => view))
+    asked.length = 0
+    await fill(label, word.repeat(101))
+    await vi.waitFor(() => byText('.el-select-dropdown__empty', '最多 100 字'))
+    expect(asked).toEqual([])
+    await fill(label, ` ${word.repeat(100)} `)
+    await vi.waitFor(() => expect(asked).toEqual([word.repeat(100)]))
+    expect(document.querySelector('.el-select-dropdown__empty')?.textContent ?? '').not.toContain('最多')
   })
 
   it('选多个部门的：打开、筛选、选中以后按回车都不会去掉已选的；方向键高亮了哪个就选哪个', async () => {

@@ -137,7 +137,7 @@
 | `not_found` | 404 | 会话、空间或目录不存在，或无权知道它是否存在 | — |
 | `space_quota_exceeded` | 409 | 空间剩余容量不足 | `quota_bytes` 容量、`used_bytes` 已用、`need_bytes` 本次需要，字节（同 [spaces.md](spaces.md)） |
 | `invalid_request` | 400 | 字段缺失或格式不对；`purpose` 为 `open` 或 `avatar` | `fields` |
-| `rate_limited` | 429 | 创建过于频繁，或本人未完成的上传太多 | `reason`：`too_frequent` 或 `too_many_uploads` |
+| `rate_limited` | 429 | 创建过于频繁、本人未完成的上传太多，或本人同时进行的创建、取消请求超过 6 个 | `reason`：`too_frequent` 或 `too_many_uploads`，同时进行的超过时没有；`retry_after`：秒 |
 
 示例（服务器已有相同文件，返回秒传挑战）：
 
@@ -293,6 +293,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 
 - 响应 204；会话不存在也返回 204。
 - 已完成的会话返回 409 `conflict`：文件已入库，用不到的文件按「用途」里的规则清理。
+- 本人同时进行的创建、取消请求超过 6 个时返回 429 `rate_limited`。
 
 ## GET /api/v1/files/{file_id}
 
@@ -408,7 +409,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
 | `unauthorized` | 401 | 没带令牌也没带票据，或令牌无效 | — |
-| `download_ticket_invalid` | 403 | 票据无效、过期、已用过，或不是这个文件的 | — |
+| `download_ticket_invalid` | 403 | 票据无效、过期、已用过，不是这个文件的，或签发以后账号停用了、那次登录结束了 | — |
 | `not_found` | 404 | 文件不存在，或无权访问 | — |
 | `file_gone` | 410 | 所在消息已撤回或已过保留期 | `reason` |
 | `range_not_satisfiable` | 416 | Range 超出文件大小；响应头带 `Content-Range: bytes */<总大小>` | `size` |
@@ -429,6 +430,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 
 - 5 分钟内有效，只能用一次：第一次下载请求到达时即作废（存 Redis，取用即删）。
 - 只能下载签发时指定的文件；下载时按签发人的身份重新校验权限。
+- 签发时的那次登录要还有效：账号停用，或那次登录退出、被强制下线、被远程擦除、过期以后，票据作废；同一台终端重新登录也不能再用以前的票据。
 - 票据是 [README.md](../README.md)「认证」里“令牌不放进 URL”的唯一例外：服务端访问日志把 `ticket` 参数的值替换成 `***`，票据不写进任何日志。
 - 浏览器端拿到 `url` 后用 `<a href download>` 交给浏览器下载。
 - 浏览器原生下载中断后，浏览器自带的“继续”会因票据已用过而失败，需要重新点下载。
@@ -536,6 +538,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 | --- | --- |
 | 创建上传 | 每人每分钟 60 次 |
 | 未完成的上传会话 | 每人同时最多 20 个 |
+| 创建、取消上传 | 每人同时最多 6 个请求，两种合计 |
 | 分块上传 | 每人同时最多 6 个请求（够两个文件各 3 路并发） |
 | 完成上传、秒传应答 | 每人同时最多 6 个请求 |
 | 申请下载票据 | 每人每分钟 60 次 |
@@ -638,7 +641,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - `If-Range` 只认 `ETag`，日期形式一律当作对不上，返回整个文件。
   - `Content-Disposition` 的 `filename` 把非 ASCII 字符、`"` 和 `\` 换成下划线。
   - 同时带了 `ticket` 和 `Authorization` 时按票据处理。
-- `POST …/download-ticket`：票据记下签发人的用户和终端，存在 Redis（键是票据的 SHA-256，不存原文）；Redis 不可用时回 500。
+- `POST …/download-ticket`：票据记下签发人的用户、终端和会话，存在 Redis（键是票据的 SHA-256，不存原文）；Redis 不可用时回 500。
 - 操作日志：10 分钟内的合并靠 Redis 记一个键；Redis 不可用时改在 im-server 的内存里合并，刚断开、刚恢复、im-server 重启时可能多记一条。
 - 缩略图任务（im-worker 的队列 `file.thumbnail`，同时处理 2 个，每个最长 2 分钟）：
   - 建文件记录时（完成上传、秒传答对），名称是 JPG、PNG、GIF、WebP、BMP 的，blob 的 `thumb_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只生成一次，先以别的名称传过的内容，以图片名称再传时才安排。

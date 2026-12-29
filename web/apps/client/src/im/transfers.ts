@@ -152,6 +152,8 @@ const delivered = new Set<string>()
 /** 图片任务的本机文件：上传完成后拿它直接显示，不等缩略图。 */
 const localImages = new Map<string, Blob>()
 const MAX_FINISHED = 100
+/** 传完了、后面的事还没做好的（文件库还没登记，files/uploads.ts 接上）：不能从列表里去掉。 */
+export const unfinished: { test?: (s: UploadSnapshot) => boolean } = {}
 
 uploads.onChange((s) => {
   const list = uploadList.value
@@ -167,7 +169,7 @@ uploads.onChange((s) => {
     next = [...list, s]
   }
   // 已完成的只留最近 100 个
-  const done = next.filter((x) => x.phase === 'done')
+  const done = next.filter((x) => x.phase === 'done' && !unfinished.test?.(x))
   if (done.length > MAX_FINISHED) {
     const drop = new Set(done.slice(0, done.length - MAX_FINISHED).map((x) => x.id))
     next = next.filter((x) => !drop.has(x.id))
@@ -315,6 +317,7 @@ export async function downloadFile(file: { id: number; name: string; size: numbe
     toast('文件还没有上传，不能下载', 'warn')
     return false
   }
+  file = { ...file, name: plainName(file.name) }
   try {
     const { downloads, pickSave } = desktopHooks
     if (downloads && pickSave) {

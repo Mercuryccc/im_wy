@@ -127,13 +127,14 @@ func (s *Service) Info(ctx context.Context, userID, fileID int64) (*protocol.Fil
 }
 
 type ticketValue struct {
-	FileID   int64  `json:"file_id"`
-	UserID   int64  `json:"user_id"`
-	DeviceID string `json:"device_id"`
+	FileID    int64  `json:"file_id"`
+	UserID    int64  `json:"user_id"`
+	DeviceID  string `json:"device_id"`
+	SessionID []byte `json:"session_id"`
 }
 
 // Ticket 签发一次性下载票据（files.md「POST /api/v1/files/{file_id}/download-ticket」）：存 Redis，5 分钟内用一次。
-func (s *Service) Ticket(ctx context.Context, userID int64, deviceID string, fileID int64) (*protocol.FileDownloadTicketResponse, error) {
+func (s *Service) Ticket(ctx context.Context, userID int64, deviceID string, sessionID []byte, fileID int64) (*protocol.FileDownloadTicketResponse, error) {
 	if err := s.rateLimit(ctx, limitTicket, strconv.FormatInt(userID, 10), limitTicketRate, "too_frequent"); err != nil {
 		return nil, err
 	}
@@ -143,7 +144,7 @@ func (s *Service) Ticket(ctx context.Context, userID int64, deviceID string, fil
 	if s.kv == nil {
 		return nil, errors.New("file: 没有接 Redis，不能签发下载票据")
 	}
-	v, _ := json.Marshal(ticketValue{FileID: fileID, UserID: userID, DeviceID: deviceID})
+	v, _ := json.Marshal(ticketValue{FileID: fileID, UserID: userID, DeviceID: deviceID, SessionID: sessionID})
 	ticket := ticketPrefix + kv.NewCode()
 	if err := s.kv.PutOnce(ctx, ticketKind, ticket, string(v), ticketTTL); err != nil {
 		return nil, err
@@ -154,7 +155,7 @@ func (s *Service) Ticket(ctx context.Context, userID int64, deviceID string, fil
 }
 
 // UseTicket 取用下载票据，返回签发人；票据无效、过期、已用过或不是这个文件的回 download_ticket_invalid。
-// 取用即作废，之后照常按签发人的身份校验权限。
+// 签发以后账号停用了、那次登录已经退出或被下线的也不行。取用即作废，之后照常按签发人的身份校验权限。
 func (s *Service) UseTicket(ctx context.Context, ticket string, fileID int64) (userID int64, deviceID string, err error) {
 	bad := fail(http.StatusForbidden, protocol.CodeFileDownloadTicketInvalid, "下载链接已失效，请重新下载", nil)
 	if s.kv == nil || len(ticket) <= len(ticketPrefix) || ticket[:len(ticketPrefix)] != ticketPrefix {
@@ -166,6 +167,13 @@ func (s *Service) UseTicket(ctx context.Context, ticket string, fileID int64) (u
 	}
 	var v ticketValue
 	if !ok || json.Unmarshal([]byte(raw), &v) != nil || v.FileID != fileID {
+		return 0, "", bad
+	}
+	live, err := s.q.SessionLive(ctx, db.SessionLiveParams{ID: v.SessionID, ExpiresAt: s.now()})
+	if err != nil {
+		return 0, "", err
+	}
+	if !live {
 		return 0, "", bad
 	}
 	return v.UserID, v.DeviceID, nil

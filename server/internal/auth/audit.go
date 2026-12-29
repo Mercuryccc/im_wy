@@ -52,6 +52,9 @@ func (s *Service) recordFailed(ctx context.Context, username string, u User, e *
 		why = e.Body.Msg
 	}
 	detail := map[string]any{"username": username, "code": e.Body.Code}
+	if e.Body.Code == protocol.CodeAdminDeviceWiped {
+		detail["device_id"] = e.Body.Details["device_id"]
+	}
 	if u.ID == 0 {
 		s.recordUnknown(ctx, "auth.login_failed", username, ip, "登录失败："+why, detail)
 		return

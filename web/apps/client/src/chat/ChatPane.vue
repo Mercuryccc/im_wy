@@ -186,7 +186,7 @@ function rowKey(row: (typeof rows.value)[number]): string {
 function fileStateOf(row: RowVM) {
   if (row.kind !== 'message' || !row.file) return undefined
   return {
-    direct: row.localFile && { ...row.localFile, receiving: receivingOf(row.key) },
+    direct: row.localFile && { ...row.localFile, receiving: receivingOf(convId.value, row.key) },
     instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), interrupted: isInterrupted(row.file.id), saved: !!savedPathOf(row.file.id) }
 }
 
