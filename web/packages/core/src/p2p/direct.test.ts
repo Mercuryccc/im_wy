@@ -231,6 +231,52 @@ describe('降级时的接收', () => {
     expect((await wang.badge(DIRECT))[0]).toBe(1)
   })
 
+  it('编号已经是别的消息的：不确认，发送者那边不算送达；恢复后两条都在', async () => {
+    const { server, wang, zhang, chen, all } = await office()
+    for (const t of all) t.down()
+    let go!: () => void
+    const gate = new Promise<void>((resolve) => (go = resolve))
+    chen.link.gate = () => gate
+    const id = await chen.sync.sendMessage(GROUP, 'text', text('陈晨的'))
+    const raw = encodeRaw({ id, conv_id: GROUP, sender_id: 17, device_id: 'dv_17', cert_serial: 's-dv_17', kind: 'text', content: text('张伟的'), hlc: hlcAt(Date.now()) })!
+    await zhang.link.request(zhang.direct.reach.target(server.net.peer(9, 'dv_9')), 'p2p.msg', { raw, sig: await zhang.link.sign(raw) })
+    go()
+    await run(1_000)
+    const { p2p } = await chen.last(GROUP)
+    expect(p2p!.acks?.map((a) => a.device_id).sort()).toEqual(['dv_17', 'dv_9b'])
+    expect(p2p!.refused).toEqual([{ user_id: 9, device_id: 'dv_9', code: 'id_conflict' }])
+    expect(await wang.texts(GROUP)).toEqual(['张伟的'])
+    for (const t of all) t.back()
+    await run(10_000)
+    expect((await wang.texts(GROUP)).sort()).toEqual(['张伟的', '陈晨的'].sort())
+  })
+
+  it('同一个人用同一个编号发了别的内容：不确认，留着先收到的；已经存档、撤回了的照常确认', async () => {
+    const f = await forge()
+    expect(await f.send()).toBe('ok')
+    const [first] = await f.stored()
+    const other = encodeRaw({ id: first!.id, conv_id: DIRECT, sender_id: 17, device_id: 'dv_17', cert_serial: 's-dv_17', kind: 'text', content: text('别的'), hlc: first!.hlc })!
+    const target = f.zhang.direct.reach.target(f.server.net.peer(9, 'dv_9'))
+    await expect(f.zhang.link.request(target, 'p2p.msg', { raw: other, sig: await f.zhang.link.sign(other) })).rejects.toMatchObject({ code: 'id_conflict' })
+    expect(await f.wang.texts(DIRECT)).toEqual(['你好'])
+    const archived = { ...first!, seq: 1, sender_kind: 'user', p2p: undefined }
+    for (const over of [{}, { content: undefined, recalled: { by_kind: 'user', by: 17, at: '' } }]) {
+      await f.wang.store.putMessage({ ...archived, ...over })
+      expect(await f.send()).toBe('ok')
+    }
+    await f.wang.store.putMessage({ ...archived, sender_id: 21, recalled: undefined })
+    expect(await f.send()).toBe('id_conflict')
+  })
+
+  it('编号和本机还没发出去的一样：不收，本机那条不动', async () => {
+    const id = uuid7()
+    const f = await forge({ conv_id: GROUP, id })
+    const mine = { conv_id: GROUP, id, sender_kind: 'user', sender_id: 9, kind: 'sticker', content: {}, hlc: hlcAt(1), local: { status: 'failed' as const } }
+    await f.wang.store.putMessage(mine)
+    expect(await f.send()).toBe('id_conflict')
+    expect(await f.stored()).toEqual([mine])
+  })
+
   it('一次补发 150 条积压的消息全部收下；一个人连着发太多就先不收，过一会再收，不影响别人', async () => {
     const { wang, zhang, chen, all } = await office()
     for (const t of all) t.down()
