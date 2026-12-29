@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -16,6 +17,7 @@ import (
 const (
 	searchDefault = 20
 	searchMax     = 50
+	searchTextMax = 100 // 关键词最多多少字
 )
 
 // People 是人员索引，由 search.Index 实现。
@@ -31,8 +33,11 @@ func (h *Handler) searchUsers(c *gin.Context, a *Actor) (int, any, error) {
 	}
 	fields := map[string]string{}
 	text := strings.TrimSpace(q.Q)
-	if text == "" {
+	switch {
+	case text == "":
 		fields["q"] = "required"
+	case utf8.RuneCountInString(text) > searchTextMax:
+		fields["q"] = "too_long"
 	}
 	if q.Limit < 0 || q.Limit > searchMax {
 		fields["limit"] = "out_of_range"

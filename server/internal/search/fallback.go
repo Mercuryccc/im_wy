@@ -24,7 +24,7 @@ const (
 	scanSlots = 4     // 全部人同时最多几个扫描，每人最多一个
 	scanWait  = 2 * time.Second
 	scanTime  = 5 * time.Second
-	aliveFor  = 5 * time.Second // Elasticsearch 能不能用，按这段时间里最近一次查询的结果
+	aliveFor  = 5 * time.Second // 消息索引能不能用，按这段时间里最近一次查它的结果
 )
 
 // scans 是正在进行的扫描。
@@ -139,7 +139,7 @@ func (s *Service) scan(ctx context.Context, userID, convID, joined, senderID, be
 	return resp, s.show(ctx, resp.Items, found)
 }
 
-// saw 记下一次查询以后 Elasticsearch 能不能用；别的错误（对方断开、游标不对）看不出来。
+// saw 记下一次查询以后消息索引能不能用；别的错误（对方断开、游标不对）看不出来。
 func (s *Service) saw(err error) {
 	down := errors.Is(err, es.ErrUnavailable) || errors.Is(err, errNoReply)
 	if err != nil && !down && !errors.Is(err, errTooBroad) {
@@ -150,7 +150,7 @@ func (s *Service) saw(err error) {
 	s.up, s.sawAt = !down, time.Now()
 }
 
-// alive 判断 Elasticsearch 现在能不能用，最近没有查过时查一次 r 的首页。
+// alive 判断消息索引现在能不能用，最近没有查过时查一次 r 的首页。
 func (s *Service) alive(ctx context.Context, r request) bool {
 	s.mu.Lock()
 	up, at := s.up, s.sawAt

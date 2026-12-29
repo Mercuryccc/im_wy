@@ -757,7 +757,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | POST /admin/users/batch | 逐人执行，结果放在 `items[].ok`/`err`；`move_dept` 时部门不在范围内，整个请求返回 403 |
 | POST /admin/users/export | 真的 xlsx（文件名“人员-YYYYMMDD.xlsx”）；超过 5000 人返回 400 |
 | GET /admin/locked-users | 根据登录接口的输错计数生成列表 |
-| GET /admin/user-search | 按姓名、拼音、首字母、工号、部门名匹配，按相关度排序，默认 20 条，最多 50 条 |
+| GET /admin/user-search | 关键词最多 100 字。按姓名、拼音、首字母、工号、部门名匹配，按相关度排序，默认 20 条，最多 50 条 |
 | GET /admin/roles | 系统管理员在前，部门管理员在后 |
 | PUT /admin/users/{user_id}/roles | 整体替换；校验 `invalid_role`、`dept_required`、`dept_not_found`、`not_direct_member`、`account_disabled`；撤销系统管理员角色时依次检查内置、最后一名、本人；部门群里的群管理员身份随之调整 |
 | GET /admin/depts | 平铺返回；部门管理员拿到范围内的部门，所管部门的上级只给 id、parent_id、name、sort |

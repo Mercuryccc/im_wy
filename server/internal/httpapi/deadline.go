@@ -20,6 +20,8 @@ const (
 const (
 	headerTimeout = 10 * time.Second
 	idleTimeout   = 2 * time.Minute
+	// headerMax 是请求行和请求头合起来的上限，默认的 1 MB 太宽。最长的是登录授权地址：各参数都到上限、全部写成 %XX 时约 68 KB。
+	headerMax = 96 << 10
 )
 
 // NewServer 返回带时限的 http.Server，地址和 TLS 由调用方填。`OPTIONS *` 也交给 h：net/http 自带的处理不经过我们的中间件，
@@ -30,7 +32,7 @@ func NewServer(h http.Handler) *http.Server { return newServer(h, jsonTimeout) }
 // 到时间要通知对方，这时通知也发不出去，处理函数一直不返回，所以只靠 jsonWithin 不够。
 // 它对 HTTP/2 上的下载也有效：电脑休眠等原因超过 1 分钟什么都收不了时，下载会断开，客户端按断点续传；收得慢的不会断。
 func newServer(h http.Handler, stall time.Duration) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout, DisableGeneralOptionsHandler: true,
+	return &http.Server{Handler: h, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: headerMax, DisableGeneralOptionsHandler: true,
 		HTTP2: &http.HTTP2Config{WriteByteTimeout: stall}}
 }
 

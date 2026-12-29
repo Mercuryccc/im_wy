@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -101,11 +102,21 @@ func (s *Indexer) syncPeople(ctx context.Context, last int64, force bool) (int64
 
 var escapeWildcard = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`)
 
-// People 按姓名、全拼、首字母、工号、部门名找人，返回用户 ID，按相关度排列；空格分开的词都要符合。
+const peopleWords = 10 // 找人时最多看几个词，每个词要好几个查询条件
+
+// People 按姓名、全拼、首字母、工号、部门名找人，返回用户 ID，按相关度排列；空格分开的词都要符合，不重复的前 10 个以后的不看。
 // depts 不为 nil 时只找这些部门（含下级）里的人。索引可能稍晚于组织数据，调用方取资料时按 MySQL 里现在的为准。
 func (x *Index) People(ctx context.Context, q string, depts []int64, limit int) ([]int64, error) {
 	var must []obj
+	var words []string
 	for _, w := range strings.Fields(strings.ToLower(clean(q))) {
+		if len(words) == peopleWords {
+			break
+		}
+		if slices.Contains(words, w) {
+			continue
+		}
+		words = append(words, w)
 		should := []obj{
 			{"match": obj{"name": obj{"query": w, "operator": "and", "boost": 3}}},
 			{"match": obj{"name.ngram": obj{"query": w, "operator": "and"}}},

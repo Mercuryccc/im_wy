@@ -567,6 +567,7 @@
 | 文件 · 正文抽取，AI · 公网敏感词 | http/files.md、http/ai.md | 接口不变。PDF 解析超时的在慢队列里再试一次，给 30 秒；部首编码的字换成正常汉字再存，判断敏感词时也算一样；群消息材料里每行开头的竖线不算进汉字之间的间隔 |
 | 即时通讯 · 会话对象 | http/convs.md、messages.md | 已退出、被移出、群已解散的群聊，会话对象里的 `name` 是离开时的群名，`owner_id`、`mute_all` 不出现，`member_count` 为 0；转发已离开的群的消息时，聊天记录标题用离开时的群名 |
 | 文件 · 文件名规则 | http/files.md、http/spaces.md、offline.md、stub.md | 文件名、目录名不能含改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），上传、重命名、应用上传返回 `invalid_char`，补传判为 `invalid_content`；U+200D（表情用）不受影响 |
+| 管理后台 · 人员，统一认证 · OIDC | http/admin.md、sso.md、stub.md | `GET /api/v1/admin/user-search` 的 `q` 最多 100 字，超过返回 `invalid_request`（`fields.q` 为 `too_long`）。请求行和请求头合起来最多 96 KB，超过返回 431；HTTP/2 上单独一个地址或请求头就超过的，直接断开这条连接，没有响应 |
 | 开放平台与统一认证 · 单点退出，管理后台 · 运行监控 | sso.md | 接口不变。退出通知一次请求最多等 5 秒、一条通知最多 30 秒；CAS 的对方返回 5xx 时不再发其余票据，等重试；每个系统最多记 20 张票据；按应用分成 4 条队列，`queues` 里多出 `sso.logout_2` 到 `sso.logout_4` |
 | 即时通讯 · 消息收发 | ws.md | 待确认加一条：普通成员一条消息最多 @ 多少人（建议 20，等负责人定），现在不限 |
 | 文件 · 缩略图与正文抽取，开放平台 · 应用管理，管理后台 · 运行监控 | http/files.md、http/apps.md、offline.md | 接口不变。有分量重复扫描的普通 JPEG、各次扫描的分量数合计 × 像素太多的渐进式 JPEG、帧和画布大小不同的带透明 WebP 的缩略图记为 `failed`；同一个人 10 分钟里超过 60 张的缩略图进新的慢队列 `file.thumbnail_slow`（缩略图（大批）），`queues` 里多出这一条；应用图标扫描超过 100 次返回 `invalid_image`；名称是文本、内容是 PDF 或 Office 文件的，不再按文本抽取；占内存多的图一次只解一张，快队列里没有轮到的转到慢队列；im-worker 加内存软上限 `IM_WORKER_MEMORY_MB`，默认 4096 |

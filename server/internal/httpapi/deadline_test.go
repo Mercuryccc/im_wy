@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -173,8 +174,15 @@ func TestJSONDeadline(t *testing.T) {
 	}
 }
 
-// dialH2 用 HTTP/2 连上，把流量窗口开到最大，请求 n 次 path；之后只有 read 为 true 时才读。
-func dialH2(t *testing.T, srv *httptest.Server, path string, n int, read bool) {
+const h2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+func h2Frame(kind, flags byte, stream uint32, payload []byte) []byte {
+	out := binary.BigEndian.AppendUint32(nil, uint32(len(payload))<<8|uint32(kind)) //nolint:gosec // 都很短
+	return append(binary.BigEndian.AppendUint32(append(out, flags), stream), payload...)
+}
+
+// openH2 连上，协商用 HTTP/2。
+func openH2(t *testing.T, srv *httptest.Server) *tls.Conn {
 	t.Helper()
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
@@ -186,17 +194,20 @@ func dialH2(t *testing.T, srv *httptest.Server, path string, n int, read bool) {
 	if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
 		t.Fatalf("协商到的是 %q", p)
 	}
-	frame := func(kind, flags byte, stream uint32, payload []byte) []byte {
-		out := binary.BigEndian.AppendUint32(nil, uint32(len(payload))<<8|uint32(kind)) //nolint:gosec // 都很短
-		return append(binary.BigEndian.AppendUint32(append(out, flags), stream), payload...)
-	}
+	return conn
+}
+
+// dialH2 用 HTTP/2 连上，把流量窗口开到最大，请求 n 次 path；之后只有 read 为 true 时才读。
+func dialH2(t *testing.T, srv *httptest.Server, path string, n int, read bool) {
+	t.Helper()
+	conn := openH2(t, srv)
 	const window = 1<<31 - 1
-	out := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-	out = append(out, frame(4, 0, 0, binary.BigEndian.AppendUint32([]byte{0, 4}, window))...) // SETTINGS_INITIAL_WINDOW_SIZE
-	out = append(out, frame(8, 0, 0, binary.BigEndian.AppendUint32(nil, window-65535))...)    // WINDOW_UPDATE
-	head := append([]byte{0x82, 0x87, 0x01, 1, 'x', 0x04, byte(len(path))}, path...)          //nolint:gosec // path 很短；依次是 GET、https、主机名 x、path
+	out := []byte(h2Preface)
+	out = append(out, h2Frame(4, 0, 0, binary.BigEndian.AppendUint32([]byte{0, 4}, window))...) // SETTINGS_INITIAL_WINDOW_SIZE
+	out = append(out, h2Frame(8, 0, 0, binary.BigEndian.AppendUint32(nil, window-65535))...)    // WINDOW_UPDATE
+	head := append([]byte{0x82, 0x87, 0x01, 1, 'x', 0x04, byte(len(path))}, path...)            //nolint:gosec // path 很短；依次是 GET、https、主机名 x、path
 	for i := range n {
-		out = append(out, frame(1, 5, uint32(2*i+1), head)...) //nolint:gosec // 序号很小
+		out = append(out, h2Frame(1, 5, uint32(2*i+1), head)...) //nolint:gosec // 序号很小
 	}
 	if _, err := conn.Write(out); err != nil {
 		t.Fatal(err)
@@ -249,4 +260,79 @@ func TestHTTP2Stall(t *testing.T) {
 	wait("一直在读的下载", 1, false)
 	dialH2(t, srv, "/json", 4, false)
 	wait("对方不读的 JSON", 4, true)
+}
+
+// 请求头太长：HTTP/1.1 返回 431；HTTP/2 上单独一个地址就超过的断开整条连接，没有响应。都不进处理函数。
+func TestHeaderLimit(t *testing.T) {
+	served := make(chan int, 4)
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { served <- len(r.URL.Path) }))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	plain := httptest.NewUnstartedServer(nil)
+	plain.Config = NewServer(srv.Config.Handler)
+	plain.Start()
+	t.Cleanup(plain.Close)
+	const fits, over = 80 << 10, 2 * headerMax
+	check := func(name string, got, want, handled int) {
+		t.Helper()
+		if got != want || len(served) != handled {
+			t.Errorf("%s = %d，处理了 %d 个；应为 %d，处理 %d 个", name, got, len(served), want, handled)
+		}
+		for len(served) > 0 {
+			<-served
+		}
+	}
+
+	for _, c := range []struct{ n, status, handled int }{{fits, http.StatusOK, 1}, {over, http.StatusRequestHeaderFieldsTooLarge, 0}} {
+		conn, err := net.Dial("tcp", plain.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _, _ = io.WriteString(conn, "GET /"+strings.Repeat("a", c.n-1)+" HTTP/1.1\r\nHost: x\r\n\r\n") }()
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("HTTP/1.1，%d 字节 = %v", c.n, err)
+		}
+		_, _ = resp.Body.Close(), conn.Close()
+		check(fmt.Sprintf("HTTP/1.1，%d 字节", c.n), resp.StatusCode, c.status, c.handled)
+	}
+
+	const headers, goAway = 1, 7
+	for _, c := range []struct{ n, frame, handled int }{{fits, headers, 1}, {over, goAway, 0}} {
+		conn := openH2(t, srv)
+		head := []byte{0x82, 0x87, 0x01, 1, 'x', 0x04, 0x7f} // GET、https、主机名 x、path；path 的长度每个字节写 7 位
+		for v := c.n - 127; ; v >>= 7 {
+			if v < 128 {
+				head = append(head, byte(v)) //nolint:gosec // 小于 128
+				break
+			}
+			head = append(head, byte(v&127|128)) //nolint:gosec // 只取低 7 位
+		}
+		head = append(append(head, '/'), strings.Repeat("a", c.n-1)...)
+		out := append([]byte(h2Preface), h2Frame(4, 0, 0, nil)...)
+		for kind, flags := byte(headers), byte(1); len(head) > 0; kind, flags = 9, 0 { // HEADERS，后面接 CONTINUATION
+			part := head[:min(len(head), 16<<10)]
+			if head = head[len(part):]; len(head) == 0 {
+				flags |= 4
+			}
+			out = append(out, h2Frame(kind, flags, 1, part)...)
+		}
+		go func() { _, _ = conn.Write(out) }()
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		var got int // 收到响应头或者 GOAWAY 为止
+		for got != headers && got != goAway {
+			var h [9]byte
+			if _, err := io.ReadFull(conn, h[:]); errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("HTTP/2，%d 字节：一直没有回应", c.n)
+			} else if err != nil { // 没来得及读到 GOAWAY 就断了
+				got = goAway
+				break
+			}
+			got = int(h[3])
+			_, _ = io.CopyN(io.Discard, conn, int64(binary.BigEndian.Uint32(h[:])>>8))
+		}
+		check(fmt.Sprintf("HTTP/2，%d 字节", c.n), got, c.frame, c.handled)
+	}
 }

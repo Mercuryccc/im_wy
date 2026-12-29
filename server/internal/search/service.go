@@ -33,7 +33,7 @@ type Service struct {
 	scanTime time.Duration // 一次扫描最多这么久
 
 	mu    sync.Mutex
-	up    bool // Elasticsearch 最近一次查询时能不能用
+	up    bool // 最近一次查消息索引时能不能用
 	sawAt time.Time
 }
 
@@ -70,8 +70,9 @@ func (s *Service) query(ctx context.Context, r request, suggest ...string) (page
 	var p page
 	err := es.ErrUnavailable
 	if s.x != nil {
-		p, err = s.x.search(ctx, r)
-		s.saw(err)
+		if p, err = s.x.search(ctx, r); r.family == messages { // 别的索引好不好，说明不了消息索引
+			s.saw(err)
+		}
 	}
 	switch {
 	case errors.Is(err, errTooBroad), errors.Is(err, errNoReply):
