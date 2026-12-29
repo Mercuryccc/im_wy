@@ -144,6 +144,7 @@ describe('登录与终端管控', () => {
     expect(row('李娜').textContent).toContain('IT0002')
     expect(box()).toContain('删除李娜（IT0002）的 Windows 客户端 · PC-021（10.10.3.18）上的全部本地数据')
     expect(box()).toContain('在这台设备上登录过的其他账号')
+    expect(box()).toContain('几个人各用各的 Windows 账号的除外')
     await type('李娜')
     expect(sent('POST /admin/devices/dv2/wipe')).toHaveLength(0)
     await type('IT0002')
