@@ -290,7 +290,7 @@ func TestSummarizeSlow(t *testing.T) {
 func TestSummarizeMany(t *testing.T) {
 	e := newSummaryEnv(t)
 	e.bulk(t, 2000, func(i int) string { return fmt.Sprintf("第%d条", i) })
-	e.svc.longest = 4 * time.Second
+	e.svc.longest = 16 * time.Second // 平均每次不到 1 秒；第一段等首选最多 4 秒多
 	words := regexp.MustCompile(`不超过 (\d+) 字`)
 	var model *fakeModel
 	parts, joined := 0, ""
