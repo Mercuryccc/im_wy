@@ -75,12 +75,12 @@ describe('引用', () => {
     expect([who({ sender_id: 9 })?.who, who({ sender_kind: 'app', sender_id: 21 })?.who]).toEqual(['我', '应用'])
   })
 
-  it('发送失败、未能存档的不能引用；还在发的、等补传的降级时可以，连着服务器时要等存档', () => {
+  it('发送失败、未能存档的不能引用；还在发的、等补传的降级时可以，连着服务器时要等有了序号', () => {
     const caps = conversationCaps({ id: 7, type: 'direct', max_seq: 0, status: 'active' }, 9)
     const can = (over: Partial<StoredMessage>) => messages([msg('m1', 1, 0, { seq: undefined, sender_id: 9, ...over })], { caps })[0]!.canQuote
     expect([can({ local: { status: 'failed' } }), can({ local: { status: 'sending' } }), can({ p2p: { state: 'rejected' } }), can({ p2p: { state: 'pending' } })]).toEqual([false, true, false, true])
-    const direct = (connected: boolean, state: string) => messages([msg('m1', 1, 0, { p2p: { state } as StoredMessage['p2p'] })], { caps, direct: { convType: 'direct', connected, on: !connected, since: 0 } })[0]!.canQuote
-    expect([direct(false, 'pending'), direct(true, 'pending'), direct(true, 'archived')]).toEqual([true, false, true])
+    const direct = (connected: boolean, state: string, seq?: number) => messages([msg('m1', 1, 0, { seq, p2p: { state } as StoredMessage['p2p'] })], { caps, direct: { convType: 'direct', connected, on: !connected, since: 0 } })[0]!.canQuote
+    expect([direct(false, 'pending'), direct(true, 'pending'), direct(true, 'pending', 1), direct(true, 'archived', 1)]).toEqual([true, false, true, true])
   })
 })
 

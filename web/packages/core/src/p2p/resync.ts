@@ -41,6 +41,8 @@ const AGAIN_MS = 30_000
 const AGAIN_MAX_MS = 10 * 60_000
 /** 引用的那条编号被占用、或本机没有：连着的时候最多等这么久，等它的发送者或别人来交。 */
 const QUOTE_WAIT_MS = 30_000
+/** 断开过的，重新连上后至少再等这么久：断线要过一阵才发现、电脑睡过时，剩下的时间已经白白过去了。 */
+const QUOTE_LEFT_MS = 10_000
 /** 引用了同一批里某条的放到下一批，一串引用最多这样分这么多层，再深的和被引用的同一批交：不会变成一批一条。 */
 const MAX_QUOTE_DEPTH = 10
 
@@ -70,7 +72,8 @@ export interface ResyncOptions {
 /** 编号是发送的终端自己起的，不同会话里可能一样：都按“会话 + 编号”记。 */
 const keyOf = (m: StoredMessage, id = m.id): string => `${m.conv_id}:${id}`
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+/** 不足 1 毫秒的进上去：早醒一点会以为还没到时候，又多等一轮。 */
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.ceil(ms)))
 
 interface Quote {
   msg_id: string
@@ -103,6 +106,8 @@ function limitedLast(todo: StoredMessage[], limited: Map<number, number>, quoted
 const idTaken = (m: StoredMessage, r: OfflineSyncResult): boolean =>
   r.reason === OfflineRejectIDConflict || (r.result !== OfflineResultRejected && r.conv_id !== undefined && r.conv_id !== m.conv_id)
 
+// 这个文件里算等多久、什么时候再试，都用 performance.now()：系统对时改了时钟不受影响
+
 /** 这一次补传不再继续（断线、退出登录、服务端不收）。 */
 class Stopped extends Error {}
 
@@ -117,8 +122,15 @@ export class Resync {
   private againMs = AGAIN_MS
   private reporting?: Promise<void>
   private reportAgain = false
-  /** 引用的那条编号被占用、或本机没有，在等的：“会话:编号” → 等到什么时候。 */
-  private readonly waits = new Map<string, number>()
+  /** 下一次重试（文件没传上去、服务端出错）的时间。被叫醒、等到时候的不算重试，不改它。 */
+  private againAt = 0
+  /** 引用的那条编号被占用、或本机没有，在等的：“会话:编号” → 等到什么时候、引用的是哪条。 */
+  private readonly waits = new Map<string, { until: number; quoted: string }>()
+  /** 从什么时候起断着：下一次补传时把这段时间补给在等的，只算连着的时间。 */
+  private stoppedAt: number | undefined
+  /** 在等的有等到了的；wake 叫醒正在跑的那一次。 */
+  private woken = false
+  private wake?: () => void
 
   constructor(private readonly opts: ResyncOptions) {}
 
@@ -127,12 +139,13 @@ export class Resync {
     this.round += 1
     this.running = false
     this.progress = undefined
-    this.waits.clear() // 断着的时间不算在等的里面
+    this.stoppedAt ??= performance.now()
     if (this.soonTimer) clearTimeout(this.soonTimer)
     this.soonTimer = undefined
     if (this.againTimer) clearTimeout(this.againTimer)
     this.againTimer = undefined
     this.againMs = AGAIN_MS
+    this.againAt = 0
   }
 
   /** 在线时又存下直连消息（对方还没恢复、发到一半恢复了）：稍等一下在后台补传。 */
@@ -144,9 +157,13 @@ export class Resync {
     }, SOON_MS)
   }
 
-  /** 有一条直连消息存档了，或发送者换好了编号：在等的可能可以接着交。 */
-  joined(): void {
-    if (this.waits.size) this.soon()
+  /** 有一条直连消息存档了，或发送者换好了编号（ids 是它现在的和以前的编号）：是在等的那条、或它引用的，就接着交。 */
+  joined(convId: number, ids: Array<string | undefined>): void {
+    const keys = new Set(ids.map((id) => `${convId}:${id}`))
+    if (![...this.waits].some(([key, w]) => keys.has(key) || keys.has(w.quoted))) return
+    this.woken = true
+    this.wake?.()
+    this.soon()
   }
 
   async run(): Promise<void> {
@@ -154,6 +171,11 @@ export class Resync {
     if (this.running || !isConnected(client.state)) return
     const round = ++this.round
     this.running = true
+    if (this.stoppedAt !== undefined) {
+      const now = performance.now()
+      for (const w of this.waits.values()) w.until = Math.max(w.until + now - this.stoppedAt, now + QUOTE_LEFT_MS)
+    }
+    this.stoppedAt = undefined
     try {
       await sync.reconcile()
       await this.submitAll(round)
@@ -171,13 +193,18 @@ export class Resync {
     client.resyncDone()
     if (this.againTimer) clearTimeout(this.againTimer)
     this.againTimer = undefined
-    if (!left) this.againMs = AGAIN_MS
-    else {
+    if (!left) {
+      this.againMs = AGAIN_MS
+      this.againAt = 0
+    } else {
       // 在等的到时候就交，不等加倍以后的间隔；过了时候还没交成的不算，免得一直空跑
-      const now = Date.now()
-      const due = [...this.waits.values()].filter((t) => t > now).map((t) => t - now + 1)
-      this.againTimer = setTimeout(() => void this.run(), Math.min(this.againMs, ...due))
-      this.againMs = Math.min(this.againMs * 2, AGAIN_MAX_MS)
+      const now = performance.now()
+      const due = [...this.waits.values()].filter((w) => w.until > now).map((w) => w.until)
+      if (now >= this.againAt) {
+        this.againAt = now + this.againMs
+        this.againMs = Math.min(this.againMs * 2, AGAIN_MAX_MS)
+      }
+      this.againTimer = setTimeout(() => void this.run(), Math.min(this.againAt, ...due) - now + 1)
     }
   }
 
@@ -199,6 +226,10 @@ export class Resync {
     const finished = new Set<string>()
     /** 文件这一次没传上去的、引用的那条在等发送者换编号的，和引用了它们的：留到下次一起交。 */
     const postponed = new Set<string>()
+    /** 上面两样里因为等引用的那条才不交的，和引用了它们的：等到了、到时候了，这一次就接着交。 */
+    const waiting = new Set<string>()
+    /** 传到一半先去交消息的文件：回来接着等，不重新传。 */
+    const going = new Map<string, Promise<number | undefined | null>>()
     const noFile = new Set<string>()
     const files = new Map<string, number | undefined>()
     /** 额度用完的发送者 → 等到什么时候。等过的留在表里，以后都排在最后，不耽误别人的。 */
@@ -220,6 +251,11 @@ export class Resync {
     /** 交过的各条，在一串引用里是第几层。 */
     const depth = new Map<string, number>()
     for (;;) {
+      if (this.woken || this.waitLeft(waiting) <= 0) {
+        for (const key of waiting) for (const set of [finished, postponed]) set.delete(key)
+        waiting.clear()
+      }
+      this.woken = false
       const todo = (await sync.store.listPending()).filter((m) => m.p2p?.raw && m.p2p.sig && !finished.has(keyOf(m)))
       this.check(round)
       if (!todo.length) return
@@ -229,6 +265,7 @@ export class Resync {
           // 换编号以前传过的文件不用再传；那时没传上去的，这一次还是不交
           const [key, was] = [keyOf(m), keyOf(m, m.p2p!.was ?? '')]
           if (files.has(was)) files.set(key, files.get(was))
+          else if (going.has(was)) going.set(key, going.get(was)!)
           if (noFile.has(was)) noFile.add(key)
           if (postponed.has(was)) postponed.add(key)
           if (postponed.has(key) || !(await this.resign(m))) finished.add(key)
@@ -237,7 +274,7 @@ export class Resync {
         continue
       }
       const left = todo.filter((m) => m.p2p?.path && !files.has(keyOf(m))).length
-      this.progress = { messages: finished.size + todo.length, files: files.size + left, done: finished.size + files.size }
+      this.progress = { messages: finished.size + todo.length, files: files.size + left, done: finished.size - waiting.size + files.size }
       this.opts.onChange()
 
       const batch: OfflineSyncItem[] = []
@@ -249,11 +286,13 @@ export class Resync {
       /** 这一批里的：引用了它们的等下一批，它们的编号可能被占用，要换了编号再引用。 */
       const sending = new Set<string>()
       let requoted = false
-      const now = Date.now()
+      const now = performance.now()
       for (const m of limitedLast(quotedFirst(todo, quotedBy), limited, quotedBy)) {
         const key = keyOf(m)
         const quoted = quotedBy(m)
         if (quoted && postponed.has(quoted)) {
+          if (waiting.has(quoted)) waiting.add(key)
+          this.waits.delete(key) // 以前自己等过的，改成跟着被引用的那条等，自己的时间不算了
           postponed.add(key)
           finished.add(key)
           continue
@@ -268,6 +307,7 @@ export class Resync {
         const quote = quoted && m.seq === undefined ? await this.checkQuote(m, quoteIn(m)!, renewed) : 'ok'
         this.check(round)
         if (quote === 'wait') {
+          waiting.add(key)
           postponed.add(key)
           finished.add(key)
           continue
@@ -288,7 +328,7 @@ export class Resync {
       if (!batch.length) {
         if (requoted) continue // 先重新签名
         const upload = todo.filter((m) => m.p2p?.path && !files.has(keyOf(m)))
-        if (upload.length) await this.uploadSome(round, upload, files, finished, postponed)
+        if (upload.length) await this.uploadSome(round, upload, files, finished, postponed, waiting, going)
         else {
           // 只剩要等的发送者的，和引用了它们的。没有本人的就先回到在线，剩下的在后台补；本人的还没存完要看得到
           if (!limited.has(sync.myId) || !todo.some((m) => m.sender_id === sync.myId)) {
@@ -296,7 +336,7 @@ export class Resync {
             this.opts.onChange()
             this.opts.client.resyncDone()
           }
-          await sleep(Math.max(LIMITED_WAIT_MS, Math.min(...[...limited.values()].filter((t) => t > now)) - now))
+          await this.orWoken(sleep(Math.max(LIMITED_WAIT_MS, Math.min(...[...limited.values()].filter((t) => t > now)) - now)), waiting)
           this.check(round)
         }
         continue
@@ -365,17 +405,52 @@ export class Resync {
     const behind = !mine && quoteOf(decodeRaw(m.p2p?.raw)?.content)?.msg_id !== quote.msg_id
     const taken = known?.p2p?.state === 'rejected' && known.p2p.reason === OfflineRejectIDConflict
     if (!to && !behind && !other && !taken && (known || mine)) return 'ok'
-    const until = this.waits.get(keyOf(m)) ?? Date.now() + QUOTE_WAIT_MS
-    this.waits.set(keyOf(m), until)
-    return Date.now() < until ? 'wait' : 'ok'
+    const until = this.waits.get(keyOf(m))?.until ?? performance.now() + QUOTE_WAIT_MS
+    this.waits.set(keyOf(m), { until, quoted: keyOf(m, quote.msg_id) })
+    return performance.now() < until ? 'wait' : 'ok'
   }
 
-  /** 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次，引用了它的也等（服务端已经有的不用等）。 */
-  private async uploadSome(round: number, todo: StoredMessage[], files: Map<string, number | undefined>, finished: Set<string>, postponed: Set<string>): Promise<void> {
-    const until = Date.now() + UPLOAD_MS
+  /** 这几条里最早到时候的还有多久。 */
+  private waitLeft(waiting: Set<string>): number {
+    return Math.min(...[...waiting].map((key) => this.waits.get(key)?.until ?? Infinity)) - performance.now()
+  }
+
+  /** 等 work 做完；在等的里有等到了、到时候的，就先返回 undefined，work 照常做下去。 */
+  private async orWoken<T>(work: Promise<T>, waiting: Set<string>): Promise<{ done: T } | undefined> {
+    if (!waiting.size) return { done: await work }
+    if (this.woken) return undefined
+    let wake!: () => void
+    const woken = new Promise<undefined>((resolve) => (wake = () => resolve(undefined)))
+    this.wake = wake
+    const left = this.waitLeft(waiting)
+    const timer = left < Infinity ? setTimeout(wake, left + 1) : undefined
+    const result = await Promise.race([work.then((done) => ({ done })), woken])
+    clearTimeout(timer)
+    if (this.wake === wake) this.wake = undefined // 断开又连上以后，可能已经是下一次的了
+    return result
+  }
+
+  /**
+   * 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次，引用了它的也等（服务端已经有的不用等）。
+   * 传到一半，在等引用的有可以交的了，就先回去交，这个文件留在 going 里接着传。
+   */
+  private async uploadSome(
+    round: number,
+    todo: StoredMessage[],
+    files: Map<string, number | undefined>,
+    finished: Set<string>,
+    postponed: Set<string>,
+    waiting: Set<string>,
+    going: Map<string, Promise<number | undefined | null>>,
+  ): Promise<void> {
+    const until = performance.now() + UPLOAD_MS
     for (const m of todo) {
-      const fileId = await Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
+      const work = going.get(keyOf(m)) ?? Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
+      going.set(keyOf(m), work)
+      const result = await this.orWoken(work, waiting)
       this.check(round)
+      if (!result) return
+      const fileId = result.done
       files.set(keyOf(m), fileId ?? undefined)
       this.step()
       if (fileId === null) {
@@ -383,7 +458,7 @@ export class Resync {
         if (m.seq === undefined) postponed.add(keyOf(m))
         this.step()
       }
-      if (Date.now() >= until) return
+      if (performance.now() >= until) return
     }
   }
 
@@ -405,7 +480,7 @@ export class Resync {
         const wait = tooFast ? Number(details?.retry_after) * 1000 || LIMITED_MS : RETRY_MS
         const sender = tooFast ? Number(details?.sender_id) : 0
         if (sender) {
-          limited.set(sender, Date.now() + wait)
+          limited.set(sender, performance.now() + wait)
           return undefined
         }
         await sleep(wait)

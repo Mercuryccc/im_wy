@@ -322,8 +322,8 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     peerRead: ctx.convType === 'direct' && reads && reads.read.length + reads.unread.length ? reads.read.length > 0 : undefined,
     state: msg.local?.status,
     error: msg.local?.error,
-    // 服务端没有的消息引用了也发不出去；还在发的排在前面，会先到。连着服务器时，还没补传的也没有
-    canQuote: senderKind !== 'system' && msg.local?.status !== 'failed' && msg.p2p?.state !== 'rejected' && !(ctx.direct?.connected && msg.p2p?.state === 'pending') && !!ctx.caps?.canSend,
+    // 服务端没有的消息引用了也发不出去；还在发的排在前面，会先到。连着服务器时，还没有序号的直连消息也没有
+    canQuote: senderKind !== 'system' && msg.local?.status !== 'failed' && msg.p2p?.state !== 'rejected' && !(ctx.direct?.connected && msg.p2p?.state === 'pending' && msg.seq === undefined) && !!ctx.caps?.canSend,
     forward: forwardWay(msg),
     canRecall: canRecall && msg.seq !== undefined,
     recallDeadline,

@@ -103,7 +103,7 @@ export interface DirectSender {
   /** 收到过的一条直连消息由发送者换了编号存档：old 已经去掉，以后是 msg。 */
   merged?(old: StoredMessage, msg: StoredMessage): void
   /** 服务端来的一条直连消息，本机第一次有了序号。 */
-  stored?(): void
+  stored?(msg: StoredMessage): void
 }
 
 /** 本地数据变了以后往外发的两种通知。 */
@@ -1396,7 +1396,7 @@ export class SyncEngine {
     msg = this.merged(known, msg)
     await this.store.putMessage(msg)
     if (msg.seq !== undefined && known?.id === msg.id && (known.p2p?.saving || known.p2p?.stale)) this.direct?.archived?.(known)
-    if (msg.seq !== undefined && msg.origin === 'p2p' && known?.seq === undefined) this.direct?.stored?.()
+    if (msg.seq !== undefined && msg.origin === 'p2p' && known?.seq === undefined) this.direct?.stored?.(msg)
     this.hlc.observe(msg.hlc)
     await this.setMissing(msg.id, lacksFile(msg) ? { convId: msg.conv_id, seq: msg.seq! } : undefined)
     if (msg.seq !== undefined) {
