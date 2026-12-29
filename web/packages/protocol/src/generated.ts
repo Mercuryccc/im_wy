@@ -5452,11 +5452,11 @@ export interface ConvHistoryQuery {
  */
 export interface ConvHistoryResponse {
   /**
-   * Items 是按 seq 升序的消息，即 BeforeSeq 之前最近的若干条。
+   * Items 是按 seq 升序的消息：翻页时是 BeforeSeq 之前最近的若干条，按 ID 取时是找到的那些。
    */
   items: Message[];
   /**
-   * HasMore 为 true 表示更早还有消息，用第一条的 seq 作 before_seq 继续翻。
+   * HasMore 为 true 表示更早还有消息，用第一条的 seq 作 before_seq 继续翻；按 ID 取时表示太大没有给全，用剩下的 ID 接着取。
    */
   has_more: boolean;
 }
