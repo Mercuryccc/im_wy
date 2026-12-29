@@ -55,6 +55,8 @@ type officeJob struct {
 	Blob string `json:"blob"`          // blob ID，32 位十六进制
 	Ext  string `json:"ext"`           // 文件名的扩展名，小写、不带点
 	Who  string `json:"who,omitempty"` // 用时算在谁头上（lane.who）
+	// Tried 是改排到慢队列以前失败过几次。
+	Tried int `json:"tried,omitempty"`
 }
 
 // queueOffice 在事务 q 里给 blob 安排转换：名称是 Office 文档、不超过 100 MB、还没排过时改为 queued 并写任务，slow 决定进哪条队列。
@@ -98,6 +100,7 @@ func (s *Service) convertOffice(ctx context.Context, id BlobID, job officeJob, a
 		if err != nil {
 			return err
 		}
+		job.Tried += attempts // 新任务的失败次数从 0 算起
 		_, err = task.EnqueueTo(ctx, s.q.WithTx(tx), KindPreviewSlow, job, s.now())
 		return err
 	}
@@ -132,7 +135,7 @@ func (s *Service) convertOffice(ctx context.Context, id BlobID, job officeJob, a
 	case err == nil:
 	case errors.Is(err, gotenberg.ErrTimeout):
 		status = previewTimeout
-	case errors.Is(err, errLocked), errors.Is(err, gotenberg.ErrDocument), errors.As(err, &se) && se.Status >= 500 && attempts+1 >= officeAttempts:
+	case errors.Is(err, errLocked), errors.Is(err, gotenberg.ErrDocument), errors.As(err, &se) && se.Status >= 500 && job.Tried+attempts+1 >= officeAttempts:
 		status = protocol.FilePreviewStatusFailed
 	default: // 可以重试：退回排队中。im-worker 退出时 ctx 已取消，也要能写
 		back, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

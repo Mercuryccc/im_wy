@@ -562,6 +562,42 @@ func TestOfficeShare(t *testing.T) {
 	}
 }
 
+// 转换服务出错的文档改排到慢队列以后，以前失败的次数接着算，一共最多转 3 次。
+func TestOfficeShareAttempts(t *testing.T) {
+	e := newOfficeEnv(t)
+	conv := &slowConverter{now: &e.now, err: &gotenberg.StatusError{Status: 500}}
+	e.svc.kv, e.svc.office = memKV{}, conv
+	id := e.blobOf(t, e.file(t, 1, "chat", e.conv, []byte("PK\x03\x04 甲 1")))
+	e.exec(t, "UPDATE blobs SET preview_status = 'queued' WHERE id = ?", id[:])
+	job := officeJob{Blob: hex.EncodeToString(id[:]), Ext: "xlsx", Who: "甲"}
+	try := func(attempts int, slow bool) error {
+		return e.inTask(func(begin func() (*sql.Tx, error)) error {
+			return e.svc.convertOffice(t.Context(), id, job, attempts, slow, begin)
+		})
+	}
+	for i := range 2 {
+		if err := try(i, false); err == nil {
+			t.Fatalf("第 %d 次应当重试", i+1)
+		}
+	}
+	e.svc.addOfficeUsed(t.Context(), "甲", 2*time.Minute) // 别的文件用掉的
+	if err := try(2, false); err != nil || len(conv.order) != 2 {
+		t.Fatalf("超过用时以后 = %v，转了 %d 次", err, len(conv.order))
+	}
+	var raw []byte
+	if err := e.conn.QueryRow("SELECT payload FROM outbox WHERE kind = ?", KindPreviewSlow.Name).Scan(&raw); err != nil || json.Unmarshal(raw, &job) != nil {
+		t.Fatalf("慢队列的任务 = %s %v", raw, err)
+	}
+	var status string
+	err := try(0, true)
+	if qerr := e.conn.QueryRow("SELECT preview_status FROM blobs WHERE id = ?", id[:]).Scan(&status); qerr != nil {
+		t.Fatal(qerr)
+	}
+	if err != nil || status != protocol.FilePreviewStatusFailed || len(conv.order) != 3 {
+		t.Errorf("慢队列里再失败一次 = %v，%s，一共转了 %d 次", err, status, len(conv.order))
+	}
+}
+
 // 没排过的首次请求预览时补排一次；超过 100 MB 的不转换；没接 Gotenberg 时不能预览。
 func TestOfficeQueue(t *testing.T) {
 	e := newOfficeEnv(t)
