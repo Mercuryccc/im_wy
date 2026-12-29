@@ -468,9 +468,9 @@ type ConvHistoryQuery struct {
 
 // ConvHistoryResponse 是 GET /api/v1/convs/{conv_id}/messages 的响应。
 type ConvHistoryResponse struct {
-	// Items 是按 seq 升序的消息，即 BeforeSeq 之前最近的若干条。
+	// Items 是按 seq 升序的消息：翻页时是 BeforeSeq 之前最近的若干条，按 ID 取时是找到的那些。
 	Items []Message `json:"items"`
-	// HasMore 为 true 表示更早还有消息，用第一条的 seq 作 before_seq 继续翻。
+	// HasMore 为 true 表示更早还有消息，用第一条的 seq 作 before_seq 继续翻；按 ID 取时表示太大没有给全，用剩下的 ID 接着取。
 	HasMore bool `json:"has_more"`
 }
 

@@ -326,6 +326,7 @@ func TestOpenContactsAndFiles(t *testing.T) {
 	openWantErr(t, openUpload(t, srv, ct, "a.txt", []byte("x")), http.StatusForbidden, protocol.CodeOpenScopeRequired)
 	tok := openGetToken(t, srv, openInspectID, openInspectSecret)
 	openWantErr(t, openUpload(t, srv, tok, "", nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	openWantErr(t, openUpload(t, srv, tok, "工资表\u202excod.exe", []byte("x")), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	up := appWant[protocol.OpenFileUploadResponse](t, openUpload(t, srv, tok, "夜间备份报告.png", appPNG(4, 3)), http.StatusCreated)
 	if up.FileID == 0 || up.Name != "夜间备份报告.png" || up.Mime != "image/png" {
 		t.Fatalf("upload = %+v", up)

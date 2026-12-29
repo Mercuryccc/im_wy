@@ -20,5 +20,6 @@ DELETE FROM user_stickers WHERE id = ? AND user_id = ?;
 -- name: StickerExists :one
 SELECT EXISTS (SELECT 1 FROM user_stickers WHERE id = ?);
 
--- name: SetStickerPosition :exec
-UPDATE user_stickers SET position = ? WHERE id = ? AND user_id = ?;
+-- name: OrderStickers :exec
+-- ids 是这个人的全部收藏，按新顺序以逗号分隔。
+UPDATE user_stickers SET position = FIND_IN_SET(id, sqlc.arg(ids)) - 1 WHERE user_id = sqlc.arg(user_id);

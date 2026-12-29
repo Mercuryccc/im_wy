@@ -37,14 +37,15 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Con
 // SetLimiter 接上按 Redis 计数的并发限制；不设时不限制。
 func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 
-const writeConcurrency = 6 // 每人同时进行的改群请求：每个占一条数据库连接，同一个群的还要排队
+const writeConcurrency = 6 // 每人同时进行的改会话、转发请求：每个占一条数据库连接，同一个会话的还要排队
 
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/convs", h.requireLogin)
-	w := g.Group("", h.rl.ConcurrentBy("conv.write", writeConcurrency, time.Minute, func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }))
-	g.POST("/direct", h.direct)
-	g.POST("/groups", h.createGroup)
+	writes := h.rl.ConcurrentBy("conv.write", writeConcurrency, time.Minute, func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) })
+	w := g.Group("", writes)
+	g.POST("/direct", h.direct) // 客户端转发给几个人时同时打开最多 9 个单聊，而且不用等别的写入，不限
+	w.POST("/groups", h.createGroup)
 	g.POST("/self", h.self)
 	g.GET("/common-groups", h.commonGroups)
 	g.GET("/:conv_id", h.conv)
@@ -60,13 +61,13 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
 	g.GET("/:conv_id/files", h.files)
-	g.POST("/:conv_id/forward", h.forward)
-	g.POST("/:conv_id/messages/:msg_id/remind", h.remind)
-	g.PATCH("/:conv_id/settings", h.settings)
+	w.POST("/:conv_id/forward", h.forward)
+	w.POST("/:conv_id/messages/:msg_id/remind", h.remind)
+	w.PATCH("/:conv_id/settings", h.settings)
 
-	r.POST("/api/v1/ai/forward", h.requireLogin, h.forwardAI)
-	a := r.Group("/api/v1/ai/chats", h.requireLogin)
-	a.GET("", h.aiChats)
+	r.POST("/api/v1/ai/forward", h.requireLogin, writes, h.forwardAI)
+	r.GET("/api/v1/ai/chats", h.requireLogin, h.aiChats)
+	a := r.Group("/api/v1/ai/chats", h.requireLogin, writes)
 	a.POST("", h.newAIChat)
 	a.PATCH("/:conv_id", h.renameAIChat)
 	a.DELETE("/:conv_id", h.noContent((*Service).DeleteAIChat))
