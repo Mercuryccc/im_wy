@@ -150,7 +150,7 @@ func TestOfflineFiles(t *testing.T) {
 		t.Errorf("不允许的类型 = %+v", rs)
 	}
 	// 现在能按正常权限下载：绑定到了这条消息。
-	if _, _, err := e.svc.files.Use(context.Background(), 1, conv, protocol.MsgKindFile, late); err != nil {
+	if _, err := e.svc.files.Use(context.Background(), 1, conv, protocol.MsgKindFile, late); err != nil {
 		t.Errorf("别的成员用不了补上的文件：%v", err)
 	}
 

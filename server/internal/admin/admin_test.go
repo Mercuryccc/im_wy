@@ -91,11 +91,16 @@ func (e *env) PushWatchers(int64, string, func(int64) (any, bool)) {}
 func (e *env) Online(id string) bool {
 	return slices.ContainsFunc(e.online, func(d gateway.Identity) bool { return d.DeviceID == id })
 }
-func (e *env) OnlineDevices() []gateway.Identity { return e.online }
+func (e *env) OnlineDevices() []gateway.Identity { return slices.Clone(e.online) }
 
 func (e *env) CloseWith(id string, event any, code int, reason string) {
 	raw, _ := json.Marshal(event)
 	e.frames = append(e.frames, fmt.Sprint(id, " ", string(raw), " ", code, " ", reason))
+	e.gone(id)
+}
+
+func (e *env) gone(id string) {
+	e.online = slices.DeleteFunc(e.online, func(d gateway.Identity) bool { return d.DeviceID == id })
 }
 
 func (e *env) RecallWindowChanged(context.Context) { e.frames = append(e.frames, "recall_window") }
@@ -108,7 +113,7 @@ type kicker struct{ e *env }
 
 func (k kicker) Kick(deviceID, reason, _ string) {
 	k.e.kicks = append(k.e.kicks, deviceID+" "+reason)
-	k.e.online = slices.DeleteFunc(k.e.online, func(d gateway.Identity) bool { return d.DeviceID == deviceID })
+	k.e.gone(deviceID)
 	if k.e.onKick != nil {
 		k.e.onKick()
 	}

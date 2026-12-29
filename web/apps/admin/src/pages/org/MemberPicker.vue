@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { listUsers } from '../../api/org'
 import { failResult } from '../../components/common'
 import { useHighlight } from './highlight'
+import { TOO_LONG, tooLong } from './words'
 
 const props = defineProps<{ deptId: number; picked: UserRef[]; placeholder?: string }>()
 const ids = defineModel<number[]>({ required: true })
@@ -16,6 +17,7 @@ interface Choice {
 const found = ref<Choice[]>([])
 const labels = ref(new Map<number, string>())
 const loading = ref(false)
+const long = ref(false)
 const { select, clear } = useHighlight()
 
 const labelOf = (id: number): string => labels.value.get(id) ?? props.picked.find((p) => p.id === id)?.display_name ?? `人员 ${id}`
@@ -26,7 +28,9 @@ let latest = 0
 async function search(q: string): Promise<void> {
   const seq = ++latest
   found.value = []
-  loading.value = true
+  long.value = tooLong(q)
+  loading.value = !long.value
+  if (long.value) return
   try {
     const { items } = await listUsers({ dept_id: props.deptId, direct_only: true, q: q.trim() || undefined, page_size: 100 })
     if (seq !== latest) return // 又输入了别的字，旧的结果不要
@@ -53,7 +57,7 @@ watch([() => props.deptId, () => props.picked], () => void search(''), { immedia
     :loading="loading"
     :placeholder="placeholder ?? '选择本部门的直属人员'"
     :aria-label="placeholder ?? '选择本部门的直属人员'"
-    no-data-text="没有可选的直属人员"
+    :no-data-text="long ? TOO_LONG : '没有可选的直属人员'"
     style="width: 100%"
     @change="clear"
     @input="clear"
