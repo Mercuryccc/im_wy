@@ -199,10 +199,13 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 	return resp, s.show(ctx, resp.Items, found)
 }
 
-// show 把 items 的消息填成 msgs，两个一一对应。
+// show 把 items 的消息填成 msgs，两个一一对应。文字给全文，别的只给显示摘要要用的：一条可以有几百 KB。
 func (s *Service) show(ctx context.Context, items []protocol.SearchMessageHit, msgs []im.Message) error {
 	views, err := s.store.Views(ctx, msgs...)
 	for i, v := range views {
+		if v.Kind != protocol.MsgKindText {
+			v = *protocol.LastMsgOf(v)
+		}
 		items[i].Message = v
 	}
 	return err

@@ -500,7 +500,7 @@ func (s *Store) SearchScope(ctx context.Context, userID int64) (map[int64]int64,
 	return out, err
 }
 
-// SearchableMessages 按库里现在的成员身份和撤回状态复核搜索结果，返回 ids 里 userID 仍能搜到的消息。
+// SearchableMessages 按库里现在的成员身份和撤回状态复核搜索结果，返回 ids 里 userID 仍能搜到的消息，聊天记录只有标题。
 func (s *Store) SearchableMessages(ctx context.Context, userID int64, ids []MsgID) (map[MsgID]Message, error) {
 	out := make(map[MsgID]Message, len(ids))
 	if len(ids) == 0 {
@@ -512,7 +512,7 @@ func (s *Store) SearchableMessages(ctx context.Context, userID int64, ids []MsgI
 	}
 	rows, err := s.q.SearchableMessages(ctx, db.SearchableMessagesParams{UserID: userID, Ids: raw})
 	for _, r := range rows {
-		m := messageFromDB(r.Message)
+		m := messageFromDB(db.Message(r))
 		out[m.ID] = m
 	}
 	return out, err
