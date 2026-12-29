@@ -54,16 +54,18 @@ func pendingWipes(ctx context.Context, store Store, ids []string) ([]Device, err
 	return out, nil
 }
 
-// refuseWiped 返回给存着这些设备 ID 的终端的错误。只有 userID 自己的才记成送达：设备 ID 不保密，别人带着它来说明不了那台机器收到了。
+// refuseWiped 返回给存着这些设备 ID 的终端的错误。只有 userID 自己的才记成送达：设备 ID 不保密，别人带着它来说明不了那台机器收到了；
+// 别人的放在错误里，由调用方提交后用 recordWiped 写日志。
 func (s *Service) refuseWiped(ctx context.Context, store Store, userID int64, list []Device) (*Error, error) {
+	e := errDeviceWiped(list[0].ID)
 	for _, d := range list {
-		if d.UserID == userID {
-			if _, err := s.wipedDevice(ctx, store, d.ID); err != nil {
-				return nil, err
-			}
+		if d.UserID != userID {
+			e.wipedOthers = append(e.wipedOthers, d)
+		} else if _, err := s.wipedDevice(ctx, store, d.ID); err != nil {
+			return nil, err
 		}
 	}
-	return errDeviceWiped(list[0].ID), nil
+	return e, nil
 }
 
 // wipedDevice 返回给已被远程擦除的终端的错误，并记下指令已经送达（终端收到后清掉本地数据）。

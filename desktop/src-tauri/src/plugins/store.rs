@@ -6,8 +6,8 @@
 //! - `accounts/<user_id>/local.db`：SQLCipher 本地库，表结构和读写见 localdb.rs。每个账号一个库，换账号看不到别人的缓存；
 //! - `uploads/`：上传记录（journal.rs）。
 //!
-//! 退出登录只关库；远程擦除删掉全部账号的本地库和密钥、secrets.bin、上传记录，再清 WebView 的浏览数据
-//! （缓存的图片、Cookie、localStorage）。命令只接受主窗口调用，截图遮罩窗口碰不到本地库和令牌。
+//! 退出登录只关库；远程擦除先清 WebView 的浏览数据（缓存的图片、Cookie、localStorage），再删全部账号的本地库和密钥、
+//! 上传记录，都删干净了最后删 secrets.bin。命令只接受主窗口调用，截图遮罩窗口碰不到本地库和令牌。
 //!
 //! 默认编译用普通 SQLite（开发和 clippy），打开 `sqlcipher` 特性（--all-features）才加密；
 //! 正式构建（--release）不开这个特性编译不过，防止打出不加密的安装包。

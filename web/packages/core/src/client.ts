@@ -61,13 +61,15 @@ const REFRESH_AHEAD_SEC = 300
 const REFRESH_RETRY_SEC = 30
 /** device_wiped、device_wipe 没带文案时的提示（auth.md 草拟）。 */
 const WIPED_TEXT = '本设备的数据已被管理员清除，请重新登录'
-/** 远程擦除时本机数据没有删干净（文件被别的程序占着、磁盘满）：设备 ID 还留着，重新打开程序或再登录时接着删。 */
-const WIPE_FAILED_TEXT = '本机数据没有清干净，请重启程序再登录一次'
+/** 远程擦除时本机数据没有删干净（文件被别的程序占着、磁盘满）：记下 WIPE_PENDING_KEY，重新打开程序时接着删。 */
+const WIPE_FAILED_TEXT = '本机数据没有清干净，请重启程序，会接着清除'
 /** 退出时等服务端吊销的最长时间。 */
 const REVOKE_TIMEOUT_MS = 5_000
 const DEVICE_ID_KEY = 'im.device_id'
 /** 桌面端：本机登录过的账号各自的设备 ID（KnownDevice[]），最近登录的在前。 */
 const KNOWN_DEVICES_KEY = 'im.devices'
+/** 桌面端：远程擦除还没删干净的记号。 */
+const WIPE_PENDING_KEY = 'im.wipe_pending'
 /** 同一浏览器的标签页之间传新换到的访问令牌。 */
 const TABS_CHANNEL = 'im-session'
 const TABS_WAIT_MS = 50
@@ -363,8 +365,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     }
   }
 
-  /** keepRefresh：远程擦除没删干净时留着刷新令牌，重新打开程序时凭它再收到一次 device_wiped，接着删。 */
-  function clearSession(keepRefresh = false): void {
+  function clearSession(): void {
     session += 1
     user = undefined
     mustChange = false
@@ -375,7 +376,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = undefined
     transport.stop()
-    if (!keepRefresh) void persistRefreshToken(undefined)
+    void persistRefreshToken(undefined)
     if (runtime.kind === 'tauri') void runtime.store.set(USER_STORE_KEY, undefined)
     setState('anonymous')
   }
@@ -384,7 +385,7 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   /**
    * 删除本机的本地数据，删干净了再删设备 ID（已作废，下次登录由服务端发新的）；返回有没有删干净。
-   * 没删干净时设备 ID 留着，下次带着它来还会收到 device_wiped，再删一次。
+   * 没删干净时设备 ID 留着，再登录还会收到 device_wiped，再删一次；桌面端另留记号，重新打开程序时不用连服务端就接着删。
    */
   async function eraseLocal(): Promise<boolean> {
     transport.stop()
@@ -393,7 +394,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       const wiped = deviceId
       deviceId = undefined
       known = []
-      if (runtime.kind === 'tauri') for (const k of [DEVICE_ID_KEY, KNOWN_DEVICES_KEY, REFRESH_STORE_KEY, USER_STORE_KEY]) await runtime.store.set(k, undefined)
+      if (runtime.kind === 'tauri') for (const k of [DEVICE_ID_KEY, KNOWN_DEVICES_KEY, REFRESH_STORE_KEY, USER_STORE_KEY, WIPE_PENDING_KEY]) await runtime.store.set(k, undefined)
       else {
         // 共用的和账号自己的都要删，留下一份就会一直带着作废的登录；别的账号的终端没有被擦除，不动
         const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
@@ -402,6 +403,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       return true
     } catch (e) {
       console.error('远程擦除时删除本地数据失败', e)
+      if (runtime.kind === 'tauri') await runtime.store.set(WIPE_PENDING_KEY, true).catch(() => undefined)
       return false
     }
   }
@@ -410,7 +412,7 @@ export function createClient(options: CreateClientOptions): ImClient {
   function wipeDevice(msg: string | undefined): Promise<void> {
     wiping ??= (async () => {
       const clean = await eraseLocal()
-      clearSession(!clean)
+      clearSession()
       onWipedEvent.emit(clean ? msg || WIPED_TEXT : WIPE_FAILED_TEXT)
     })().finally(() => (wiping = undefined))
     return wiping
@@ -845,6 +847,10 @@ export function createClient(options: CreateClientOptions): ImClient {
         await revokeSession()
         return 'anonymous'
       }
+      if (desktop && (await runtime.store.get(WIPE_PENDING_KEY))) {
+        await wipeDevice(undefined)
+        return 'anonymous'
+      }
       // 连接 auth 帧要带登录时拿到的设备 ID（ws.md：须与令牌绑定的设备一致），页面刷新后从本机取回
       await loadDeviceId()
       await deviceNameReady
@@ -863,6 +869,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       else {
         // 连不上（不是被拒绝）或迟迟没有回应：先用本机缓存进入，之后照常重连，恢复后先刷新令牌再认证
         await Promise.race([restored.catch(() => undefined), new Promise((r) => setTimeout(r, OFFLINE_START_MS))])
+        if (wiping) await wiping // 正在远程擦除，不能凭缓存进去
         if (current === session && !user) {
           offlineStart = true
           user = cached.user

@@ -169,7 +169,7 @@ describe('登录与终端管控', () => {
     }
     expect(row('孙悦').textContent).toContain('已退出 · 最近 ')
     await inRow('孙悦', '清除本地数据')
-    for (const part of ['请先和此人核对是哪一台（最近登录 ', '，最近在线 ', '每个账号一行，清除哪一行都可以', '其他内网系统也会退出']) expect(box()).toContain(part)
+    for (const part of ['请先和此人核对是哪一台（最近登录 ', '，最近在线 ', '每个账号一行，清除哪个账号的都可以', '其他内网系统也会退出']) expect(box()).toContain(part)
     expect(box()).not.toContain('并让它下线')
     expect(box()).toContain('或者有人在上面登录时才执行，不论用哪个账号；用别的账号登录的，这里仍显示等待')
     await type('IT0005')
