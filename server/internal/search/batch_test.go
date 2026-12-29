@@ -2,9 +2,11 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -412,6 +414,83 @@ func TestTextQueueMoved(t *testing.T) {
 	e.drain(t, QueueText)
 	if e.withText() != n {
 		t.Errorf("只有 %d 个文件有正文", e.withText())
+	}
+}
+
+// 子文件夹先单独删除，再反复删除恢复、来回移动上级目录：里面的文件没有变，不重写，也不排补正文的任务。恢复这个子文件夹时再补。
+func TestTextQueueTrashed(t *testing.T) {
+	for _, op := range []string{"删除恢复", "来回移动"} {
+		t.Run(op, func(t *testing.T) {
+			e := newKBEnv(t)
+			ctx, q, now := t.Context(), db.New(e.conn), time.Now().UTC()
+			must := func(errs ...error) {
+				t.Helper()
+				if err := errors.Join(errs...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const n = 40
+			other := e.entry(t, 7, "/", "别处", nil)
+			dir, near := e.folder(t, "甲", 1)
+			blob := e.blob(t, "巡检")
+			e.setText(t, blob, "锅炉房巡检")
+			sub := e.entry(t, 7, fmt.Sprintf("/%d/", dir), "丙", nil)
+			for i := range n {
+				e.entry(t, 7, fmt.Sprintf("/%d/%d/", dir, sub), fmt.Sprintf("%d.txt", i), &blob)
+			}
+			trash := func(id int64, under string) {
+				must(q.TrashSpaceSubtree(ctx, db.TrashSpaceSubtreeParams{TrashID: sql.NullInt64{Int64: id, Valid: true}, SpaceID: 7, Under: under + "%"}),
+					q.TrashSpaceEntry(ctx, db.TrashSpaceEntryParams{DeletedAt: sql.NullTime{Time: now, Valid: true}, DeletedBy: sql.NullInt64{Int64: 1, Valid: true}, OriginalPath: sql.NullString{String: "x", Valid: true}, ID: id}),
+					EntriesChanged(ctx, q, []int64{id}))
+			}
+			restore := func(id, parent int64, path, name string) {
+				must(q.RestoreSpaceEntry(ctx, db.RestoreSpaceEntryParams{ParentID: parent, Path: path, Name: name, NameKey: sql.NullString{String: name, Valid: true}, UpdatedBy: 1, UpdatedAt: now, ID: id}),
+					q.RestoreSpaceSubtree(ctx, db.RestoreSpaceSubtreeParams{Prefix: path, Skip: len(path), TrashID: sql.NullInt64{Int64: id, Valid: true}}),
+					EntriesChanged(ctx, q, []int64{id}))
+			}
+			at := "/"
+			move := func(to string) {
+				must(q.MoveSpaceEntry(ctx, db.MoveSpaceEntryParams{Path: to, UpdatedBy: 1, UpdatedAt: now, ID: dir}),
+					q.MoveSpaceSubtree(ctx, db.MoveSpaceSubtreeParams{Prefix: to, Skip: len(at), SpaceID: 7, Under: fmt.Sprintf("%s%d/%%", at, dir)}),
+					DirMoved(ctx, q, dir))
+				at = to
+			}
+			all := func() {
+				e.drain(t, QueueIndex)
+				e.drain(t, QueueText)
+			}
+			must(EntriesChanged(ctx, q, []int64{dir}))
+			all()
+			if e.withText() != n+1 {
+				t.Fatalf("开始时 %d 个文件有正文", e.withText())
+			}
+			trash(sub, fmt.Sprintf("/%d/%d/", dir, sub))
+			all()
+			before := maps.Clone(e.es.writes)
+			for i := range 30 {
+				switch {
+				case op == "来回移动" && i%2 == 0:
+					move(fmt.Sprintf("/%d/", other))
+				case op == "来回移动":
+					move("/")
+				case i%2 == 0:
+					trash(dir, fmt.Sprintf("/%d/", dir))
+				default:
+					restore(dir, 0, "/", "甲")
+				}
+				all()
+			}
+			for key, times := range e.es.writes {
+				if more := times - before[key]; more != 0 && key != entryKey(near[0]) || more == 0 && key == entryKey(near[0]) {
+					t.Errorf("%s 又写了 %d 次", key, more)
+				}
+			}
+			restore(sub, dir, fmt.Sprintf("/%d/", dir), "丙")
+			all()
+			if e.withText() != n+1 {
+				t.Errorf("恢复子文件夹以后只有 %d 个文件有正文", e.withText())
+			}
+		})
 	}
 }
 

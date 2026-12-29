@@ -357,6 +357,9 @@ func (s *Indexer) addEntries(ctx context.Context, b *batch, n *need, q quota, w 
 		after, done, err := pages(n.after[dir.ID], left, func(after int64) ([]db.EntriesUnderRow, error) {
 			return s.under(ctx, db.EntriesUnderParams{SpaceID: dir.SpaceID, Under: under, AfterID: after, Limit: filePage}, w)
 		}, func(r db.EntriesUnderRow) (int64, int64, error) {
+			if r.TrashID.Valid && r.TrashID != dir.TrashID {
+				return r.ID, 0, nil // 单独删除的，这个目录怎么变都和它无关；它自己删除、恢复时另有任务
+			}
 			size, err := w.file(db.EntriesToIndexRow(r), owners)
 			return r.ID, size, err
 		})
