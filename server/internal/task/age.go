@@ -40,8 +40,8 @@ type KV interface {
 type report struct {
 	At      int64 `json:"at"`
 	Picked  int64 `json:"picked"`  // 取走过的任务里最晚产生的
-	Since   int64 `json:"since"`   // 手上的任务里最早产生的，不算重试的
-	Waiting int64 `json:"waiting"` // 手上还没开始处理的里最早产生的，不算重试的
+	Since   int64 `json:"since"`   // 手上的任务里最早的（见函数 Since），不算重试的
+	Waiting int64 `json:"waiting"` // 手上还没开始处理的里最早的，不算重试的
 	Unacked int   `json:"unacked"` // 手上还没做完的任务数，包括还没开始的
 }
 
@@ -59,7 +59,8 @@ type queueProgress struct {
 // hand 是取到手上的一个任务。
 type hand struct {
 	amqp.Delivery
-	q *queueProgress
+	q     *queueProgress
+	since time.Time
 }
 
 // take 记下从队列 queue 取到的一个任务。成批处理的队列会先取到很多，等着凑批或等前一批做完，这时还没有 start。
@@ -77,7 +78,7 @@ func (p *progress) take(queue string, d amqp.Delivery) *hand {
 	if d.Timestamp.After(q.picked) {
 		q.picked = d.Timestamp
 	}
-	h := &hand{Delivery: d, q: q}
+	h := &hand{Delivery: d, q: q, since: Since(d.Body, d.Timestamp)}
 	q.hands[h] = false
 	return h
 }
@@ -129,9 +130,9 @@ func (p *progress) reports(now time.Time) map[string]report {
 			if attempts(h.Headers) > 0 {
 				continue
 			}
-			earliest(&r.Since, h.Timestamp.UnixMilli())
+			earliest(&r.Since, h.since.UnixMilli())
 			if !started {
-				earliest(&r.Waiting, h.Timestamp.UnixMilli())
+				earliest(&r.Waiting, h.since.UnixMilli())
 			}
 		}
 		out[name] = r

@@ -173,8 +173,19 @@ func Requeue(ctx context.Context, sqlDB *sql.DB, topo Topology, reg *Registry, a
 				return false, err
 			}
 		}
-		return true, enqueueID(ctx, tx, id, Kind{Name: r.TaskKind, Queue: queue}, r.Payload, now)
+		return true, enqueueID(ctx, tx, id, Kind{Name: r.TaskKind, Queue: queue}, withoutSince(r.Payload), now)
 	})
+}
+
+// withoutSince 去掉任务内容里的 since（见 Since）：重新投递的从现在算起，不然一投递就按几天前的告警。
+func withoutSince(payload json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(payload, &m) != nil || m["since"] == nil {
+		return payload
+	}
+	delete(m, "since")
+	out, _ := json.Marshal(m) // 都是读出来的 JSON，不会失败
+	return out
 }
 
 // Discard 把选中的待处理死信标记为已放弃，不再处理；不是待处理的跳过。

@@ -2,9 +2,11 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -172,7 +174,7 @@ func TestBatchBadFile(t *testing.T) {
 		if err != nil || errs[0] != nil || errs[1] == nil {
 			t.Errorf("后续任务 = %v，%v；应只有坏文件失败", errs, err)
 		}
-		if want := fmt.Sprintf(`{"entries": [%d]}`, files[2]); string(tasks[1].Payload) != want {
+		if want := fmt.Sprintf(`"entries": [%d]}`, files[2]); !strings.HasSuffix(string(tasks[1].Payload), want) {
 			t.Errorf("坏文件的任务 = %s，应为 %s", tasks[1].Payload, want)
 		}
 		if n := e.drain(t, queue); n != 1 {
@@ -362,6 +364,161 @@ func TestTextQueue(t *testing.T) {
 	}
 	if n := len(e.take(t, QueueText)); n != 0 {
 		t.Errorf("做完还剩 %d 个任务", n)
+	}
+}
+
+// 反复移动同一个大目录：以前排的补正文任务不再做，停手以后最多还要写一遍。
+func TestTextQueueMoved(t *testing.T) {
+	e := newKBEnv(t)
+	const n = 100
+	dir, ids := e.folder(t, "巡检", n)
+	e.in.quota.bytes = 10 * 15 // 一批 10 份正文
+	writes := func() (sum int) {
+		for _, id := range ids {
+			sum += e.es.writes[entryKey(id)]
+		}
+		return sum
+	}
+	texts := func(tasks []*task.Task) {
+		if errs, err := e.in.handleTexts(t.Context(), tasks); err != nil || errors.Join(errs...) != nil {
+			t.Fatalf("补正文 = %v，%v", errs, err)
+		}
+	}
+	move := func() {
+		e.exec(t, "UPDATE space_entries SET rev = rev + 1 WHERE path = ?", fmt.Sprintf("/%d/", dir))
+		if err := DirMoved(t.Context(), db.New(e.conn), dir); err != nil {
+			t.Fatal(err)
+		}
+		e.handle(t, e.take(t, QueueIndex))
+	}
+	for range 10 {
+		move()
+		texts(e.take(t, QueueText))
+	}
+	before := writes()
+	for tasks := e.take(t, QueueText); len(tasks) > 0; tasks = e.take(t, QueueText) {
+		texts(tasks)
+	}
+	if after := writes() - before; after > n || e.withText() != n {
+		t.Errorf("停手以后又写了 %d 份，%d 个文件有正文", after, e.withText())
+	}
+
+	move()
+	old := e.take(t, QueueText)
+	move()
+	before = writes()
+	texts(old)
+	if after := writes() - before; after != 0 || e.withText() != 0 {
+		t.Errorf("移动以前排的任务写了 %d 份", after)
+	}
+	e.drain(t, QueueText)
+	if e.withText() != n {
+		t.Errorf("只有 %d 个文件有正文", e.withText())
+	}
+}
+
+// 子文件夹先单独删除，再反复删除恢复、来回移动上级目录：里面的文件没有变，不重写，也不排补正文的任务。恢复这个子文件夹时再补。
+func TestTextQueueTrashed(t *testing.T) {
+	for _, op := range []string{"删除恢复", "来回移动"} {
+		t.Run(op, func(t *testing.T) {
+			e := newKBEnv(t)
+			ctx, q, now := t.Context(), db.New(e.conn), time.Now().UTC()
+			must := func(errs ...error) {
+				t.Helper()
+				if err := errors.Join(errs...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const n = 40
+			other := e.entry(t, 7, "/", "别处", nil)
+			dir, near := e.folder(t, "甲", 1)
+			blob := e.blob(t, "巡检")
+			e.setText(t, blob, "锅炉房巡检")
+			sub := e.entry(t, 7, fmt.Sprintf("/%d/", dir), "丙", nil)
+			for i := range n {
+				e.entry(t, 7, fmt.Sprintf("/%d/%d/", dir, sub), fmt.Sprintf("%d.txt", i), &blob)
+			}
+			trash := func(id int64, under string) {
+				must(q.TrashSpaceSubtree(ctx, db.TrashSpaceSubtreeParams{TrashID: sql.NullInt64{Int64: id, Valid: true}, SpaceID: 7, Under: under + "%"}),
+					q.TrashSpaceEntry(ctx, db.TrashSpaceEntryParams{DeletedAt: sql.NullTime{Time: now, Valid: true}, DeletedBy: sql.NullInt64{Int64: 1, Valid: true}, OriginalPath: sql.NullString{String: "x", Valid: true}, ID: id}),
+					EntriesChanged(ctx, q, []int64{id}))
+			}
+			restore := func(id, parent int64, path, name string) {
+				must(q.RestoreSpaceEntry(ctx, db.RestoreSpaceEntryParams{ParentID: parent, Path: path, Name: name, NameKey: sql.NullString{String: name, Valid: true}, UpdatedBy: 1, UpdatedAt: now, ID: id}),
+					q.RestoreSpaceSubtree(ctx, db.RestoreSpaceSubtreeParams{Prefix: path, Skip: len(path), TrashID: sql.NullInt64{Int64: id, Valid: true}}),
+					EntriesChanged(ctx, q, []int64{id}))
+			}
+			at := "/"
+			move := func(to string) {
+				must(q.MoveSpaceEntry(ctx, db.MoveSpaceEntryParams{Path: to, UpdatedBy: 1, UpdatedAt: now, ID: dir}),
+					q.MoveSpaceSubtree(ctx, db.MoveSpaceSubtreeParams{Prefix: to, Skip: len(at), SpaceID: 7, Under: fmt.Sprintf("%s%d/%%", at, dir)}),
+					DirMoved(ctx, q, dir))
+				at = to
+			}
+			all := func() {
+				e.drain(t, QueueIndex)
+				e.drain(t, QueueText)
+			}
+			must(EntriesChanged(ctx, q, []int64{dir}))
+			all()
+			if e.withText() != n+1 {
+				t.Fatalf("开始时 %d 个文件有正文", e.withText())
+			}
+			trash(sub, fmt.Sprintf("/%d/%d/", dir, sub))
+			all()
+			before := maps.Clone(e.es.writes)
+			for i := range 30 {
+				switch {
+				case op == "来回移动" && i%2 == 0:
+					move(fmt.Sprintf("/%d/", other))
+				case op == "来回移动":
+					move("/")
+				case i%2 == 0:
+					trash(dir, fmt.Sprintf("/%d/", dir))
+				default:
+					restore(dir, 0, "/", "甲")
+				}
+				all()
+			}
+			for key, times := range e.es.writes {
+				if more := times - before[key]; more != 0 && key != entryKey(near[0]) || more == 0 && key == entryKey(near[0]) {
+					t.Errorf("%s 又写了 %d 次", key, more)
+				}
+			}
+			restore(sub, dir, fmt.Sprintf("/%d/", dir), "丙")
+			all()
+			if e.withText() != n+1 {
+				t.Errorf("恢复子文件夹以后只有 %d 个文件有正文", e.withText())
+			}
+		})
+	}
+}
+
+// 分段、轮不到而重新排的，带着最早那次的时间；outbox 里的时间是当时的。
+func TestRestSince(t *testing.T) {
+	e := newKBEnv(t)
+	dir, _ := e.folder(t, "巡检", 30)
+	e.in.quota = quota{files: 12, bytes: 5 * 15}
+	if err := DirMoved(t.Context(), db.New(e.conn), dir); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now().Add(-time.Hour).Truncate(time.Second)
+	e.exec(t, "UPDATE outbox SET created_at = ?", t0.UTC())
+	for _, queue := range []string{QueueIndex, QueueText, QueueKB} {
+		rounds := 0
+		for tasks := e.take(t, queue); len(tasks) > 0; tasks = e.take(t, queue) {
+			if errs, err := e.handler(queue)(t.Context(), tasks); err != nil || errors.Join(errs...) != nil {
+				t.Fatalf("%s = %v，%v", queue, errs, err)
+			}
+			var n, bad int
+			if err := e.conn.QueryRow(`SELECT COUNT(*), COUNT(CASE WHEN payload->'$.since' <> ? OR payload->'$.since' IS NULL OR created_at < ? THEN 1 END) FROM outbox
+				WHERE queue = ? OR queue = ?`, t0.UnixMilli(), t0.Add(time.Minute).UTC(), queue, QueueText).Scan(&n, &bad); err != nil || bad != 0 {
+				t.Errorf("%s 重新排的 %d 个任务里 %d 个时间不对，%v", queue, n, bad, err)
+			}
+			if rounds++; rounds == 1 && n == 0 {
+				t.Errorf("%s 没有重新排队，没测到", queue)
+			}
+		}
 	}
 }
 

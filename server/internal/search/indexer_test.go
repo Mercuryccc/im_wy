@@ -111,7 +111,7 @@ func (e *env) tasks(t *testing.T) []*task.Task {
 
 func (e *env) take(t *testing.T, queue string) []*task.Task {
 	t.Helper()
-	rows, err := e.conn.Query("SELECT kind, payload FROM outbox WHERE queue = ? ORDER BY id", queue)
+	rows, err := e.conn.Query("SELECT kind, payload, created_at FROM outbox WHERE queue = ? ORDER BY id", queue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,10 +120,11 @@ func (e *env) take(t *testing.T, queue string) []*task.Task {
 	for rows.Next() {
 		x := &task.Task{}
 		var p []byte
-		if err := rows.Scan(&x.Kind, &p); err != nil {
+		var at time.Time
+		if err := rows.Scan(&x.Kind, &p, &at); err != nil {
 			t.Fatal(err)
 		}
-		x.Payload = p
+		x.Payload, x.Since = p, task.Since(p, at)
 		out = append(out, x)
 	}
 	if err := rows.Err(); err != nil {

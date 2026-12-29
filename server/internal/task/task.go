@@ -13,6 +13,7 @@ package task
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -84,6 +85,18 @@ func headerTime(h amqp.Table, key string) (time.Time, bool) {
 	}
 	t, err := time.Parse(timeLayout, s)
 	return t.UTC(), err == nil
+}
+
+// Since 是一个任务最早什么时候排的。做了一段、剩下的重新排成新任务的，在内容里用 since（毫秒）带着最早那次的时间，
+// 别的就是产生的时间 at。outbox 的 created_at 仍是当时的，那是用来看投递有没有积压的。
+func Since(payload []byte, at time.Time) time.Time {
+	var p struct {
+		Since int64 `json:"since"`
+	}
+	if json.Unmarshal(payload, &p) != nil || p.Since <= 0 || p.Since >= at.UnixMilli() {
+		return at
+	}
+	return time.UnixMilli(p.Since).UTC()
 }
 
 // attempts 读消息头里的失败次数；没有或格式不对时为 0。

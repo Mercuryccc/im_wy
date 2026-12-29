@@ -150,7 +150,7 @@ func TestEntryDocuments(t *testing.T) {
 	}
 	e.tasks(t)
 	// 目录：更新下面各级的文件；修订号变了，版本更大
-	e.exec(t, "UPDATE space_entries SET trash_id = ?, rev = 3 WHERE id IN (?, ?)", dir, a, b)
+	e.exec(t, "UPDATE space_entries SET trash_id = ?, rev = 3 WHERE id IN (?, ?, ?)", dir, dir, a, b)
 	e.entriesChanged(t, dir)
 	if d := want("目录", e.tasks(t), bare(a, 7), fmt.Sprintf("space-%d 7", b)); d.body.(obj)["recalled"] != true {
 		t.Errorf("回收站里的文档 = %v", d.body)

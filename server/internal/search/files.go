@@ -48,6 +48,8 @@ type fileJob struct {
 
 	Files   []int64 `json:"files,omitempty"`   // 聊天的文件记录
 	Entries []int64 `json:"entries,omitempty"` // 文件库的目录项
+	Revs    []int64 `json:"revs,omitempty"`    // Entries 各自排队时的修订号；后来又改过的不用做，那次自己会排
+	Since   int64   `json:"since,omitempty"`   // 重新排队的：最早那次的时间，见 task.Since
 }
 
 // TextReady 在记下抽取结果的事务里安排更新文件索引和知识库，接在 file.Config.OnText 上。没有正文的，知识库也要记下原因。
@@ -170,10 +172,22 @@ func (s *Indexer) namedFiles(ctx context.Context, b *batch, j textJob, left *quo
 		if err != nil {
 			return fmt.Errorf("读要建索引的目录项：%w", err)
 		}
+		revs := map[int64]int64{}
+		if len(j.Revs) == len(j.Entries) {
+			for i, id := range j.Entries {
+				revs[id] = j.Revs[i]
+			}
+		}
 		w := fileEntries(b, texts)
 		for _, r := range rows {
+			rev, known := revs[r.ID]
+			if known && r.Rev > rev {
+				continue
+			}
 			if left.used() {
-				late.Entries = append(late.Entries, r.ID)
+				if late.Entries = append(late.Entries, r.ID); known {
+					late.Revs = append(late.Revs, rev)
+				}
 				continue
 			}
 			size, err := w.file(r, []int{j.owner})

@@ -146,7 +146,7 @@ func (w *Worker) process(ctx context.Context, ch *amqp.Channel, q QueueConfig, d
 		w.fail(ctx, ch, q, d, Permanent(err))
 		return
 	}
-	t := &Task{ID: id, Kind: d.Type, Payload: d.Body, Attempts: int(attempts(d.Headers)), db: w.db}
+	t := &Task{ID: id, Kind: d.Type, Payload: d.Body, Attempts: int(attempts(d.Headers)), Since: Since(d.Body, d.Timestamp), db: w.db}
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), q.Timeout)
 	defer cancel()
 	err = w.run(hctx, t)

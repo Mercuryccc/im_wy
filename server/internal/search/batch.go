@@ -122,12 +122,28 @@ func merge(a, b []int) []int {
 	return slices.Compact(out)
 }
 
+// later 把没做完的一段排成新任务，带上 owners 里最早那次的时间。
 func (b *batch) later(kind task.Kind, payload any, owners []int) {
 	if b.cut == nil {
 		b.cut = map[int]bool{}
 	}
+	var since int64
 	for _, o := range owners {
 		b.cut[o] = true
+		if at := b.tasks[o].Since.UnixMilli(); since == 0 || at < since {
+			since = at
+		}
+	}
+	switch j := payload.(type) {
+	case fileJob:
+		j.Since = since
+		payload = j
+	case entryJob:
+		j.Since = since
+		payload = j
+	case kbJob:
+		j.Since = since
+		payload = j
 	}
 	b.rest = append(b.rest, rest{kind: kind, payload: payload, owners: owners})
 }
@@ -164,7 +180,7 @@ func (b *batch) settle(errs []error) {
 		if b.docs[i].family == kb {
 			k = 1
 		}
-		again[k].add(b.docs[i].id)
+		again[k].add(b.docs[i])
 		owners[k] = merge(owners[k], handed)
 	}
 	if b.texts {
@@ -178,14 +194,14 @@ func (b *batch) settle(errs []error) {
 	}
 }
 
-// names 是文件索引里的一些文档：聊天的文件记录 ID，和文件库的目录项 ID。
-type names struct{ files, entries []int64 }
+// names 是文件索引里的一些文档：聊天的文件记录 ID，和文件库的目录项 ID、它们的修订号。
+type names struct{ files, entries, revs []int64 }
 
-func (n *names) add(doc string) {
-	key, entry := strings.CutPrefix(doc, entryPrefix)
+func (n *names) add(d document) {
+	key, entry := strings.CutPrefix(d.id, entryPrefix)
 	id, _ := strconv.ParseInt(key, 10, 64)
 	if entry {
-		n.entries = append(n.entries, id)
+		n.entries, n.revs = append(n.entries, id), append(n.revs, entryRev(d.version))
 		return
 	}
 	n.files = append(n.files, id)
@@ -196,8 +212,9 @@ func (b *batch) fill(n names, owners []int) {
 	for part := range slices.Chunk(n.files, entryBatch) {
 		b.later(KindFile, fileJob{Files: part}, owners)
 	}
-	for part := range slices.Chunk(n.entries, entryBatch) {
-		b.later(KindFile, fileJob{Entries: part}, owners)
+	for i := 0; i < len(n.entries); i += entryBatch {
+		end := min(i+entryBatch, len(n.entries))
+		b.later(KindFile, fileJob{Entries: n.entries[i:end], Revs: n.revs[i:end]}, owners)
 	}
 }
 
@@ -207,7 +224,7 @@ func (b *batch) fillBare(errs []error) {
 	var owners []int
 	for i, d := range b.docs {
 		if d.bare && errs[i] == nil {
-			n.add(d.id)
+			n.add(d)
 			owners = append(owners, b.owner[i]...)
 		}
 	}
@@ -340,6 +357,9 @@ func (s *Indexer) addEntries(ctx context.Context, b *batch, n *need, q quota, w 
 		after, done, err := pages(n.after[dir.ID], left, func(after int64) ([]db.EntriesUnderRow, error) {
 			return s.under(ctx, db.EntriesUnderParams{SpaceID: dir.SpaceID, Under: under, AfterID: after, Limit: filePage}, w)
 		}, func(r db.EntriesUnderRow) (int64, int64, error) {
+			if r.TrashID.Valid && r.TrashID != dir.TrashID {
+				return r.ID, 0, nil // 单独删除的，这个目录怎么变都和它无关；它自己删除、恢复时另有任务
+			}
 			size, err := w.file(db.EntriesToIndexRow(r), owners)
 			return r.ID, size, err
 		})
