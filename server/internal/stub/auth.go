@@ -167,6 +167,9 @@ func (s *Server) login(req protocol.AuthLoginRequest, ip string) (*protocol.Auth
 	if utf8.RuneCountInString(req.Device.Name) > 64 {
 		fields["device.name"] = "too_long"
 	}
+	if len(req.Device.OtherIDs) > protocol.AuthOtherDevicesMax {
+		fields["device.other_ids"] = "too_many"
+	}
 	if len(fields) > 0 {
 		return nil, invalidRequest(fields)
 	}
@@ -190,11 +193,9 @@ func (s *Server) login(req protocol.AuthLoginRequest, ip string) (*protocol.Auth
 	if u == nil { // 申请已标为通过、账号还没开通，只在后台模块的数据不一致时出现；按密码错误处理，不计数
 		return nil, fail(http.StatusUnauthorized, protocol.CodeAuthWrongPassword, "工号或密码错误", nil)
 	}
-	if w := s.adminDB().wiped[req.Device.ID]; w != nil { // 带着已被远程擦除的设备 ID 登录，停用的账号也一样；它自己的账号登录才算送达
-		if w.userID != u.id {
-			return nil, adminWipedErr(req.Device.ID)
-		}
-		return nil, s.adminCheckWiped(req.Device.ID)
+	// 带着已被远程擦除的设备 ID 登录，停用的账号也一样
+	if e := s.adminRefuseWiped(u.id, append([]string{req.Device.ID}, req.Device.OtherIDs...)); e != nil {
+		return nil, e
 	}
 	if u.disabled { // 先校验密码再提示停用，不向不知道密码的人透露账号状态
 		return nil, fail(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
@@ -293,6 +294,9 @@ func (s *Server) revoke(sess *session) {
 }
 
 func (s *Server) refreshTokens(req protocol.AuthRefreshRequest, web bool) (*protocol.AuthRefreshResponse, *apiError) {
+	if len(req.OtherDeviceIDs) > protocol.AuthOtherDevicesMax {
+		return nil, invalidRequest(map[string]any{"other_device_ids": "too_many"})
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if deviceID, ok := s.usedRefresh[req.RefreshToken]; ok {
@@ -310,6 +314,9 @@ func (s *Server) refreshTokens(req protocol.AuthRefreshRequest, web bool) (*prot
 	now := s.now()
 	if req.RefreshToken == "" || sess == nil || now.After(sess.refreshExp) || (!web && req.DeviceID != sess.deviceID) {
 		return nil, unauthorized()
+	}
+	if e := s.adminRefuseWiped(sess.userID, req.OtherDeviceIDs); e != nil { // 本机存着的别的账号的
+		return nil, e
 	}
 	// 旧的访问令牌和刷新令牌一起作废，旧刷新令牌记下来做盗用检测。
 	s.usedRefresh[sess.refresh] = sess.deviceID

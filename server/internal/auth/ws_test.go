@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,10 @@ func TestAuthenticateDevice(t *testing.T) {
 		_, err = e.svc.AuthenticateDevice(ctx, "at_nope", a.DeviceID)
 		wantCode(t, err, protocol.CodeUnauthorized)
 
-		if err := e.svc.DeviceConnected(ctx, a.DeviceID, "1.0.3", "10.10.3.21"); err != nil {
+		if err := e.svc.DeviceConnected(ctx, a.DeviceID, "1.0.3", "10.10.3.21", " PC-"+strings.Repeat("长", 70)); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.svc.DeviceConnected(ctx, a.DeviceID, "1.0.3", "10.10.3.21", " "); err != nil { // 没有上报名称的不改
 			t.Fatal(err)
 		}
 		e.clock.advance(time.Minute)
@@ -42,7 +46,7 @@ func TestAuthenticateDevice(t *testing.T) {
 		}
 		d, err := e.svc.store.Device(ctx, a.DeviceID)
 		if err != nil || d.ClientVersion != "1.0.3" || d.IP != "10.10.3.21" || d.LastSeenAt == nil ||
-			!d.LastSeenAt.Equal(e.clock.Now()) {
+			!d.LastSeenAt.Equal(e.clock.Now()) || d.Name != "PC-"+strings.Repeat("长", 61) {
 			t.Errorf("device = %+v, %v", d, err)
 		}
 

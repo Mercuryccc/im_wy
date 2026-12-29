@@ -27,8 +27,8 @@ type Store interface {
 	Device(ctx context.Context, id string) (Device, error)
 	CreateDevice(ctx context.Context, d Device, at time.Time) error
 	SetDeviceLogin(ctx context.Context, id, name, ip string, at time.Time) error
-	// SetDeviceConnected 记下终端建连时上报的客户端版本、来源 IP，最近在线时间设为 at。
-	SetDeviceConnected(ctx context.Context, id, clientVersion, ip string, at time.Time) error
+	// SetDeviceConnected 记下终端建连时上报的客户端版本、来源 IP 和名称（为空时不改），最近在线时间设为 at。
+	SetDeviceConnected(ctx context.Context, id, clientVersion, ip, name string, at time.Time) error
 	// SetDeviceSeen 把终端的最近在线时间设为 at。
 	SetDeviceSeen(ctx context.Context, id string, at time.Time) error
 	// SetWipeDelivered 记下远程擦除的指令已送达；没有下达过或已经送达的不变。

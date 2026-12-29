@@ -205,8 +205,8 @@ func (s *MySQLStore) SetDeviceLogin(ctx context.Context, id, name, ip string, at
 }
 
 // SetDeviceConnected 实现 Store。
-func (s *MySQLStore) SetDeviceConnected(ctx context.Context, id, clientVersion, ip string, at time.Time) error {
-	return s.q.SetDeviceConnected(ctx, db.SetDeviceConnectedParams{ClientVersion: clientVersion, Ip: ip,
+func (s *MySQLStore) SetDeviceConnected(ctx context.Context, id, clientVersion, ip, name string, at time.Time) error {
+	return s.q.SetDeviceConnected(ctx, db.SetDeviceConnectedParams{ClientVersion: clientVersion, Ip: ip, Name: sql.NullString{String: name, Valid: name != ""},
 		LastSeenAt: sql.NullTime{Time: at, Valid: true}, UpdatedAt: at, ID: id})
 }
 

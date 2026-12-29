@@ -35,6 +35,23 @@ func (s *Server) adminCheckWiped(deviceID string) *apiError {
 	return adminWipedErr(deviceID)
 }
 
+// adminRefuseWiped：ids 是账号 userID 登录、刷新时带来的设备 ID，有已被远程擦除的就拒绝；它自己的账号来才算送达。调用方持有 mu。
+func (s *Server) adminRefuseWiped(userID int64, ids []string) (e *apiError) {
+	for _, id := range ids {
+		w := s.adminDB().wiped[id]
+		if id == "" || w == nil {
+			continue
+		}
+		if e == nil {
+			e = adminWipedErr(id)
+		}
+		if w.userID == userID {
+			w.status = protocol.AdminWipeDelivered
+		}
+	}
+	return e
+}
+
 func adminWipedErr(deviceID string) *apiError {
 	return fail(http.StatusForbidden, protocol.CodeAdminDeviceWiped, "本设备的数据已被管理员清除，请重新登录",
 		details(protocol.AdminDeviceWipedDetails{DeviceID: deviceID}))

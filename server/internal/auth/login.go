@@ -43,6 +43,9 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip, 
 	if utf8.RuneCountInString(req.Device.Name) > deviceNameMaxLen {
 		fields["device.name"] = "too_long"
 	}
+	if len(req.Device.OtherIDs) > protocol.AuthOtherDevicesMax {
+		fields["device.other_ids"] = "too_many"
+	}
 	if len(fields) > 0 {
 		return nil, invalidRequest(fields)
 	}
@@ -52,7 +55,7 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip, 
 	}
 	var res *LoginResult
 	var kicks []kicked
-	u, fail, err := s.signIn(ctx, req.Username, req.Password, ip, req.Device.ID, st, func(tx Store, u User) (fail *Error, err error) {
+	u, fail, err := s.signIn(ctx, req.Username, req.Password, ip, append([]string{req.Device.ID}, req.Device.OtherIDs...), st, func(tx Store, u User) (fail *Error, err error) {
 		res, kicks, fail, err = s.openSession(ctx, tx, u, req.Device, class, st, ip, ssoCookie)
 		return fail, err
 	})
@@ -87,7 +90,7 @@ func (s *Service) VerifyLogin(ctx context.Context, username, password, ip string
 	if err != nil {
 		return User{}, err
 	}
-	u, fail, err := s.signIn(ctx, username, password, ip, "", st, func(tx Store, u User) (*Error, error) {
+	u, fail, err := s.signIn(ctx, username, password, ip, nil, st, func(tx Store, u User) (*Error, error) {
 		return nil, then(tx.(*MySQLStore).q, u)
 	})
 	if fail != nil {
@@ -97,8 +100,8 @@ func (s *Service) VerifyLogin(ctx context.Context, username, password, ip string
 }
 
 // signIn 是登录和统一登录页共用的检查：允许的网段 → 密码（含锁定）→ 注册申请 → 远程擦除 → 停用，都通过后在同一个事务里调 then。
-// 密码错误和 then 返回 *Error 时照样提交，留下失败计数。deviceID 是登录请求带来的设备 ID，统一登录页没有，传空。
-func (s *Service) signIn(ctx context.Context, username, password, ip, deviceID string, st protocol.AdminLoginSettings,
+// 密码错误和 then 返回 *Error 时照样提交，留下失败计数。devices 是登录请求带来的设备 ID，自己的在最前面，统一登录页没有。
+func (s *Service) signIn(ctx context.Context, username, password, ip string, devices []string, st protocol.AdminLoginSettings,
 	then func(tx Store, u User) (*Error, error)) (User, *Error, error) {
 	if !IPAllowed(st.IPAllowlist, ip) {
 		return User{}, newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil), nil
@@ -121,7 +124,7 @@ func (s *Service) signIn(ctx context.Context, username, password, ip, deviceID s
 		if fail, err = s.checkUserPassword(ctx, tx, u, u.PasswordHash, password, wrongLogin, st.Password, ip); fail != nil || err != nil {
 			return err // 密码错误时提交，留下失败计数
 		}
-		if fail, err = s.checkWiped(ctx, tx, u, deviceID); fail != nil || err != nil {
+		if fail, err = s.checkWiped(ctx, tx, u, devices); fail != nil || err != nil {
 			return err
 		}
 		if u.Status != userActive {
@@ -138,23 +141,12 @@ func (s *Service) signIn(ctx context.Context, username, password, ip, deviceID s
 }
 
 // checkWiped 拒绝带着已被远程擦除的设备 ID 登录，不论它属于谁、账号有没有停用：那台机器上要先清数据。
-// 但只有它自己的账号登录才算送达：设备 ID 不保密，别人带着它登录说明不了那台机器收到了。
-func (s *Service) checkWiped(ctx context.Context, tx Store, u User, deviceID string) (*Error, error) {
-	if deviceID == "" {
-		return nil, nil
-	}
-	d, err := tx.Device(ctx, deviceID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return nil, nil
-	case err != nil:
+func (s *Service) checkWiped(ctx context.Context, tx Store, u User, devices []string) (*Error, error) {
+	list, err := pendingWipes(ctx, tx, devices)
+	if err != nil || len(list) == 0 {
 		return nil, err
-	case !d.WipePending:
-		return nil, nil
-	case d.UserID != u.ID:
-		return errDeviceWiped(d.ID), nil
 	}
-	return s.wipedDevice(ctx, tx, d.ID)
+	return s.refuseWiped(ctx, tx, u.ID, list)
 }
 
 // loginWithoutAccount 处理没有账号的工号：注册申请审核中或被退回时，用申请时设置的密码校验后返回原因；
@@ -307,12 +299,16 @@ func IPAllowed(allowlist []string, ip string) bool {
 type RefreshRequest struct {
 	Token    string
 	DeviceID string
+	Others   []string // 本机存着的别的账号的设备 ID
 	Web      bool
 }
 
 // Refresh 是 POST /api/v1/auth/refresh：刷新令牌一次性使用，换发新的访问令牌和刷新令牌，到期时间从现在起 30 天。
 // 旧的访问令牌同时失效。已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话并以 4001 断开它的连接。
 func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*protocol.AuthRefreshResponse, error) {
+	if len(req.Others) > protocol.AuthOtherDevicesMax {
+		return nil, invalidRequest(map[string]string{"other_device_ids": "too_many"})
+	}
 	sid, hash, ok := parseRefreshToken(req.Token)
 	if !ok {
 		return nil, errUnauthorized()
@@ -320,7 +316,8 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 	var resp *protocol.AuthRefreshResponse
 	var reused *Session
 	var fail *Error
-	var wiped string // 这台终端已被远程擦除
+	var wiped []Device // 这台终端，或者本机存着的别的账号的，已被远程擦除
+	var owner int64
 	err := s.store.InTx(ctx, func(tx Store) error {
 		now := s.now()
 		sess, err := tx.LockSession(ctx, sid)
@@ -333,13 +330,9 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 		}
 		if !req.Web && sess.DeviceID == req.DeviceID {
 			// 终端已被远程擦除时，即使会话已被吊销也要告诉它，让它清掉本地数据。
-			d, err := tx.Device(ctx, sess.DeviceID)
-			if err != nil {
+			owner = sess.UserID
+			if wiped, err = pendingWipes(ctx, tx, append([]string{sess.DeviceID}, req.Others...)); err != nil || len(wiped) > 0 {
 				return err
-			}
-			if d.WipePending {
-				wiped = d.ID
-				return nil
 			}
 		}
 		switch {
@@ -376,8 +369,8 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 	if err != nil {
 		return nil, err
 	}
-	if wiped != "" {
-		return nil, errOr(s.wipedDevice(ctx, s.store, wiped))
+	if len(wiped) > 0 {
+		return nil, errOr(s.refuseWiped(ctx, s.store, owner, wiped))
 	}
 	if reused != nil {
 		s.notifier.Close(reused.DeviceID, protocol.WSCloseUnauthenticated, "refresh token reused")

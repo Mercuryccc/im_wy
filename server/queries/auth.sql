@@ -51,8 +51,9 @@ SET name = ?, ip = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: SetDeviceConnected :exec
+-- 没有上报名称的，不改原来的。
 UPDATE devices
-SET client_version = ?, ip = ?, last_seen_at = ?, updated_at = ?
+SET client_version = ?, ip = ?, name = COALESCE(sqlc.narg(name), name), last_seen_at = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: SetDeviceSeen :exec

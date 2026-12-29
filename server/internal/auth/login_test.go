@@ -325,6 +325,60 @@ func TestWipedDevice(t *testing.T) {
 	})
 }
 
+// 换过账号登录的电脑存着几个设备 ID：不管现在是谁在用，哪一个已下达远程擦除，登录和刷新都要先清数据。
+func TestWipedOtherDevice(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		e.user("IT0003", "周敏")
+		first := e.login("IT0002", "windows", "")
+		now := e.login("IT0003", "windows", "") // 同一台电脑，后来是周敏在用
+		login := func(no, id string, others ...string) *httptest.ResponseRecorder {
+			return e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: no, Password: testPassword,
+				Device: protocol.AuthLoginDevice{Platform: "windows", ID: id, OtherIDs: others}})
+		}
+		refresh := func(r *protocol.AuthLoginResponse, others ...string) *httptest.ResponseRecorder {
+			rec := e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: r.RefreshToken, DeviceID: r.DeviceID, OtherDeviceIDs: others})
+			if rec.Code == http.StatusOK {
+				r.RefreshToken = decode[protocol.AuthRefreshResponse](t, rec).RefreshToken
+			}
+			return rec
+		}
+		// 没有下达过的、不认识的、空的，都不影响。
+		wantStatus(t, refresh(&now, first.DeviceID, "dv_nope", ""), http.StatusOK)
+
+		e.seed.setWipe(t, first.DeviceID)
+		wantStatus(t, refresh(&now), http.StatusOK) // 没有上报的不受影响
+		for name, rec := range map[string]*httptest.ResponseRecorder{"刷新": refresh(&now, "dv_nope", first.DeviceID), "登录": login("IT0003", now.DeviceID, first.DeviceID)} {
+			if err := wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped); err.Details["device_id"] != first.DeviceID {
+				t.Errorf("%s时的 details = %v", name, err.Details)
+			}
+		}
+		if at, ok := e.seed.wipeDelivered(t, first.DeviceID); ok { // 设备 ID 不保密，别人带着它来不算送达
+			t.Errorf("别的账号来算成送达了：%s", at)
+		}
+		// 令牌不是这台终端的，不说；会话已经吊销的照样告诉它。
+		wantErr(t, e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: now.RefreshToken, DeviceID: "dv_nope", OtherDeviceIDs: []string{first.DeviceID}}),
+			http.StatusUnauthorized, protocol.CodeUnauthorized)
+		e.revoke(now.RefreshToken)
+		wantErr(t, refresh(&now), http.StatusUnauthorized, protocol.CodeUnauthorized)
+		wantErr(t, refresh(&now, first.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		// 它自己的账号来才算送达，哪怕带的是别的设备 ID。
+		wantErr(t, login("IT0002", "", first.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if _, ok := e.seed.wipeDelivered(t, first.DeviceID); !ok {
+			t.Error("自己的账号登录没有算送达")
+		}
+
+		many := make([]string, protocol.AuthOtherDevicesMax+1)
+		for field, rec := range map[string]*httptest.ResponseRecorder{"device.other_ids": login("IT0003", "", many...), "other_device_ids": refresh(&now, many...)} {
+			err := wantErr(t, rec, http.StatusBadRequest, protocol.CodeInvalidRequest)
+			if fields, _ := err.Details["fields"].(map[string]any); fields[field] != "too_many" {
+				t.Errorf("%s 太多时 = %v", field, err.Details)
+			}
+		}
+		wantStatus(t, login("IT0003", "", many[1:]...), http.StatusOK)
+	})
+}
+
 // 验收：刷新后新的刷新令牌从刷新时起 30 天有效；用过的旧刷新令牌再用被拒绝，并吊销整个会话。
 func TestRefresh(t *testing.T) {
 	eachStore(t, func(t *testing.T, e *env) {

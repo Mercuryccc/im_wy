@@ -694,6 +694,7 @@ type Querier interface {
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
+	// 没有上报名称的，不改原来的。
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
 	// 终端建连时上报的局域网地址（没有时为 NULL）和直连端口。

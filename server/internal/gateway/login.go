@@ -11,7 +11,7 @@ import (
 )
 
 // Login 实现 Authenticator 和 Presence：令牌和设备交给账号模块校验，最低版本按发布清单检查；
-// 在线状态写 Redis，终端的客户端版本、来源 IP 和最近在线时间写回终端表（终端列表显示）。
+// 在线状态写 Redis，终端的客户端版本、来源 IP、名称和最近在线时间写回终端表（终端列表显示）。
 type Login struct {
 	Sessions  Sessions  // *auth.Service
 	Versions  Versions  // *client.Release
@@ -24,7 +24,7 @@ type Login struct {
 // Sessions 是账号模块提供的令牌校验和终端记录。
 type Sessions interface {
 	AuthenticateDevice(ctx context.Context, token, deviceID string) (auth.Principal, error)
-	DeviceConnected(ctx context.Context, deviceID, clientVersion, ip string) error
+	DeviceConnected(ctx context.Context, deviceID, clientVersion, ip, name string) error
 	DeviceSeen(ctx context.Context, deviceID string) error
 }
 
@@ -80,7 +80,7 @@ func (l *Login) Authenticate(ctx context.Context, req protocol.WSAuthRequest, pe
 // Connected 实现 Presence。
 func (l *Login) Connected(ctx context.Context, id Identity, req protocol.WSAuthRequest, peer Peer) error {
 	err := errors.Join(l.Presences.Connect(ctx, id.UserID, id.DeviceID, l.now()),
-		l.Sessions.DeviceConnected(ctx, id.DeviceID, req.ClientVersion, peer.IP))
+		l.Sessions.DeviceConnected(ctx, id.DeviceID, req.ClientVersion, peer.IP, req.DeviceName))
 	if l.OnConnected != nil {
 		l.OnConnected(ctx, id, req)
 	}

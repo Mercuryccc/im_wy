@@ -777,7 +777,7 @@
 | `user` | object | `{id, display_name}` |
 | `username` | string | 此人的工号，用来区分同名的人 |
 | `platform` | string | `windows`、`web`、`android`、`harmony` |
-| `name` | string | 登录时上报的终端名称，没有时缺省 |
+| `name` | string | 登录、建连时上报的终端名称，没有时缺省 |
 | `ip` | string | 最近一次登录或建连的来源 IP |
 | `client_version` | string | 客户端版本 |
 | `outdated` | boolean | 版本低于该端当前发布的版本（原型“旧版本”标记；发布清单见 [client.md](client.md)） |
@@ -805,7 +805,7 @@
 - 只列 `windows`、`android`、`harmony`：浏览器端不在本地保存数据。已经下达、还没送达的照样列出，`wipe` 为 `pending`；送达了的不列，用 `all` 看。同一终端后来又登录了的也不列。停用的人的终端照样列出。
 - 同一终端只列一行，按 `last_seen_at` 从新到旧，从没连上过的按登录时间排。
 - 本人正常退出登录、还在用的电脑也在里面，服务端分不出是不是丢了，下达前要先核对。
-- 一台电脑换过账号登录的，每换一次就多一个设备 ID，这里会有几行，只有最后登录的那个账号名下的一行还在用。对前面几行下达的清除不会执行，进度一直是 `pending`；要清除最后登录的那个账号名下的终端，那台机器上所有账号的数据会一起删掉。
+- 一台电脑有几个账号登录过的，每个账号一行。对哪一行下达都可以：别的账号在那台机器上登录或刷新令牌时也会执行，机器上所有账号的数据一起删掉。但这时进度不变，仍是 `pending`，只有这一行自己的账号来才改为 `delivered`；别的账号登录时执行的，操作日志里有一条 `auth.login_failed`，`code` 为 `device_wiped`，带着这个设备 ID。
 
 ### POST /api/v1/admin/devices/{device_id}/kick
 
@@ -824,7 +824,7 @@
 
 1. 吊销该终端的令牌和设备证书（吊销原因 `device_wiped`），标记 `wipe_pending`；
 2. 终端在线：推送 `device_wipe`（见下一节），再以 4003 断开，进度改为 `delivered`；
-3. 终端离线（包括登录已经失效的，见 `status=logged_out`）：它下次用自己的令牌建连（WebSocket `auth`）、刷新令牌，或这台终端所属的账号带这个设备 ID 登录并验对密码时，服务端返回 403 `device_wiped`（`details.device_id`，[../ws.md](../ws.md)），进度改为 `delivered`；终端收到后执行同样的擦除。账号已经停用的也一样，密码对就返回 `device_wiped`，不是 `account_disabled`。别的账号带这个设备 ID 登录时一样返回 `device_wiped`，但设备 ID 不保密，不能说明那台机器收到了，进度仍是 `pending`；真在那台机器上登录时，本地数据照样清掉。原型“离线终端在下次连接时执行”。
+3. 终端离线（包括登录已经失效的，见 `status=logged_out`）：它下次用自己的令牌建连（WebSocket `auth`）、刷新令牌，或这台终端所属的账号带这个设备 ID 登录并验对密码时，服务端返回 403 `device_wiped`（`details.device_id`，[../ws.md](../ws.md)），进度改为 `delivered`；终端收到后执行同样的擦除。账号已经停用的也一样，密码对就返回 `device_wiped`，不是 `account_disabled`。别的账号带这个设备 ID 登录时一样返回 `device_wiped`，但设备 ID 不保密，不能说明那台机器收到了，进度仍是 `pending`；真在那台机器上登录时，本地数据照样清掉。换过账号登录的电脑，登录和刷新令牌时把本机存着的别的账号的设备 ID 也报上来（`device.other_ids`、`other_device_ids`，[auth.md](auth.md)），其中有已下达的，一样返回 `device_wiped`，进度的规则相同。原型“离线终端在下次连接时执行”。
 
 响应 202：`{"wipe": "pending"}` 或 `{"wipe": "delivered"}`（原型提示“清除指令已发送”）。
 

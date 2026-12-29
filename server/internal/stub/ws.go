@@ -234,6 +234,9 @@ func (s *Server) attach(ws *websocket.Conn, id int64, req protocol.WSAuthRequest
 		IdleTimeout:  int(s.idleTimeout / time.Second),
 		RecallWindow: s.adminDB().messages.RecallWindow,
 	}))
+	if d := authSt(s).devices[sess.deviceID]; d != nil && req.DeviceName != "" {
+		d.name = string([]rune(req.DeviceName)[:min(64, utf8.RuneCountInString(req.DeviceName))])
+	}
 	s.offlineAttach(conn, req)
 	return conn, nil
 }

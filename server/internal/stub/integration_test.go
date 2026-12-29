@@ -167,6 +167,11 @@ func TestIntegrationAdminWipeOffline(t *testing.T) {
 	req := loginReq("IT0002", samplePassword, protocol.PlatformWindows) // 别人带着这个设备 ID 登录
 	req.Device.ID = l.DeviceID
 	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/login", "", "", req), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+	later := login(t, srv, "IT0002", protocol.PlatformWindows) // 同一台电脑后来换了人用，登录和刷新时报上存着的别的设备 ID
+	req.Device.ID, req.Device.OtherIDs = later.DeviceID, []string{"dv_x", l.DeviceID}
+	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/login", "", "", req), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/refresh", "", "", protocol.AuthRefreshRequest{RefreshToken: later.RefreshToken, DeviceID: later.DeviceID, OtherDeviceIDs: req.Device.OtherIDs}),
+		http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 	adminLocked(s, func() {
 		if w := s.adminDB().wiped[l.DeviceID]; w.status != protocol.AdminWipePending {
 			t.Errorf("别的令牌、别的账号以后 = %+v", w)

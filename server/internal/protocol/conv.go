@@ -36,6 +36,8 @@ type WSAuthRequest struct {
 	LanAddrs []string `json:"lan_addrs,omitempty"`
 	// P2PPort 是本机直连端口，默认 47100；参与降级模式的终端必填，浏览器端不传。
 	P2PPort int `json:"p2p_port,omitempty"`
+	// DeviceName 是终端名称，例如计算机名，供本人和管理员在终端列表里识别；超过 64 字的截短，不传时不改原来的。
+	DeviceName string `json:"device_name,omitempty"`
 }
 
 // WSAuthResponse 是 auth 成功时响应的 d。

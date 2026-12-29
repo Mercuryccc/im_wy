@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // WebSocket 建连（docs/api/ws.md「auth」）用到的校验和终端记录，由网关调用。
@@ -35,6 +36,36 @@ func (s *Service) AuthenticateDevice(ctx context.Context, token, deviceID string
 	return p, nil
 }
 
+// pendingWipes 从本机存着的设备 ID 里挑出已下达远程擦除的，次序不变。换过账号登录的电脑存着几个，哪个被擦除都要先清数据。
+func pendingWipes(ctx context.Context, store Store, ids []string) ([]Device, error) {
+	var out []Device
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		d, err := store.Device(ctx, id)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		if err == nil && d.WipePending {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// refuseWiped 返回给存着这些设备 ID 的终端的错误。只有 userID 自己的才记成送达：设备 ID 不保密，别人带着它来说明不了那台机器收到了。
+func (s *Service) refuseWiped(ctx context.Context, store Store, userID int64, list []Device) (*Error, error) {
+	for _, d := range list {
+		if d.UserID == userID {
+			if _, err := s.wipedDevice(ctx, store, d.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return errDeviceWiped(list[0].ID), nil
+}
+
 // wipedDevice 返回给已被远程擦除的终端的错误，并记下指令已经送达（终端收到后清掉本地数据）。
 func (s *Service) wipedDevice(ctx context.Context, store Store, deviceID string) (*Error, error) {
 	if err := store.SetWipeDelivered(ctx, deviceID, s.now()); err != nil {
@@ -43,9 +74,11 @@ func (s *Service) wipedDevice(ctx context.Context, store Store, deviceID string)
 	return errDeviceWiped(deviceID), nil
 }
 
-// DeviceConnected 记下终端建连时上报的客户端版本和来源 IP，最近在线时间为现在（终端列表显示）。
-func (s *Service) DeviceConnected(ctx context.Context, deviceID, clientVersion, ip string) error {
-	return s.store.SetDeviceConnected(ctx, deviceID, clientVersion, ip, s.now())
+// DeviceConnected 记下终端建连时上报的客户端版本、来源 IP 和终端名称，最近在线时间为现在（终端列表显示）。
+// 名称太长的截短，没有上报的不改。
+func (s *Service) DeviceConnected(ctx context.Context, deviceID, clientVersion, ip, name string) error {
+	r := []rune(strings.TrimSpace(name))
+	return s.store.SetDeviceConnected(ctx, deviceID, clientVersion, ip, string(r[:min(len(r), deviceNameMaxLen)]), s.now())
 }
 
 // DeviceSeen 把终端的最近在线时间记为现在；连接断开时调用。

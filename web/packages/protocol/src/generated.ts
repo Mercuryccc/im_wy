@@ -3819,7 +3819,15 @@ export interface AuthLoginDevice {
    * Name 是终端名称，例如计算机名、浏览器名或手机型号，最多 64 字。
    */
   name?: string;
+  /**
+   * OtherIDs 是本机还存着的、别的账号登录时得到的设备 ID，最多 AuthOtherDevicesMax 个；其中有已下达远程擦除的，登录返回 device_wiped。
+   */
+  other_ids?: string[];
 }
+/**
+ * AuthOtherDevicesMax 是一次登录、刷新最多上报几个别的账号的设备 ID。
+ */
+export const AuthOtherDevicesMax = 20;
 /**
  * AuthLoginRequest 是 POST /api/v1/auth/login 的请求体。
  */
@@ -3900,6 +3908,10 @@ export interface AuthRefreshRequest {
    * DeviceID 是设备 ID，须与刷新令牌绑定的一致。
    */
   device_id?: string;
+  /**
+   * OtherDeviceIDs 的含义同 AuthLoginDevice.OtherIDs。
+   */
+  other_device_ids?: string[];
 }
 /**
  * AuthRefreshResponse 是刷新成功的响应。
@@ -4702,6 +4714,10 @@ export interface WSAuthRequest {
    * P2PPort 是本机直连端口，默认 47100；参与降级模式的终端必填，浏览器端不传。
    */
   p2p_port?: number /* int */;
+  /**
+   * DeviceName 是终端名称，例如计算机名，供本人和管理员在终端列表里识别；超过 64 字的截短，不传时不改原来的。
+   */
+  device_name?: string;
 }
 /**
  * WSAuthResponse 是 auth 成功时响应的 d。
