@@ -162,11 +162,11 @@ func TestPDFPages(t *testing.T) {
 		}
 		return pages[:len(pages)-1]
 	}
-	few, many := streamPDF(100), streamPDF(400)
-	if p := extract(many); len(p) != 400 || p[0] != "Page 1" || p[399] != "Page 400" {
-		t.Errorf("400 页 = %d 页", len(p))
+	few, many := streamPDF(200), streamPDF(800) // 再少的几乎不用回收内存，显得特别快
+	if p := extract(many); len(p) != 800 || p[0] != "Page 1" || p[799] != "Page 800" {
+		t.Errorf("800 页 = %d 页", len(p))
 	}
-	pace.Within(t, "400 页和 100 页比", 10, func() { extract(few) }, func() { extract(many) })
+	pace.Within(t, "800 页和 200 页比", 10, func() { extract(few) }, func() { extract(many) })
 	page := func(parent, content int) string {
 		return fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 200 200] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>", parent, content)
 	}

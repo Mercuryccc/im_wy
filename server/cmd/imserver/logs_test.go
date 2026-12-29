@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 
 	"im/server/internal/auth"
 	"im/server/internal/config"
@@ -30,7 +32,7 @@ import (
 	"im/server/internal/protocol"
 )
 
-// logBuffer 收下服务的全部日志。
+// logBuffer 收下服务经 slog、标准库 log 写的日志，还有 Redis、MySQL 驱动自己的（见 driverLog）。直接写标准错误的收不到，服务里没有这样写的。
 type logBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -40,6 +42,20 @@ func (l *logBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.Write(p)
+}
+
+// driverLog 把驱动自己的日志转给 slog，原来是直接写标准错误的。
+type driverLog struct{}
+
+func (driverLog) Printf(_ context.Context, format string, v ...any) {
+	slog.Info("redis: " + fmt.Sprintf(format, v...))
+}
+
+func (driverLog) Print(v ...any) { slog.Info("mysql: " + fmt.Sprint(v...)) }
+
+func init() { // 在有连接以前换掉
+	redis.SetLogger(driverLog{})
+	_ = mysql.SetLogger(driverLog{})
 }
 
 func (l *logBuffer) String() string {
@@ -107,6 +123,7 @@ type logEnv struct {
 	outside *httptest.Server
 	cfg     config.Config
 	secrets []string // 不能出现在日志里的
+	ids     int      // 用过几个消息 ID
 }
 
 // newLogEnv 建好系统管理员 IT0002（密码 key）和 IT0003；outside 先交给 reply 处理，它返回 false 时回显收到的内容。
@@ -116,7 +133,12 @@ func newLogEnv(t *testing.T, key string, reply func(w http.ResponseWriter, r *ht
 	e := &logEnv{conn: conn, logs: &logBuffer{}, secrets: []string{key, "Es-Key-35", "绝密甲乙丙丁"}}
 	e.t = t
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if b, ok := a.Value.Any().([]byte); ok { // 不然写成 base64，认不出来
+			a.Value = slog.StringValue(string(b))
+		}
+		return a
+	}})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	hash, err := (&auth.Hasher{Time: 1, Memory: 64, Threads: 1}).Hash(key)
 	if err != nil {
@@ -239,6 +261,37 @@ func (e *logEnv) upload(req protocol.UploadCreateRequest, data []byte) int64 {
 	return up.File.ID
 }
 
+// dial 建一条 WebSocket 连接，发出 auth，不等结果。
+func (e *logEnv) dial(token, deviceID string) *websocket.Conn {
+	e.t.Helper()
+	ws, resp, err := websocket.Dial(e.t.Context(), "ws://"+e.addr+"/ws", nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err := ws.Write(e.t.Context(), websocket.MessageText, fmt.Appendf(nil, `{"t":"auth","id":1,"d":{"token":%q,"device_id":%q,"client_version":"1.0.0"}}`, token, deviceID)); err != nil {
+		e.t.Fatal(err)
+	}
+	return ws
+}
+
+// newID 是一个没有用过的消息 ID。
+func (e *logEnv) newID() string {
+	e.ids++
+	return fmt.Sprintf("0193f2c4-7a1e-7c3b-9f00-%012d", e.ids)
+}
+
+// write 发一条文字消息，帧的编号是 2，不等结果。
+func (e *logEnv) write(ws *websocket.Conn, conv int64, content protocol.TextContent) {
+	e.t.Helper()
+	raw, _ := json.Marshal(content)
+	if err := ws.Write(e.t.Context(), websocket.MessageText, fmt.Appendf(nil, `{"t":"msg.send","id":2,"d":{"id":%q,"conv_id":%d,"kind":"text","content":%s}}`, e.newID(), conv, raw)); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 // secretForms 是一个密钥在日志里可能的几种写法：原文、转义过的、令牌去掉前缀的。前缀最长的是 oat_、sat_；
 // 后面的“_”是随机内容里的，从那里截断只剩一两个字母，会和别的日志对上。
 func secretForms(s string) []string {
@@ -311,14 +364,8 @@ func TestLogsHaveNoSecrets(t *testing.T) {
 
 	var conv protocol.Conv
 	a.do("POST", "/api/v1/convs/self", nil, &conv)
-	sent := 0
 	send := func(ws *websocket.Conn, to int64) string {
-		content, _ := json.Marshal(map[string]string{"text": text})
-		sent++
-		id := fmt.Sprintf("0193f2c4-7a1e-7c3b-9f00-%012d", sent)
-		if err := ws.Write(ctx, websocket.MessageText, fmt.Appendf(nil, `{"t":"msg.send","id":2,"d":{"id":%q,"conv_id":%d,"kind":"text","content":%s}}`, id, to, content)); err != nil {
-			t.Fatal(err)
-		}
+		a.write(ws, to, protocol.TextContent{Text: text})
 		for {
 			_, data, err := ws.Read(ctx)
 			if err != nil {
@@ -330,25 +377,12 @@ func TestLogsHaveNoSecrets(t *testing.T) {
 			}
 		}
 	}
-	dial := func(token string) *websocket.Conn {
-		ws, resp, err := websocket.Dial(ctx, "ws://"+a.addr+"/ws", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		if err := ws.Write(ctx, websocket.MessageText, fmt.Appendf(nil, `{"t":"auth","id":1,"d":{"token":%q,"device_id":%q,"client_version":"1.0.0"}}`, token, res.DeviceID)); err != nil {
-			t.Fatal(err)
-		}
-		return ws
-	}
 	bad := "at_" + strings.Repeat("Zq9", 12)
 	a.secrets = append(a.secrets, bad)
-	refused := dial(bad)
+	refused := a.dial(bad, res.DeviceID)
 	_, _, _ = refused.Read(ctx)
 	_ = refused.CloseNow()
-	ws := dial(res.AccessToken)
+	ws := a.dial(res.AccessToken, res.DeviceID)
 	defer func() { _ = ws.CloseNow() }()
 	if got := send(ws, conv.ID); !strings.Contains(got, `"seq":1`) {
 		t.Fatalf("发消息 = %s", got)

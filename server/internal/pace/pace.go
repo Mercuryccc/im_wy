@@ -9,6 +9,7 @@ import (
 const (
 	warmup = 3                     // 先把 base 跑几次：第一次总要慢一些，会把倍数算小
 	rounds = 10                    // 比不过时再试几轮。取的是各自最快的一次，真的慢，试多少轮都一样
+	giveUp = 30 * time.Second      // 一次就要好几秒的，比不过时不跑满，免得撞上整个测试的时限
 	least  = 10 * time.Millisecond // 太快的连着跑，够这么久再算平均：Windows 的时钟半毫秒才走一格
 )
 
@@ -27,6 +28,7 @@ func Linear(t testing.TB, what string, n int, run func(n int)) {
 }
 
 func compare(times int, base, run func()) (fast, slow time.Duration, ok bool) {
+	start := time.Now()
 	fast, slow = time.Hour, time.Hour
 	for range warmup {
 		fast = min(fast, took(base))
@@ -34,6 +36,9 @@ func compare(times int, base, run func()) (fast, slow time.Duration, ok bool) {
 	for range rounds {
 		if slow = min(slow, took(run)); slow <= time.Duration(times)*fast {
 			return fast, slow, true
+		}
+		if time.Since(start) > giveUp {
+			break
 		}
 		fast = min(fast, took(base))
 	}

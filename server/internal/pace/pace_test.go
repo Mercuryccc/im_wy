@@ -18,6 +18,7 @@ func TestCompare(t *testing.T) {
 		{"没超过，一次就够", []int{100}, true, 1},
 		{"被打断了几次的不算", []int{900, 500, 40}, true, 3},
 		{"一直慢", []int{160}, false, rounds},
+		{"慢得多的不跑满", []int{12_000}, false, 3},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			runs := 0
