@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"im/server/internal/protocol"
+	"im/server/internal/search"
 )
 
 // 公网脱敏（docs/api/http/ai.md「公网：出网、脱敏、敏感词与留存」）：发往公网以前把手机号等换成占位符，回答里的占位符再换回来。
@@ -46,7 +47,7 @@ var maskRules = []maskRule{
 	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[^0-9A-Fa-f](` + hex4 + `(?::` + hex4 + `){0,6}::|(?:` + hex4 + `)?(?:::?` + hex4 + `){1,7})[^0-9A-Fa-f]`), isIntranet},
 	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d_|\(1[3-9]\d\)~)\d{4}~\d{4}`), nil},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{3}~\d{3}~\d{4}~\d{2}~\d{2}~\d{4}(?:_\d{4}){3,99}(?:_\d{1,3})?`), func(v string) bool { return isID(v[:18]) && isCard(v[14:]) }}, // 分不清身份证号和卡号从哪里断开的，一起换掉
-	{protocol.AIRedactBankCard, "银行卡号", number(`[3-6]\d{3}(?:_\d{4}){3,99}(?:_\d{1,3})?`), isCard},
+	{protocol.AIRedactBankCard, "银行卡号", number(`(?:[3-6]\d{3}|9558)(?:_\d{4}){3,99}(?:_\d{1,3})?`), isCard},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d(?:~\d){16}~[\dXx]`), isID},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{4}~\d{2}~\d{2}~\d{3}~[\dXx]`), func(v string) bool { return isDate(v[6:14]) }},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return v[0] != '0' && birthday("060102", v[6:12]) }},
@@ -137,11 +138,25 @@ func mask(msgs []Message) ([]Message, *masker) {
 }
 
 func (m *masker) hide(s string) string {
-	plain, at := narrow(s)
-	type span struct {
-		from, to int
-		name, v  string
+	var b strings.Builder
+	last := 0
+	for _, x := range secrets(s) {
+		b.WriteString(s[last:x.from])
+		b.WriteString(m.name(x.name, x.v, s[x.from:x.to]))
+		last = x.to
 	}
+	return b.String() + s[last:]
+}
+
+// span 是要换掉的一段：在原文里的位置、种类和统一写法的值。
+type span struct {
+	from, to int
+	name, v  string
+}
+
+// secrets 按先后返回 s 里要换掉的。
+func secrets(s string) []span {
+	plain, at := narrow(s)
 	var found []span
 	for _, r := range maskRules {
 		for i := 0; i < len(plain); {
@@ -163,20 +178,56 @@ func (m *masker) hide(s string) string {
 			if r.kind == protocol.AIRedactPhone {
 				v = v[len(v)-11:] // 带不带 86 都是同一个号码
 			}
-			found = append(found, span{from, to, r.name, v})
+			found = append(found, span{at[from], at[to], r.name, v})
 			clear(plain[from:to]) // 后面的规则看不到
 			i = to
 		}
 	}
 	slices.SortFunc(found, func(a, b span) int { return a.from - b.from })
-	var b strings.Builder
-	last := 0
-	for _, x := range found {
-		b.WriteString(s[last:at[x.from]])
-		b.WriteString(m.name(x.name, x.v, s[at[x.from]:at[x.to]]))
-		last = at[x.to]
+	return found
+}
+
+// figures 是金额、日期、时间和小数。
+var figures = regexp.MustCompile(`\b(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d+(?:[.:]\d+)+)\b`)
+
+// WholeCut 是把 r 截到不超过 n 个字的位置：先照 search.WholeCut，落在一个号码中间的退到它前面，切断的号码脱敏时认不出来。
+// 一连串超过 60 个字的不退。
+func WholeCut(r []rune, n int) int {
+	at := search.WholeCut(r, n)
+	if at <= 0 || at >= len(r) {
+		return at
 	}
-	return b.String() + s[last:]
+	from := max(0, at-150) // 前后各看 150 个字，够放下几个号码
+	near, cut := string(r[from:min(len(r), at+150)]), len(string(r[from:at]))
+	found := secrets(near)
+	// before 是盖住 cut 的号码的开头，没有时就是 cut
+	before := func(cut int) int {
+		for _, x := range found {
+			if x.from < cut && cut < x.to && utf8.RuneCountInString(near[x.from:cut]) <= 60 {
+				return x.from
+			}
+		}
+		return cut
+	}
+	first := before(cut)
+	if first == cut {
+		return at
+	}
+	// 表格里几个数凑在一起也会当成号码，开头可能在一个金额、日期中间：再退到这个数前面
+	to := first
+	for range 3 {
+		for _, x := range figures.FindAllStringIndex(near, -1) {
+			if x[0] < to && to < x[1] && to-x[0] <= 60 {
+				to = x[0]
+			}
+		}
+		next := before(to)
+		if next == to {
+			return from + utf8.RuneCountInString(near[:to])
+		}
+		to = next
+	}
+	return from + utf8.RuneCountInString(near[:first])
 }
 
 // name 是 value 的占位符，original 是它原来的写法。

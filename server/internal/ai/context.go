@@ -17,7 +17,6 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
-	"im/server/internal/search"
 )
 
 // AI 对话的上下文（docs/api/http/ai.md「在 AI 对话里提问」）：最近几轮原样带入，更早的摘要成一段。
@@ -391,7 +390,7 @@ func allot(sizes []int, total int) []int {
 // clip 把 s 截到不超过 n 个字，不切断号码：发往公网前的脱敏在这以后，切断了认不出来。
 func clip(s string, n int) string {
 	r := []rune(s)
-	return string(r[:search.WholeCut(r, n)])
+	return string(r[:WholeCut(r, n)])
 }
 
 // Regenerate 重新回答自己在 AI 对话里的一个提问：对话模式的上下文是它之前的内容，知识库模式重新检索。

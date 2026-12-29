@@ -98,7 +98,7 @@ async function kick(d: AdminDevice): Promise<void> {
   const what = d.online ? `让${whose(d)}（${d.ip || 'IP 未知'}）立即下线？` : `移除${whose(d)}的登录？`
   const web = d.platform === 'web'
   const detail = [
-    `${d.online ? '' : '这个终端现在不在线。'}要重新输入密码才能再用；${web ? '' : '终端上的聊天记录不会删除。'}此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。`,
+    `${d.online ? '' : '这个终端现在不在线。'}要重新输入密码才能再用；${web ? '' : '终端上的聊天记录不会删除。'}此人的统一认证登录同时作废，其他内网系统有的也会退出。该操作会写入操作日志。`,
     web ? '' : '电脑或手机丢失时请改用“清除本地数据”，它会同时让终端下线。先下线了也还能清除（状态选“已退出登录，电脑上可能还有数据”），但可能要等有人在上面登录才会执行。',
   ]
   if (!(await confirmDanger(what, { title: '强制下线', detail, confirmText: '强制下线' }))) return
@@ -117,7 +117,7 @@ async function wipe(d: AdminDevice): Promise<void> {
     loggedOut.value ? `请先和此人核对是哪一台（最近登录 ${shortTime(d.logged_in_at)}，${d.last_seen_at ? `最近在线 ${shortTime(d.last_seen_at)}` : '没有连上过'}）：正常退出、还在用的也列在这里，清除后下次登录时同样会删掉。` : '',
     loggedOut.value ? `它再连上服务器，或者有人在上面登录时才执行，不论用哪个账号；用别的账号登录的，这里仍显示等待。${win ? '要进原来那个 Windows 账号、用桌面端登录，用浏览器登录的不算。' : ''}` : offline ? '终端现在离线，下次连接或登录时执行。' : '',
     loggedOut.value ? '这台电脑有几行的（换过账号、清过数据），不论是谁的，选最近登录时间最晚的那一行，更早的可能已经作废。拿不准是哪一行的，可以几行都清除；拿不准是不是同一台电脑的，先核对。登录还没失效的不在这里，到“包括离线的”里找。' : '',
-    '此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。',
+    '此人的统一认证登录同时作废，其他内网系统有的也会退出。该操作会写入操作日志。',
   ]
   if (!(await confirmDanger(`删除${whose(d)}（${d.ip || 'IP 未知'}）上的全部本地数据${loggedOut.value ? '' : '，并让它下线'}？`, { title: '清除本地数据', detail, confirmText: '确认清除', typeInput: d.username }))) return
   await run(d, async () => {

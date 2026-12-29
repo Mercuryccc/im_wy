@@ -71,13 +71,13 @@ const (
 	kbBatch      = 20
 )
 
-// split 把正文切成片段，不跨页。sheet 表示是表格。
-func split(text string, sheet bool) []chunk {
+// split 把正文切成片段，不跨页。sheet 表示是表格；cut 找切断的位置，见 WholeCut。
+func split(text string, sheet bool, cut func(r []rune, n int) int) []chunk {
 	var out []chunk
 	paged := strings.ContainsRune(text, file.PageEnd)
 	for i, page := range strings.Split(text, string(file.PageEnd)) {
 		for r := []rune(squeeze(page, paged, sheet)); len(r) > 0 && len(out) < chunksMax; {
-			n := cutAt(r)
+			n := cutAt(r, cut)
 			c := chunk{Text: strings.TrimSpace(string(r[:n]))}
 			if paged {
 				c.Page = i + 1
@@ -86,13 +86,13 @@ func split(text string, sheet bool) []chunk {
 			if n == len(r) {
 				break
 			}
-			r = r[WholeCut(r, n-chunkOverlap):]
+			r = r[cut(r, n-chunkOverlap):]
 		}
 	}
 	return out
 }
 
-func cutAt(r []rune) int {
+func cutAt(r []rune, cut func(r []rune, n int) int) int {
 	if len(r) <= chunkSize {
 		return len(r)
 	}
@@ -101,7 +101,7 @@ func cutAt(r []rune) int {
 			return n
 		}
 	}
-	return WholeCut(r, chunkSize)
+	return cut(r, chunkSize)
 }
 
 // runMax 是号码、邮箱、单词的长度上限，更长的一串按长度切断。
@@ -270,7 +270,7 @@ func (s *Indexer) kbDocument(ctx context.Context, r db.EntriesToIndexRow, texts 
 	d.body = obj{"entry_id": r.ID, "file_id": r.FileID.Int64, "space_id": r.SpaceID, "at": r.UpdatedAt.UnixMilli(), "name": clean(r.Name)}
 	d.load = func() (obj, error) {
 		t, err := texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
-		list := split(t, slices.Contains([]string{"xls", "xlsx", "et"}, file.Ext(r.Name)))
+		list := split(t, slices.Contains([]string{"xls", "xlsx", "et"}, file.Ext(r.Name)), s.Cut)
 		job.Chunks = int32(len(list)) //nolint:gosec // 不超过 chunksMax
 		return obj{"chunks": list}, err
 	}

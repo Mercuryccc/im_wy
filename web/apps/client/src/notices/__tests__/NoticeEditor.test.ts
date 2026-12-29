@@ -327,6 +327,72 @@ describe('换掉选中的文字', () => {
     }
   })
 
+  it('分几条命令换掉的：撤销一次就回到原样，重做一次就换好；更早的一步一步退，不多退', async () => {
+    const [plain, linked, from] = ['见附件', '见<a href="http://a.b/">附件</a>', '见<a href="http://a.b/"><b>附件</b></a>'].map((x) => `<ol><li>${x}</li></ol>`) as [string, string, string]
+    const e = open(from)
+    await flushPromises()
+    const past = ['<ol><li></li></ol>', plain, linked]
+    const later: string[] = []
+    const input = (inputType: string) => e.ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }))
+    const travel = (back: string[], ahead: string[], type: string) => {
+      const html = back.pop()
+      if (html === undefined) return false
+      ahead.push(e.ed.innerHTML)
+      e.ed.innerHTML = html
+      input(type)
+      return true
+    }
+    document.execCommand = (cmd, _, value = '') => {
+      if (cmd === 'undo') return travel(past, later, 'historyUndo')
+      if (cmd === 'redo') return travel(later, past, 'historyRedo')
+      past.push(e.ed.innerHTML)
+      if (cmd === 'insertText') e.ed.querySelector('li')!.textContent = `见${value}`
+      else for (const el of Array.from(e.ed.querySelectorAll(cmd === 'unlink' ? 'a' : 'b'))) el.replaceWith(...Array.from(el.childNodes))
+      input(cmd)
+      return true
+    }
+    const press = async (cmd: string) => {
+      document.execCommand(cmd)
+      // 每退一步排一个定时器，先排的先到：数到没有新的一步为止，机器忙时也不会等早了
+      for (let seen = -1; seen !== past.length; ) {
+        seen = past.length
+        await new Promise((done) => setTimeout(done))
+      }
+      return e.ed.innerHTML
+    }
+    const word = e.ed.querySelector('b')!.firstChild!
+    e.vm.replacePicked(e.pick(word, 0, word, 2), '制度')
+    const done = '<ol><li>见制度</li></ol>'
+    expect([past.length, e.ed.innerHTML]).toEqual([6, done])
+    expect([await press('undo'), e.body()]).toEqual([from, from])
+    expect(await press('redo')).toBe(done)
+    // 去掉链接和加粗那一步的正文，和加上它们以前的一样：真的退到那里就停下，打的字还在
+    expect([await press('undo'), await press('undo'), await press('undo')]).toEqual([from, linked, plain])
+    expect([await press('redo'), await press('redo'), await press('redo')]).toEqual([linked, from, done])
+    const edit = (html: string) => {
+      past.push(e.ed.innerHTML)
+      later.length = 0
+      e.ed.innerHTML = html
+      input('insertText')
+    }
+    // 自己改成了和中间一步一样的，接着改，再撤销：停在那里
+    edit(plain)
+    edit('<ol><li>见附件一</li></ol>')
+    expect([await press('undo'), await press('undo')]).toEqual([plain, done])
+    // 另外放进来又撤掉的一稿留下的空段落不算
+    for (const list of [past, later]) list.forEach((html, i) => (list[i] = `${html}<p><br></p>`))
+    e.ed.innerHTML += '<p><br></p>'
+    input('historyUndo')
+    expect(await press('undo')).toBe(`${from}<p><br></p>`)
+    // 撤销以后另外改过，润色的那几步就没有了：碰上一样的正文也一步一步来
+    const bold = '<ol><li>见<b>附件</b></li></ol>'
+    edit(bold)
+    edit(plain)
+    edit(done)
+    expect([await press('undo'), await press('undo'), await press('undo')]).toEqual([plain, bold, `${from}<p><br></p>`])
+    expect([await press('redo'), await press('redo'), await press('redo')]).toEqual([bold, plain, done])
+  })
+
   it('跨着列表、小标题、表格的说明格式不保留；在一个里面选的不用', async () => {
     const e = open('<p>如下</p><ol><li>交表</li><li>畅通</li></ol><h2>标题</h2><table><tbody><tr><td>甲</td><td>乙</td></tr></tbody></table><p>完</p>')
     await flushPromises()

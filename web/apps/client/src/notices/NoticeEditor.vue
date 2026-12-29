@@ -30,6 +30,16 @@ let saved: Range | undefined
 /** 光标最后在哪：点右边的“AI 起草”时焦点已经不在这里。 */
 let caret: Range | undefined
 const tracker = draftTracker()
+/** 刚算出来的正文。 */
+let shown = ''
+/**
+ * 润色分几条命令换掉时的中间几步，连同前后各是什么：撤销、重做不停在这里，不然文字回来了、格式还没回来。
+ * 只看正文不够：中间一步常常和加粗、加链接以前一模一样，真的退到那里时不能再多退一步。
+ * undone 是已经撤掉的：这时再有新的改动，浏览器就重做不了它们了，跟着删掉。
+ */
+let midway: { before: string; at: string; after: string; undone?: boolean }[] = []
+/** 放起草内容时直接加的空段落，撤销不会去掉，比对时不算。 */
+const steady = (html: string) => html.replace(/<p>(<br>)?<\/p>/g, '')
 /** 正在放进来的一稿；into 是放进原来的哪个框，没有就是新的一框。 */
 let placing: { source: string; into?: HTMLElement; before: HTMLElement[] } | undefined
 
@@ -73,16 +83,31 @@ function changed(e?: Event): void {
     at.classList.toggle('aiins', !!one)
     drafted = one ?? drafted
   }
-  const nodes = Array.from(box.value.childNodes)
-  // 起草内容后面留给接着写的空段落，没写就不算进正文
-  if (boxes.includes(nodes.at(-2) as HTMLElement) && isBlank(nodes.at(-1)!)) nodes.pop()
   // 改完马上读 model 还是改之前的，要用刚算出来的判断
-  const html = nodesToHtml(nodes)
+  const was = steady(shown)
+  const html = shown = contentOf(box.value)
   model.value = html
   empty.value = !hasText(html) && !box.value.querySelector('li, table, hr')
   emit('drafted', drafted)
-  if ((e as InputEvent | undefined)?.inputType?.startsWith('history')) nextStep()
+  const type = (e as InputEvent | undefined)?.inputType
+  if (type?.startsWith('history')) {
+    nextStep()
+    const back = type === 'historyUndo'
+    const passing = midway.filter((m) => m.at === steady(html) && (back ? m.after : m.before) === was && !m.undone === back).at(back ? -1 : 0)
+    if (passing) {
+      passing.undone = back
+      // 等浏览器做完这一步再接着走
+      setTimeout(() => box.value && shown === html && document.execCommand(back ? 'undo' : 'redo'))
+    }
+  } else if (steady(html) !== was) midway = midway.filter((m) => !m.undone)
   refreshState()
+}
+
+function contentOf(root: HTMLElement): string {
+  const nodes = Array.from(root.childNodes)
+  // 起草内容后面留给接着写的空段落，没写就不算进正文
+  if (draftBoxes().includes(nodes.at(-2) as HTMLElement) && isBlank(nodes.at(-1)!)) nodes.pop()
+  return nodesToHtml(nodes)
 }
 
 /** 放起草内容的框；data-ai 一直在，底色（.aiins）只在里面还是起草内容时有。留着前一稿另外插入时不止一个，换稿换最后一个。 */
@@ -210,10 +235,20 @@ function replacePicked(target: Picked, text: string): string | undefined {
   else if (!has(BLOCK)) run('insertHTML', textToHtml(next))
   else if (!next.includes('\n') && !part.querySelector(BLOCK) && !at?.closest('a')) run('insertHTML', escapeText(next))
   else {
-    if (has('a')) run('unlink')
-    if (has(MARKS)) run('removeFormat')
-    run('insertText', next)
+    const steps = [steady(contentOf(box.value))]
+    const [linked, marked] = [has('a'), has(MARKS)]
+    const step = (cmd: string, value?: string) => {
+      run(cmd, value)
+      if (steady(shown) !== steps.at(-1)) steps.push(steady(shown))
+    }
+    if (linked) step('unlink')
+    if (marked) step('removeFormat')
+    step('insertText', next)
+    for (let i = 1; i < steps.length - 1; i++) midway.push({ before: steps[i - 1]!, at: steps[i]!, after: steps[i + 1]! })
   }
+  // 重设一次选区，收住这一步：不然浏览器把接着打的字也并进来，撤销时一起退掉
+  const sel = document.getSelection()
+  if (sel?.rangeCount) select(sel.getRangeAt(0).cloneRange())
   return undefined
 }
 
