@@ -86,6 +86,10 @@ func (p *fakePusher) Push(users []int64, t string, d any, except *gateway.Conn) 
 // denyLimiter 总是说超过了，记下按什么限的。
 type denyLimiter struct{ got string }
 
+func (l *denyLimiter) AllowN(ctx context.Context, name, subject string, lim kv.Limit, _ int, now time.Time) (bool, time.Duration, error) {
+	return l.Allow(ctx, name, subject, lim, now)
+}
+
 func (*denyLimiter) Refund(context.Context, string, string, kv.Limit, time.Time) error { return nil }
 
 func (l *denyLimiter) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {

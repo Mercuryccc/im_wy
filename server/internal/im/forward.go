@@ -24,11 +24,15 @@ const (
 	recordTitleMax = 64             // 聊天记录标题最多 64 字
 	searchTextMax  = 60000          // 检索文字的字节数：content_text 列最多 65535
 	messageBytes   = 256 << 10      // 一条消息编码后最多 256 KB；别的类型按字数、个数限制，到不了
-	forwardBytes   = 1 << 20        // 逐条转发到一个会话的合计。9 个目标一共不到网关的写队列上限，正常在读的终端不会因为它断开
+	forwardBytes   = 1 << 20        // 逐条转发到一个会话的合计
 )
 
-// limitForward 是每人每分钟 20 次。
-var limitForward = kv.Limit{Count: 20, Per: time.Minute}
+var (
+	limitForward = kv.Limit{Count: 20, Per: time.Minute} // 每人每分钟 20 次
+	// limitForwardBytes 是每人每分钟转发的字节数，每个目标都算。一次最多 9 份 1 MB，总能放得下；
+	// 连着转发时也到不了网关的写队列上限，正常在读的终端不会因为它断开。
+	limitForwardBytes = kv.Limit{Count: 10 << 20, Per: time.Minute}
+)
 
 // Forward 把本会话里本人可见的消息转发到各目标会话：逐条转发每条一条新消息，合并转发每个目标一条 chat_record。
 // 每个目标单独校验和写入（规则同 msg.send），一个目标的消息在一个事务里写完；新消息的 ID 由请求 ID 算出，
@@ -48,11 +52,25 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 	} else if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-	if err := s.rateLimit(ctx, "conv.forward", strconv.FormatInt(userID, 10), limitForward, "转发得太快了，请稍后再试"); err != nil {
+	who := strconv.FormatInt(userID, 10)
+	if err := s.rateLimit(ctx, "conv.forward", who, limitForward, "转发得太快了，请稍后再试"); err != nil {
 		return nil, err
 	}
 
-	msgs, err := s.store.MessagesByIDs(ctx, conv.ID, ids)
+	var msgs []Message
+	if req.Mode == protocol.ConvForwardMerged {
+		msgs, err = s.store.BriefMessagesByIDs(ctx, conv.ID, ids) // 嵌套的聊天记录只留标题，不用取里面的各条
+	} else {
+		from, upto := me.JoinedSeq, visibleMax(conv, me) // 看不到的不取出来
+		n, sizeErr := s.store.RecordBytes(ctx, conv.ID, from, upto, ids)
+		if sizeErr != nil {
+			return nil, sizeErr
+		}
+		if n > 2*forwardBytes { // 明显放不下的不取出来。MySQL 给的 JSON 多一些空格，在两倍以内的取出来再按编码后的算
+			return nil, errForwardTooLarge()
+		}
+		msgs, err = s.store.MessagesByIDsIn(ctx, conv.ID, from, upto, ids)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +105,11 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 		return nil, err
 	}
 
-	if err := checkForwardSize(tmpl); err != nil {
+	size, err := checkForwardSize(tmpl)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.rateLimitN(ctx, "conv.forward_bytes", who, limitForwardBytes, size*len(req.TargetConvIDs), "转发的内容太多，请稍后再试"); err != nil {
 		return nil, err
 	}
 
@@ -119,20 +141,24 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 	return resp, nil
 }
 
-// checkForwardSize 检查要写进一个会话的内容编码后有没有超过大小上限。
-func checkForwardSize(msgs []Message) error {
+// checkForwardSize 检查要写进一个会话的内容编码后有没有超过大小上限，返回合计的字节数。
+func checkForwardSize(msgs []Message) (int, error) {
 	total := 0
 	for _, m := range msgs {
 		b, err := json.Marshal(protocol.Message{Kind: m.Kind, Content: m.Content, AI: m.AI})
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if total += len(b); len(b) > messageBytes || total > forwardBytes {
-			return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "内容太多，请分几次转发",
-				map[string]any{"fields": map[string]string{"msg_ids": "too_large"}})
+			return 0, errForwardTooLarge()
 		}
 	}
-	return nil
+	return total, nil
+}
+
+func errForwardTooLarge() *Error {
+	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "内容太多，请分几次转发",
+		map[string]any{"fields": map[string]string{"msg_ids": "too_large"}})
 }
 
 // checkForward 校验请求字段，返回请求 ID 和按字节排好的消息 ID。

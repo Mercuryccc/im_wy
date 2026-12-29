@@ -61,6 +61,11 @@ func (l *Limiter) Allow(ctx context.Context, name, subject string, lim Limit, no
 	return l.take(ctx, name, subject, lim, now, 1)
 }
 
+// AllowN 和 Allow 一样，一次取 n 个。n 超过容量时永远不放行。
+func (l *Limiter) AllowN(ctx context.Context, name, subject string, lim Limit, n int, now time.Time) (ok bool, retryAfter time.Duration, err error) {
+	return l.take(ctx, name, subject, lim, now, n)
+}
+
 // Refund 把 Allow 取走的一个令牌还回去：取了以后发现这次不该算。
 func (l *Limiter) Refund(ctx context.Context, name, subject string, lim Limit, now time.Time) error {
 	_, _, err := l.take(ctx, name, subject, lim, now, -1)
