@@ -69,11 +69,15 @@ func (s *Service) offlineFile(ctx context.Context, conv Conv, sender Member, sub
 }
 
 // offlineUse 核对文件是 submitter 为这个会话上传的、和文件描述一致，返回能不能直接绑定；不一致时返回 file_mismatch。
+// 用已经发过的文件太多时返回 rate_limited，不算拒绝，终端过一会儿重传。
 func (s *Service) offlineUse(ctx context.Context, submitter, convID int64, kind string, d protocol.OfflineFileDesc, fileID int64) (bool, error) {
 	if s.files == nil {
 		return false, rejected(protocol.OfflineRejectFileMismatch)
 	}
 	bind, err := s.files.UseUploaded(ctx, submitter, convID, kind, fileID, d)
+	if err == nil && !bind {
+		return false, s.reuseFile(ctx, submitter)
+	}
 	return bind, mismatch(err)
 }
 

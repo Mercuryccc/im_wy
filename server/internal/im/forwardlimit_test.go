@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/gateway"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
@@ -58,6 +60,122 @@ func (e *sendEnv) addRecords(t *testing.T, conv int64, n int) []string {
 
 func (e *sendEnv) forward(conv int64, n int, mode string, ids []string, targets ...int64) (*protocol.ConvForwardResponse, error) {
 	return e.svc.Forward(context.Background(), 1, conv, protocol.ConvForwardRequest{ID: testID(n).String(), MsgIDs: ids, Mode: mode, TargetConvIDs: targets})
+}
+
+// 逐条转发的文件和图片按条数乘目标数限频；文字、合并转发不算。
+func TestForwardFilesLimit(t *testing.T) {
+	e := newSendEnv(t)
+	e.withFiles(t)
+	g := newGroup(t, e.svc.store, 1, 2)
+	var ids []string
+	for i, kind := range []string{"file", "image", "file"} {
+		id := e.addFile(t, 1, "chat", g, []string{"方案.docx", "图.png", "说明.txt"}[i], 100)
+		content := fmt.Sprintf(`{"file":{"id":%d},"width":1,"height":1}`, id)
+		if kind == "file" {
+			content = fmt.Sprintf(`{"file":{"id":%d}}`, id)
+		}
+		if _, err := e.send(1, g, i+1, kind, content); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, testID(i+1).String())
+	}
+	if _, err := e.send(1, g, 4, "text", `{"text":"好"}`); err != nil {
+		t.Fatal(err)
+	}
+	a, b := newGroup(t, e.svc.store, 1, 3), newGroup(t, e.svc.store, 1, 3)
+	limits := &bucket{used: map[string]int{"conv.forward_files": limitForwardFiles.Count - 10}} // 还剩 10 个
+	e.svc.limiter = limits
+	if _, err := e.forward(g, 100, "each", append(ids, testID(4).String()), a, b); err != nil || limits.used["conv.forward_files"] != limitForwardFiles.Count-4 {
+		t.Fatalf("3 个文件发到 2 个会话 = %v，算了 %d 个", err, limits.used["conv.forward_files"]-limitForwardFiles.Count+10)
+	}
+	var fe *Error
+	if _, err := e.forward(g, 101, "each", ids, a, b); !errors.As(err, &fe) || fe.Body.Code != protocol.CodeRateLimited || !strings.Contains(jsonString(fe.Body.Details), "retry_after") {
+		t.Errorf("超过以后 = %v", err)
+	}
+	if _, err := e.forward(g, 102, "merged", ids, a, b); err != nil {
+		t.Errorf("合并转发 = %v", err)
+	}
+	if _, err := e.forward(g, 103, "each", []string{testID(4).String()}, a, b); err != nil {
+		t.Errorf("转发文字 = %v", err)
+	}
+	if n := protocol.ConvForwardMaxTargets * protocol.ConvForwardMaxMsgs; n > limitForwardFiles.Count {
+		t.Errorf("一次最多 %d 个，放不进桶里", n)
+	}
+}
+
+// 反复发同一个文件和逐条转发合用一份限额；刚上传的、表情、重发同一条不算。补传也一样，超过时整帧稍后再传，不是拒绝。
+func TestReuseFileLimit(t *testing.T) {
+	e := newOfflineEnv(t)
+	e.withFiles(t)
+	g := newGroup(t, e.svc.store, 1, 2)
+	limits := &bucket{used: map[string]int{"conv.forward_files": limitForwardFiles.Count - 2}} // 还剩 2 个
+	e.svc.limiter = limits
+	left := func(what string, want int) {
+		t.Helper()
+		if n := limitForwardFiles.Count - limits.used["conv.forward_files"]; n != want {
+			t.Errorf("%s以后还剩 %d 个，应为 %d", what, n, want)
+		}
+	}
+	limited := func(what string, err error) {
+		t.Helper()
+		var fe *Error
+		if !errors.As(err, &fe) || fe.Body.Code != protocol.CodeRateLimited || !strings.Contains(jsonString(fe.Body.Details), "retry_after") {
+			t.Errorf("%s = %v，应为稍后再试", what, err)
+		}
+	}
+	send := func(n int, kind string, id int64) error {
+		content := fmt.Sprintf(`{"file":{"id":%d},"width":1,"height":1}`, id)
+		if kind == protocol.MsgKindFile {
+			content = fmt.Sprintf(`{"file":{"id":%d}}`, id)
+		}
+		_, err := e.send(1, g, n, kind, content)
+		return err
+	}
+	doc, photo := e.upload(t, 1, g, "说明.txt", "内容"), e.upload(t, 1, g, "图.png", "照片")
+	if err := errors.Join(send(1, "file", doc), send(2, "image", photo)); err != nil {
+		t.Fatal(err)
+	}
+	left("第一次发", 2)
+	if err := errors.Join(send(3, "file", doc), send(4, "image", photo)); err != nil {
+		t.Fatal(err)
+	}
+	left("再发一次", 0)
+	limited("用完以后再发文件", send(5, "file", doc))
+	limited("用完以后再发图片", send(5, "image", photo))
+	png := e.addPNG(t, 1, "表情.png", 10, 10)
+	if err := errors.Join(send(3, "file", doc), send(6, "file", e.upload(t, 1, g, "新的.txt", "新的")), send(7, "sticker", png), send(8, "sticker", png)); err != nil {
+		t.Errorf("重发、新上传的、表情 = %v", err)
+	}
+
+	sync := func(n int, name string, id int64) ([]protocol.OfflineSyncResult, error) {
+		it := e.sign(t, fileMsg(1, g, n, name, "内容", 0))
+		it.FileID = id
+		resp, err := e.svc.SyncOffline(t.Context(), gateway.Identity{UserID: 1, DeviceID: "dv_1", Platform: protocol.PlatformWindows}, protocol.OfflineSyncRequest{Items: []protocol.OfflineSyncItem{it}})
+		if err != nil {
+			return nil, err
+		}
+		return resp.Results, nil
+	}
+	_, err := sync(20, "副本.txt", doc)
+	limited("补传发过的文件", err)
+	if r, err := sync(21, "没带.txt", 0); err != nil || r[0].Result != protocol.OfflineResultCreated {
+		t.Errorf("没带文件的 = %+v %v", r, err)
+	}
+	_, err = sync(21, "没带.txt", doc)
+	limited("给已有的消息补上发过的文件", err)
+	limits.used["conv.forward_files"] -= 2
+	for n, name := range map[int]string{20: "副本.txt", 21: "没带.txt"} {
+		if r, err := sync(n, name, doc); err != nil || !r[0].FileAttached {
+			t.Errorf("过一会儿重传 %d = %+v %v", n, r, err)
+		}
+	}
+	left("重传", 0)
+	if r, err := sync(20, "副本.txt", doc); err != nil || r[0].Result != protocol.OfflineResultExists {
+		t.Errorf("已经补好的 = %+v %v", r, err)
+	}
+	if r, err := sync(22, "刚传的.txt", e.upload(t, 1, g, "刚传的.txt", "内容")); err != nil || !r[0].FileAttached {
+		t.Errorf("刚上传的 = %+v %v", r, err)
+	}
 }
 
 // 转发按每个目标的字节数合计限频：接近上限的内容同时发、接着发都只有第一次写进去；同一请求重试不再算，普通大小的不受影响。
