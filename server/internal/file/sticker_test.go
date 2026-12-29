@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/png"
 	"strconv"
+	"strings"
 	"testing"
 
 	"im/server/internal/db"
@@ -57,6 +59,64 @@ func TestWebpSize(t *testing.T) {
 		w, h, err := s.imageSize(db.GetFileRow{BlobID: id[:], DekWrapped: wrapped, Size: int64(len(c.data))})
 		if w != c.w || h != c.h || (c.w == 0) != (err != nil) {
 			t.Errorf("imageSize = %d×%d, %v，应为 %d×%d", w, h, err, c.w, c.h)
+		}
+	}
+}
+
+// 对方打开会话就按原图显示表情，所以画面不能太大。GIF 第一帧伸到画布外面时，浏览器按第一帧算。
+func TestStickerEdge(t *testing.T) {
+	// 画布 240×240，扩展块后面多一个 0，第一帧 8000×8000：59 字节，标准库读出来是 240×240。
+	odd := "GIF89a\xf0\x00\xf0\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff" + "!\xff\x0bNETSCAPE2.0\x00\x00" + ",\x00\x00\x00\x00\x40\x1f\x40\x1f\x00" + "\x02\x02\x4c\x01\x00" + ";"
+	if cfg, err := gif.DecodeConfig(strings.NewReader(odd)); err != nil || cfg.Width != 240 || len(odd) > 60 {
+		t.Fatalf("样例不对：%+v %v，%d 字节", cfg, err, len(odd))
+	}
+	// 名称后面先是长度为 0 的一段，再是 15 个字节的一段，里面写着像一帧 240×240 的内容；真正的第一帧 8000×8000。
+	loop := strings.Replace(odd, "2.0\x00\x00", "2.0\x00\x0f"+",\x00\x00\x00\x00\xf0\x00\xf0\x00\x00"+"\x02\x02\x4c\x01\x00"+"\x00", 1)
+	anim := strings.Replace(loop, "NETSCAPE2.0", "ANIMEXTS1.0", 1)
+	for name, c := range map[string]struct {
+		data string
+		w, h int
+	}{
+		"循环次数后面还有一段": {loop, 8000, 8000},
+		"另一种循环次数":    {anim, 8000, 8000},
+		"别的扩展":       {strings.Replace(loop, "NETSCAPE2.0", "OTHERAPP1.0", 1), 240, 240},
+		"断在循环次数里":    {loop[:33], 0, 0},
+		"第一帧比画布大":    {odd, 8000, 8000},
+		"第一帧偏到画布外面":  {strings.Replace(odd, ",\x00\x00\x00\x00\x40\x1f\x40\x1f", ",\xc8\x00\x01\x00\x64\x00\x02\x00", 1), 300, 240},
+		"没有图像":       {odd[:19] + ";", 0, 0},
+		"断在图像头里":     {odd[:40], 0, 0},
+		"扩展块没有结束":    {odd[:34], 0, 0},
+		"只有开头":       {"GIF89a", 0, 0},
+	} {
+		if w, h, ok := gifSize([]byte(c.data)); w != c.w || h != c.h || ok != (c.w > 0) {
+			t.Errorf("%s = %d×%d %v", name, w, h, ok)
+		}
+	}
+
+	e := newEnv(t)
+	for name, c := range map[string]struct {
+		data []byte
+		want string
+	}{
+		"正好.png":   {encode(t, "png", 2048, 1), ""},
+		"太宽.png":   {encode(t, "png", 2049, 1), "too_large_dimensions"},
+		"太高.gif":   {encode(t, "gif", 1, 2049), "too_large_dimensions"},
+		"帧太大.gif":  {[]byte(odd), "too_large_dimensions"},
+		"循环.gif":   {[]byte(loop), "too_large_dimensions"},
+		"没有图像.gif": {[]byte(odd[:19] + ";"), "not_image"},
+	} {
+		id := e.file(t, 1, "sticker", 0, c.data)
+		e.exec(t, "UPDATE files SET name = ? WHERE id = ?", name, id)
+		_, _, err := e.svc.AddSticker(t.Context(), 1, id)
+		used, sendErr := e.svc.Use(t.Context(), 1, 1, protocol.MsgKindSticker, id)
+		if c.want == "" {
+			if err != nil || sendErr != nil || used.Width != 2048 || used.Height != 1 {
+				t.Errorf("%s = %v，%+v %v", name, err, used, sendErr)
+			}
+			continue
+		}
+		if a, b := wantCode(t, err, protocol.CodeInvalidRequest), wantCode(t, sendErr, protocol.CodeInvalidRequest); fmt.Sprint(a, b) != fmt.Sprintf("map[fields:map[file_id:%s]] map[fields:map[content.file.id:%[1]s]]", c.want) {
+			t.Errorf("%s = %v %v", name, a, b)
 		}
 	}
 }
