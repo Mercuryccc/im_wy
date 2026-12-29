@@ -78,7 +78,7 @@ const FILE_KEYS = ['name', 'size', 'mime', 'sha256']
 function unambiguous(json: string, v: Record<string, unknown>): boolean {
   const only = (o: unknown, keys: string[]): boolean => !isObject(o) || Object.keys(o).every((k) => keys.includes(k))
   const c = v.content as Record<string, unknown>
-  if (!only(v, TOP_KEYS) || !only(c, CONTENT_KEYS[v.kind as string] ?? []) || !only(c.file, FILE_KEYS) || !only(c.quote, ['msg_id'])) return false
+  if (!only(v, TOP_KEYS) || !only(c, CONTENT_KEYS[v.kind as string] ?? []) || !only(c.file, FILE_KEYS) || !only(c.quote, ['msg_id', 'sender_id'])) return false
   // 重复的键解析后看不出来：逐个数原文里的键
   let keys = 0
   for (const [token, colon] of json.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|-?\d[\d.eE+-]*/g)) {
@@ -112,7 +112,7 @@ export function decodeRaw(raw: unknown): OfflineSignedMessage | undefined {
 }
 
 function contentShapeOk(kind: unknown, c: Record<string, unknown>): boolean {
-  if (c.quote !== undefined && !(isObject(c.quote) && typeof c.quote.msg_id === 'string' && isUuid7(c.quote.msg_id))) return false
+  if (c.quote !== undefined && !(isObject(c.quote) && typeof c.quote.msg_id === 'string' && isUuid7(c.quote.msg_id) && (c.quote.sender_id === undefined || isId(c.quote.sender_id)))) return false
   if (kind === 'text') {
     if (typeof c.text !== 'string' || c.text === '') return false
     if (c.mentions !== undefined && !(Array.isArray(c.mentions) && c.mentions.every(isId) && new Set(c.mentions).size === c.mentions.length)) return false
@@ -202,19 +202,19 @@ export function toStored(
 export function localContent(msg: OfflineSignedMessage, quoted: StoredMessage | undefined): unknown {
   const c = { ...(msg.content as Record<string, unknown>) }
   if (msg.kind !== 'text') c.file = { id: 0, ...(c.file as OfflineFileDesc) }
-  const quote = c.quote as { msg_id: string } | undefined
+  const quote = c.quote as { msg_id: string; sender_id?: number } | undefined
   if (!quote) return c
-  if (quoted) {
+  if (quoted && (quote.sender_id ?? quoted.sender_id) === quoted.sender_id) {
     c.quote = { msg_id: quoted.id, seq: quoted.seq, sender_kind: quoted.sender_kind, sender_id: quoted.sender_id, kind: quoted.kind, summary: messageSummary(quoted) }
-  } else delete c.quote // 找不到被引用的消息：同服务端的做法，不显示引用（raw 里还在）
+  } else delete c.quote // 找不到被引用的消息，或者不是那个人发的：同服务端的做法，不显示引用（raw 里还在）
   return c
 }
 
-/** 要签名的内容：引用只留 msg_id，文件换成降级文件描述；这种消息不能直连发时返回 undefined。 */
+/** 要签名的内容：引用只留 msg_id 和发送者，文件换成降级文件描述；这种消息不能直连发时返回 undefined。 */
 export function signedContent(kind: string, content: unknown): Record<string, unknown> | undefined {
   if (!isObject(content)) return undefined
   const c: Record<string, unknown> = {}
-  if (isObject(content.quote)) c.quote = { msg_id: content.quote.msg_id }
+  if (isObject(content.quote)) c.quote = { msg_id: content.quote.msg_id, ...(isId(content.quote.sender_id) ? { sender_id: content.quote.sender_id } : {}) }
   if (kind === 'text') {
     c.text = content.text
     if (Array.isArray(content.mentions) && content.mentions.length) c.mentions = [...new Set(content.mentions)]

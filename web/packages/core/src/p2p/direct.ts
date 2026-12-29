@@ -227,6 +227,7 @@ export class DirectEngine implements DirectSender {
 
   merged(old: StoredMessage, msg: StoredMessage): void {
     this.files.merged(old, msg)
+    this.resync.joined()
     if (msg.sender_id === this.meId) return
     const seen = this.viewed.get(msg.conv_id) ?? new Set<string>()
     seen.delete(old.id)
@@ -332,7 +333,10 @@ export class DirectEngine implements DirectSender {
 
   async send(out: OutgoingMessage): Promise<boolean> {
     const { cert } = this.trust
-    const content = signedContent(out.kind, out.content)
+    const quoteId = (out.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+    const quoted = quoteId ? await this.sync.store.getMessage(out.convId, quoteId) : undefined
+    // 引用要带上那条消息的发送者；本机没有那条的不带引用
+    const content = signedContent(out.kind, quoteId ? { ...(out.content as object), quote: quoted && { msg_id: quoteId, sender_id: quoted.sender_id } } : out.content)
     if (!content || !cert || !this.active()) return false
     // 以前没发出去的、之后又换过证书的（“重发”）：服务端只收证书有效期内的消息，直连发了以后存不了档，留在发送队列里
     if (parseHlc(out.hlc).millis < Date.parse(cert.not_before)) return false
@@ -348,8 +352,6 @@ export class DirectEngine implements DirectSender {
       return false
     }
     const { path, sealed } = (out.content as { file?: { path?: string; sealed?: true } }).file ?? {}
-    const quoteId = (content.quote as { msg_id: string } | undefined)?.msg_id
-    const quoted = quoteId ? await this.sync.store.getMessage(out.convId, quoteId) : undefined
     const msg = toStored({ v: 1, ...signed }, { raw, sig }, { now: this.now(), quoted })
     if (path) Object.assign(msg.p2p!, { path, sealed, sha256: (content.file as { sha256: string }).sha256 })
     await this.sync.insertDirect(msg)
@@ -371,7 +373,7 @@ export class DirectEngine implements DirectSender {
     if (old?.device_id !== cert.device_id) return undefined
     const content = old.content as { quote?: { msg_id: string } }
     const quoteId = (msg.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
-    const raw = encodeRaw({ ...old, id: msg.id, content: content.quote && quoteId ? { ...content, quote: { msg_id: quoteId } } : content })
+    const raw = encodeRaw({ ...old, id: msg.id, content: content.quote && quoteId ? { ...content, quote: { ...content.quote, msg_id: quoteId } } : content })
     return raw ? { raw, sig: await this.link.sign(raw) } : undefined
   }
 

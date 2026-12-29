@@ -564,3 +564,4 @@
 | 降级模式 · 签名格式 | offline.md、stub.md | 签名原文的 `content.quote` 加可选的 `sender_id`（`v` 仍是 1），客户端一律要带，补传时和查到的消息不是同一个发送者就去掉引用。写明 `cert_serial` 最长 32、`mime` 最长 127 个字符、`quote.msg_id` 是 UUIDv7；原文用紧凑写法，直连接收方不收超过 2 倍长的；`rate_limited` 没有给 `retry_after` 时等 1 秒 |
 | 即时通讯 · 消息内容 | messages.md | 接口不变。写明 AI 写的内容里只有本服务器的文件库和公告地址能点（和 http/ai.md 一致） |
 | 即时通讯 · 服务端搜索 | http/search.md | 字段不变。按字数截的命中片段（退回 MySQL、没有高亮时），前面、后面截掉了的加“…”，片段比 100 字最多长 2 个字；Elasticsearch 给的不变。接口桩一致 |
+| 降级模式 · 补传 | offline.md | 接口不变。引用了同一批里某条消息的放到下一批再交，被引用的那条编号被占用时先换编号、改引用 |

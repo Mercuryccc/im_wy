@@ -31,3 +31,17 @@ it('引用的那条换了编号：跟着换，不带原来的编号', async () =
   expect(take()?.id).toBe('m2')
   scope.stop()
 })
+
+it.each([
+  ['换到的那条', [{ id: 'm1', conv_id: 1 }, { id: 'm2', conv_id: 1, p2p: { state: 'rejected', was: 'm1' } }]],
+  ['引用的那条', [{ id: 'm1', conv_id: 1, p2p: { state: 'rejected' } }]],
+])('%s服务端不给存档：清掉引用，带着发不出去', async (_, next) => {
+  const list = shallowRef([{ id: 'm1', conv_id: 1, p2p: { state: 'pending' } }] as StoredMessage[])
+  const scope = effectScope()
+  const { quoted, take } = scope.run(() => useQuote(ref(1), list))!
+  quoted.value = list.value[0]
+  list.value = next as StoredMessage[]
+  await nextTick()
+  expect(take()).toBeUndefined()
+  scope.stop()
+})

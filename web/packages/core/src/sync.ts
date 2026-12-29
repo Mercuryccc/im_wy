@@ -447,6 +447,7 @@ export class SyncEngine {
     this.recalledAhead.clear()
     this.received = undefined
     this.adopted.clear()
+    this.replaced.clear()
     this.renumbered = undefined
     this.profiledTo.clear()
     this.settingsHere.clear()
@@ -858,6 +859,13 @@ export class SyncEngine {
   private received?: Promise<Map<number, Map<string, ReceivedKey>>>
   /** 并过去了的，“会话:新的编号”：并的途中两条都查不到。 */
   private readonly adopted = new Set<string>()
+  /** 别人发来的、编号被占用的，发送者换成了哪一个：“会话:原来的编号” → 新的编号。 */
+  private readonly replaced = new Map<string, string>()
+
+  /** 别人发来的一条编号被占用，发送者换了编号、已经存档的话，现在的编号。 */
+  replacedBy(convId: number, msgId: string): string | undefined {
+    return this.replaced.get(`${convId}:${msgId}`)
+  }
 
   private receivedAll(): Promise<Map<number, Map<string, ReceivedKey>>> {
     if (this.received) return this.received
@@ -937,6 +945,7 @@ export class SyncEngine {
   private async dropTwin(old: StoredMessage, msg: StoredMessage, out: Notify): Promise<void> {
     const gen = this.gen
     this.adopted.add(`${msg.conv_id}:${msg.id}`)
+    for (const id of [old.id, old.p2p?.was]) if (id) this.replaced.set(`${old.conv_id}:${id}`, msg.id)
     await this.store.removeMessage(old.conv_id, old.id)
     await this.noteReceived(old.conv_id, old.id)
     if (gen !== this.gen) return

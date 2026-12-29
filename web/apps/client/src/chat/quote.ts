@@ -9,10 +9,11 @@ export function useQuote(convId: Ref<number>, messages: Ref<StoredMessage[]>): {
 } {
   const quoted = shallowRef<StoredMessage>()
   watch(convId, () => (quoted.value = undefined))
-  // 引用的那条换了编号（原来的被占用）：跟着换
+  // 引用的那条换了编号（原来的被占用）：跟着换。服务端不给存档的引用不了，清掉
   watch(messages, (list) => {
     const id = quoted.value?.id
-    if (id) quoted.value = list.find((m) => m.p2p?.was === id) ?? quoted.value
+    const next = id && (list.find((m) => m.p2p?.was === id) ?? list.find((m) => m.id === id && m.p2p?.state === 'rejected'))
+    if (next) quoted.value = next.p2p?.state === 'rejected' ? undefined : next
   })
   return {
     quoted,
