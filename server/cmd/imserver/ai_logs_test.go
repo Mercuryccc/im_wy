@@ -19,7 +19,7 @@ import (
 // 验收：群里 @AI、会话总结、写作、知识库问答和重新生成，答成的、答到一半平台返回得不对的、平台和搜索服务把收到的内容放进出错说明的、
 // 答完写不进数据库的，日志里都没有提问、回答和发给模型的内容。
 func TestAILogsHaveNoSecrets(t *testing.T) {
-	const login, key, talk, question, passage, fileName, answer = "First-Key-51", "Model-Key-52", "群里聊的寅卯辰", "向助手提问巳午未", "制度片段申酉戌", "机密制度亥", "模型回答子丑癸"
+	const login, key, talk, question, passage, fileName, answer = "First-Key-51", "Model-Key-52", "群里聊的寅卯辰", "向助手提问巳午未", "制度片段申酉戌", "机密制度亥", "模型回答子丑癸" //nolint:gosec // 用例里的假值
 	const well, half, refuse, broken = 0, 1, 2, 3 // 平台怎么回应；broken 是回答以前数据库坏了
 	var platform, entry, fileID atomic.Int64
 	var searchDown atomic.Bool
