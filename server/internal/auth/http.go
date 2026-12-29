@@ -214,7 +214,7 @@ func (h *Handler) refresh(c *gin.Context) {
 			h.fail(c, invalidRequest(map[string]string{"body": "invalid_json"}))
 			return
 		}
-		req.Token, req.DeviceID = r.RefreshToken, r.DeviceID
+		req.Token, req.DeviceID, req.Others = r.RefreshToken, r.DeviceID, r.OtherDeviceIDs
 	}
 	if !h.rl.Check(c, limitRefresh, refreshSubject(req.Token, c.ClientIP())) {
 		return

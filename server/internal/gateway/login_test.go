@@ -40,8 +40,8 @@ func (f *fakeSessions) AuthenticateDevice(_ context.Context, token, deviceID str
 }
 
 func (f *fakeSessions) add(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
-func (f *fakeSessions) DeviceConnected(_ context.Context, deviceID, version, ip string) error {
-	f.add("connected " + deviceID + " " + version + " " + ip)
+func (f *fakeSessions) DeviceConnected(_ context.Context, deviceID, version, ip, name string) error {
+	f.add("connected " + deviceID + " " + version + " " + ip + " " + name)
 	return nil
 }
 func (f *fakeSessions) DeviceSeen(_ context.Context, deviceID string) error {
@@ -115,7 +115,7 @@ func TestLoginThroughGateway(t *testing.T) {
 	url := "ws" + strings.TrimPrefix(hs.URL, "http") + "/ws"
 
 	c := dial(t, url)
-	c.write(`{"t":"auth","id":1,"d":{"token":"good","device_id":"d1","client_version":"1.0.3"}}`)
+	c.write(`{"t":"auth","id":1,"d":{"token":"good","device_id":"d1","client_version":"1.0.3","device_name":"PC-021"}}`)
 	if r := c.res(); !r.OK {
 		t.Fatalf("auth: %+v", r.Err)
 	}
@@ -129,7 +129,7 @@ func TestLoginThroughGateway(t *testing.T) {
 	if got := strings.Join(pres.calls, ","); got != "connect d1,disconnect d1" {
 		t.Errorf("presences = %s", got)
 	}
-	if got := strings.Join(sess.calls, ","); !strings.HasPrefix(got, "connected d1 1.0.3 127.0.0.1,seen d1") {
+	if got := strings.Join(sess.calls, ","); !strings.HasPrefix(got, "connected d1 1.0.3 127.0.0.1 PC-021,seen d1") {
 		t.Errorf("sessions = %s", got)
 	}
 	logMu.Lock()

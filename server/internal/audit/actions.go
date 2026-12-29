@@ -20,7 +20,7 @@ var groups = []struct {
 	pairs  []string // 动作、中文名交替
 }{
 	{"auth.", []string{"login", "登录", "login_failed", "登录失败", "locked", "账号锁定", "logout", "退出登录",
-		"password_changed", "修改密码", "kicked", "被挤下线", "device_logout", "让其他终端下线", "refresh_reused", "刷新令牌被重复使用",
+		"password_changed", "修改密码", "kicked", "被挤下线", "device_logout", "让其他终端下线", "refresh_reused", "刷新令牌被重复使用", "device_wiped", "收到远程擦除",
 		"register_submitted", "提交注册申请", "register_updated", "修改注册申请"}},
 	{"admin.user.", []string{"query", "查询人员", "view", "查看人员", "create", "新建人员", "update", "修改人员",
 		"disable", "禁用账号", "disable_cleanup", "禁用账号后的处理", "enable", "恢复账号", "reset_password", "重置密码", "unlock", "解除锁定", "export", "导出人员"}},

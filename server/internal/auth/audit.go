@@ -62,6 +62,19 @@ func (s *Service) recordFailed(ctx context.Context, username string, u User, e *
 	s.record(ctx, "auth.login_failed", u, ip, "登录失败："+why, detail)
 }
 
+// recordWiped 给 e 里别的账号的每个终端写一条日志：它们的擦除进度不变，靠这一条看出那台机器已经收到。by 是在那台机器上登录或刷新的人。
+func (s *Service) recordWiped(ctx context.Context, by User, e *Error, ip string) {
+	for _, d := range e.wipedOthers {
+		u := s.person(ctx, d.UserID)
+		detail := map[string]any{"device_id": d.ID}
+		if e.wipedOn != "" {
+			detail["by_device_id"] = e.wipedOn
+		}
+		s.audit.Record(ctx, AuditEntry{Action: "auth.device_wiped", ActorID: by.ID, Target: "user:" + strconv.FormatInt(u.ID, 10), TargetLabel: u.DisplayName + "（" + u.Username + "）", IP: ip,
+			Summary: by.DisplayName + "使用的终端收到了对" + u.DisplayName + "的" + PlatformLabels[d.Platform] + "终端下达的清除指令", Detail: detail})
+	}
+}
+
 // recordLocked 在 checkUserPassword 的事务提交后调用：这一次输错让账号锁定时写一条日志。
 func (s *Service) recordLocked(ctx context.Context, u User, e *Error, ip string) {
 	if e != nil && !e.lockedUntil.IsZero() {

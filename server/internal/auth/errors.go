@@ -16,6 +16,8 @@ type Error struct {
 	Body   protocol.Error
 
 	lockedUntil time.Time // 这一次输错让账号锁定时不为零，提交事务后据此写操作日志
+	wipedOthers []Device  // 已被远程擦除、属于别的账号的终端，也是提交后写日志用
+	wipedOn     string    // 收到擦除指令的终端：登录或刷新的人在那台机器上的设备 ID，没有时为空
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%d %s", e.Status, e.Body.Code) }

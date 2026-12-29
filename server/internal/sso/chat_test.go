@@ -25,7 +25,7 @@ func (e *sessionEnv) chat(t *testing.T, path, body, token string, cookies map[st
 	}
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
-	if (w.Code >= 300) != (out == nil && path == "refresh") {
+	if (w.Code >= 300) != (out == nil && (path == "refresh" || path == "login")) {
 		t.Fatalf("%s = %d %s", path, w.Code, w.Body)
 	}
 	if out != nil {
@@ -201,6 +201,22 @@ func TestChatLogout(t *testing.T) {
 	e.alive(t, false, web)
 	e.alive(t, true, desk, page)
 	e.ended(t, "refresh_reused", false, 1)
+
+	// 别的账号在这台电脑上的终端被擦除：登录、刷新被拒时，只结束记在这台电脑下的。
+	other := e.login(t, "IT0035", "windows", "", "")
+	e.exec(t, "UPDATE devices SET wipe_pending = TRUE WHERE id = ?", other.device)
+	for _, path := range []string{"login", "refresh"} {
+		reset()
+		var body any = protocol.AuthRefreshRequest{RefreshToken: win.refresh, DeviceID: win.device, OtherDeviceIDs: []string{other.device}}
+		if path == "login" {
+			body = protocol.AuthLoginRequest{Username: "IT0021", Password: password, Device: protocol.AuthLoginDevice{Platform: "windows", ID: win.device, OtherIDs: []string{other.device}}} //nolint:gosec // 测试账号的密码
+		}
+		raw, _ := json.Marshal(body)
+		e.chat(t, path, string(raw), "", nil, nil)
+		e.alive(t, false, desk)
+		e.alive(t, true, web, page)
+		e.ended(t, protocol.CARevokeDeviceWiped, false, 1)
+	}
 
 	accounts := e.svc.Accounts.(*auth.Service)
 	for _, x := range []struct {

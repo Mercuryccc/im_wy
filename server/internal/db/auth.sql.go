@@ -550,22 +550,25 @@ func (q *Queries) RotateSession(ctx context.Context, arg RotateSessionParams) er
 
 const setDeviceConnected = `-- name: SetDeviceConnected :exec
 UPDATE devices
-SET client_version = ?, ip = ?, last_seen_at = ?, updated_at = ?
+SET client_version = ?, ip = ?, name = COALESCE(?, name), last_seen_at = ?, updated_at = ?
 WHERE id = ?
 `
 
 type SetDeviceConnectedParams struct {
 	ClientVersion string
 	Ip            string
+	Name          sql.NullString
 	LastSeenAt    sql.NullTime
 	UpdatedAt     time.Time
 	ID            string
 }
 
+// 没有上报名称的，不改原来的。
 func (q *Queries) SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error {
 	_, err := q.db.ExecContext(ctx, setDeviceConnected,
 		arg.ClientVersion,
 		arg.Ip,
+		arg.Name,
 		arg.LastSeenAt,
 		arg.UpdatedAt,
 		arg.ID,

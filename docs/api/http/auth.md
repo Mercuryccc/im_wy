@@ -102,7 +102,8 @@
 | `password` | string | 是 | 密码 |
 | `device.platform` | string | 是 | `windows`、`web`、`android` 或 `harmony` |
 | `device.id` | string | 否 | 本机上次登录时得到的设备 ID；属于同一账号、同一终端类型时沿用，否则服务端新建设备 |
-| `device.name` | string | 否 | 终端名称，供本人和管理员在终端列表里识别，例如计算机名、浏览器名或手机型号，最多 64 字 |
+| `device.name` | string | 否 | 终端名称，供本人和管理员在终端列表里识别，例如计算机名、浏览器名或手机型号，最多 64 字；桌面端报计算机名，建连时再报一次（[ws.md](../ws.md)「auth」） |
+| `device.other_ids` | string[] | 否 | 本机还存着的、别的账号登录时得到的设备 ID，最多 20 个，多了返回 `too_many`。其中有已下达远程擦除的，密码对了就返回 `device_wiped`：换过账号登录的电脑，谁来登录都先清数据 |
 
 响应 200：
 
@@ -129,7 +130,7 @@
 | `account_disabled` | 403 | 账号已停用；`device.id` 已被远程擦除时先返回 `device_wiped` | — | （草拟）账号已被停用，如有疑问请联系管理员 |
 | `ip_not_allowed` | 403 | 当前 IP 不在允许登录的网段 | — | （草拟）当前网络不允许登录，请在单位内网的指定网段使用 |
 | `device_limit_reached` | 403 | 同类终端已达上限，且管理员设为拒绝新登录 | `device_class`：终端类别；`max`：上限 | （草拟）你的账号已在另一台同类设备上登录，请先在那台设备上退出，或联系管理员 |
-| `device_wiped` | 403 | 请求里的 `device.id` 已被管理员远程擦除（[admin.md](admin.md)） | `device_id` | （草拟）本设备的数据已被管理员清除，请重新登录 |
+| `device_wiped` | 403 | 请求里的 `device.id` 或 `device.other_ids` 中的一个已被管理员远程擦除（[admin.md](admin.md)） | `device_id`：被擦除的设备 | （草拟）本设备的数据已被管理员清除，请重新登录 |
 | `invalid_request` | 400 | 缺少字段或 `platform` 不合法 | `fields` | — |
 | `rate_limited` | 429 | 同一 IP 请求过于频繁 | — | — |
 
@@ -187,6 +188,7 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | `refresh_token` | string | 是 | 刷新令牌 |
 | `device_id` | string | 是 | 设备 ID，须与刷新令牌绑定的一致 |
+| `other_device_ids` | string[] | 否 | 含义同登录的 `device.other_ids`；`refresh_token` 是 `device_id` 这台终端的才看 |
 
 响应 200：
 
@@ -206,12 +208,13 @@ Content-Type: application/json
 | code | HTTP | 含义 |
 | --- | --- | --- |
 | `unauthorized` | 401 | 刷新令牌无效、过期、已被吊销，或与设备不符；客户端回登录页 |
-| `device_wiped` | 403 | 本终端已被管理员远程擦除；客户端清除本机全部本地数据后回登录页，`details.device_id` 为被擦除的设备 |
+| `device_wiped` | 403 | 本终端，或者 `other_device_ids` 中的一个，已被管理员远程擦除；客户端清除本机全部本地数据后回登录页，`details.device_id` 为被擦除的设备 |
 
 - 刷新令牌是这台终端的才返回 `device_wiped`，会话已被吊销、已过期也一样；设备 ID 对、令牌不是它的返回 `unauthorized`，擦除进度不变。
+- 因为 `other_device_ids` 被拒的，本终端的会话同时吊销，长连接以 4001 断开：本地数据要全部删除，令牌也在里面。登录因为 `device.other_ids` 被拒的，本账号在这台终端上还有效的会话也一样吊销。
 
 - 已经换发过的旧刷新令牌如果再次被使用，说明可能被盗用。
-- 这时服务端吊销该终端的整个会话，写操作日志，并返回 `unauthorized`。
+- 这时服务端吊销该终端的整个会话，写操作日志，并返回 `unauthorized`；终端自己或 `other_device_ids` 里有已被远程擦除的，返回 `device_wiped`，会话照样吊销。
 
 ## POST /api/v1/auth/logout
 
@@ -560,6 +563,7 @@ Content-Type: application/json
 | 被挤下线，或改密后其他终端下线 | `auth.kicked` | `platform`、`device_id`（被下线的终端）、`reason` |
 | 本人让其他终端下线 | `auth.device_logout` | 同上 |
 | 刷新令牌被重复使用 | `auth.refresh_reused` | `device_id` |
+| 登录、刷新令牌时上报的别的账号的设备 ID 已被远程擦除 | `auth.device_wiped` | `device_id`（被擦除的终端）、`by_device_id`（收到指令的终端：登录或刷新的人在那台机器上的设备 ID，第一次登录的没有）；对象是这个终端所属的账号，操作人是登录或刷新的人；几个终端都被擦除的各写一条 |
 | 提交、修改注册申请 | `auth.register_submitted`、`auth.register_updated` | `username`、`name`、`dept_id`，修改时另有 `old_username` |
 
 - 上表是 `detail`；操作人和来源 IP 在日志自己的字段里。操作人就是本人，对象 `target` 是 `user:<id>`，对象说明是“姓名（工号）”。

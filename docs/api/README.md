@@ -587,3 +587,4 @@
 | 降级模式 · 补传 | offline.md | 接口不变。被引用的先交，引用了同一批里某条消息的放到下一批（一串引用最多这样分 10 层）；被引用的那条编号被占用时先换编号、改引用；要等别人先交被引用的那条时，连着的时候最多等 30 秒（断开过的重新连上后至少再等 10 秒），不等正在传的文件 |
 | AI 助手 · 知识库索引 | http/ai.md | 接口不变。移动目录时，里面上次没进知识库（`failed`）的文件也再试一次：上级目录刚恢复、有文件等着重试时移走子目录，不用再等第二天的对账 |
 | 管理后台与审计 · 管理后台接口（终端管控），账号与登录 | http/admin.md、http/auth.md、stub.md | `GET /api/v1/admin/devices` 的 `status` 加 `logged_out`：列出登录已经失效、上面可能还有本地数据的桌面端和手机端（被挤下线、改密码、停用、强制下线、过期），远程擦除送达了的除外，按最近在线从新到旧，可以下达远程擦除；`online`、`all` 不变。带着已被远程擦除的设备 ID 登录时，停用的账号也返回 `device_wiped`，原来是 `account_disabled` |
+| 账号与登录，即时通讯 · 网关，管理后台与审计 · 终端管控 | http/auth.md、ws.md、http/admin.md、http/audit.md、sso.md、offline.md、stub.md | 登录加可选的 `device.other_ids`，刷新令牌加可选的 `other_device_ids`（最多 20 个）：上报本机存着的别的账号的设备 ID，其中有已下达远程擦除的，返回 `device_wiped`；进度仍只在它自己的账号来时改为 `delivered`，别的账号来的写一条操作日志 `auth.device_wiped`，那个账号在这台终端上的会话同时吊销。`auth` 帧加可选的 `device_name`，更新终端列表里的名称 |

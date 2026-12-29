@@ -134,6 +134,22 @@ func TestAdminImportLateIssues(t *testing.T) {
 	}
 }
 
+// 建连时上报的终端名称记进列表：去掉首尾空白，空的不改，和真实服务一样。
+func TestDeviceNameOnConnect(t *testing.T) {
+	_, srv := newTestServer(t)
+	sys := adminToken(t, srv, "IT0021")
+	l := login(t, srv, "IT0012", protocol.PlatformWindows)
+	for _, name := range []string{" PC-9 ", "  ", ""} {
+		if f := dial(t, srv).request(protocol.FrameAuth, protocol.WSAuthRequest{Token: l.AccessToken, DeviceID: l.DeviceID, ClientVersion: "1.0.0", DeviceName: name}); !f.OK {
+			t.Fatalf("auth = %+v", f)
+		}
+		r := adminWant[protocol.AdminDeviceListResponse](t, adminDo(t, srv, sys, http.MethodGet, "/api/v1/admin/devices?platform=windows", nil), http.StatusOK)
+		if len(r.Items) != 1 || r.Items[0].Name != "PC-9" {
+			t.Errorf("上报 %q 以后 = %+v", name, r.Items)
+		}
+	}
+}
+
 func TestAdminDevices(t *testing.T) {
 	s, srv := newTestServer(t)
 	sysL := login(t, srv, "IT0021", protocol.PlatformWeb)

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"maps"
 	"sort"
@@ -171,14 +172,14 @@ func (m *memStore) SetDeviceLogin(_ context.Context, id, name, ip string, _ time
 	return nil
 }
 
-func (m *memStore) SetDeviceConnected(_ context.Context, id, clientVersion, ip string, at time.Time) error {
+func (m *memStore) SetDeviceConnected(_ context.Context, id, clientVersion, ip, name string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d, ok := m.st.devices[id]
 	if !ok {
 		return nil
 	}
-	d.ClientVersion, d.IP, d.LastSeenAt = clientVersion, ip, &at
+	d.ClientVersion, d.IP, d.Name, d.LastSeenAt = clientVersion, ip, cmp.Or(name, d.Name), &at
 	m.st.devices[id] = d
 	return nil
 }

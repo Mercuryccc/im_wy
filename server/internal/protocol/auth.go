@@ -62,7 +62,12 @@ type AuthLoginDevice struct {
 	ID string `json:"id,omitempty"`
 	// Name 是终端名称，例如计算机名、浏览器名或手机型号，最多 64 字。
 	Name string `json:"name,omitempty"`
+	// OtherIDs 是本机还存着的、别的账号登录时得到的设备 ID，最多 AuthOtherDevicesMax 个；其中有已下达远程擦除的，登录返回 device_wiped。
+	OtherIDs []string `json:"other_ids,omitempty"`
 }
+
+// AuthOtherDevicesMax 是一次登录、刷新最多上报几个别的账号的设备 ID。
+const AuthOtherDevicesMax = 20
 
 // AuthLoginRequest 是 POST /api/v1/auth/login 的请求体。
 type AuthLoginRequest struct {
@@ -109,6 +114,8 @@ type AuthRefreshRequest struct {
 	RefreshToken string `json:"refresh_token,omitempty"`
 	// DeviceID 是设备 ID，须与刷新令牌绑定的一致。
 	DeviceID string `json:"device_id,omitempty"`
+	// OtherDeviceIDs 的含义同 AuthLoginDevice.OtherIDs。
+	OtherDeviceIDs []string `json:"other_device_ids,omitempty"`
 }
 
 // AuthRefreshResponse 是刷新成功的响应。

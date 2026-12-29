@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -242,6 +243,47 @@ func TestRevokeSessionReasons(t *testing.T) {
 	}
 	if l, err := e.svc.CRL(context.Background()); err != nil || l.CRLNumber != 3 {
 		t.Errorf("版本号 = %+v %v", l, err)
+	}
+}
+
+// 别的账号在同一台电脑上的终端被擦除：登录、刷新被拒时，这台电脑的证书一起吊销，原因是远程擦除。
+func TestRevokeWipedOther(t *testing.T) {
+	e := newEnv(t)
+	acc := e.accounts()
+	const password = "Test-Pass-9" //nolint:gosec // 测试账号的密码
+	hash, err := acc.HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.exec("INSERT INTO users (id, username, display_name, password_hash, source, created_at, updated_at) VALUES (9, 'IT0009', '李娜', ?, 'manual', ?, ?)", hash, e.now, e.now)
+	e.login(17, "dv_other", protocol.PlatformWindows)
+	e.exec("UPDATE devices SET wipe_pending = TRUE WHERE id = 'dv_other'")
+	req := protocol.AuthLoginRequest{Username: "IT0009", Password: password, Device: protocol.AuthLoginDevice{Platform: protocol.PlatformWindows}}
+	for i, refresh := range []bool{false, true} {
+		res, err := acc.Login(t.Context(), req, "10.10.3.21", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := Device{UserID: 9, DeviceID: res.DeviceID, Platform: protocol.PlatformWindows}
+		if err := e.db.QueryRow("SELECT id FROM sessions WHERE device_id = ? AND revoked_at IS NULL", res.DeviceID).Scan(&d.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		serial := e.issue(d).Serial
+		if refresh {
+			_, err = acc.Refresh(t.Context(), auth.RefreshRequest{Token: res.RefreshToken, DeviceID: res.DeviceID, Others: []string{"dv_other"}}, "10.10.3.21")
+		} else {
+			again := req
+			again.Device.ID, again.Device.OtherIDs = res.DeviceID, []string{"dv_other"}
+			_, err = acc.Login(t.Context(), again, "10.10.3.21", "")
+		}
+		if e, ok := errors.AsType[*auth.Error](err); !ok || e.Body.Code != protocol.CodeAdminDeviceWiped {
+			t.Fatalf("应被拒绝：%v", err)
+		}
+		c, err := e.svc.q.GetDeviceCert(t.Context(), serial)
+		l, crlErr := e.svc.CRL(t.Context())
+		if err != nil || crlErr != nil || c.RevokeReason.String != protocol.CARevokeDeviceWiped || l.CRLNumber != int64(i+1) {
+			t.Errorf("刷新 %v：%+v，%+v %v %v", refresh, c.RevokeReason, l, err, crlErr)
+		}
 	}
 }
 
