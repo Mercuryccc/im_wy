@@ -117,6 +117,7 @@ func TestStickerLimitsAndOwnUpload(t *testing.T) {
 		t.Fatalf("encode: %v %d", err, buf.Len())
 	}
 	s, srv := newTestServer(t, func(s *Server) {
+		s.addFile(99002, "很宽.png", protocol.FilePurposeChat, protocol.SenderUser, 17, 2048, 0, samplePNG(2049, 1), time.Now())
 		s.addFile(99001, "大图.png", protocol.FilePurposeChat, protocol.SenderUser, 17, 2048, 0, buf.Bytes(), time.Now())
 	})
 	wq := login(t, srv, "IT0021", protocol.PlatformWeb).AccessToken
@@ -128,6 +129,11 @@ func TestStickerLimitsAndOwnUpload(t *testing.T) {
 	e := apiErr(t, add(wq, 99001), http.StatusRequestEntityTooLarge, protocol.CodeFileTooLarge)
 	if e.Details["max_size"] != float64(protocol.StickerMaxBytes) {
 		t.Fatalf("details = %v", e.Details)
+	}
+
+	e = apiErr(t, add(wq, 99002), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	if fields, _ := e.Details["fields"].(map[string]any); fields["file_id"] != "too_large_dimensions" {
+		t.Fatalf("太宽 = %v", e.Details)
 	}
 
 	// 本人上传的 sticker 文件直接用，不再复制。

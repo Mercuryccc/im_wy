@@ -188,6 +188,7 @@ const remove = (row: Space): Promise<unknown> => run(row, async () => {
         style="width: 216px"
         placeholder="空间名称"
         aria-label="搜索空间"
+        maxlength="100"
         clearable
         @clear="query.q = ''"
       >
