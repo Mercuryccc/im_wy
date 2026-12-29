@@ -116,7 +116,7 @@ func (f *frames) PushDevices(to []string, _ string, d any) {
 // until 等到推了含有 want 的一帧，取出并清空到现在为止的全部推送。
 func (f *frames) until(t *testing.T, want string) string {
 	t.Helper()
-	for range 2500 { // TestSummaryTime 要等的本来就要 10 秒
+	for range 3000 { // 只用来发现卡住
 		f.mu.Lock()
 		if slices.ContainsFunc(f.list, func(s string) bool { return strings.Contains(s, want) }) {
 			out := strings.Join(f.list, "，")
