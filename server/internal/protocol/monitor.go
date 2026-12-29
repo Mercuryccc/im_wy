@@ -167,7 +167,7 @@ type MonitorSearch struct {
 	IndexBytes int64 `json:"index_bytes"`
 	// DocCount 是全部索引的文档数。
 	DocCount int64 `json:"doc_count"`
-	// LagSeconds 是索引延迟：最早一条还没写进索引的变更距今的秒数，没有积压为 0。
+	// LagSeconds 是索引延迟：最早一条还没写进索引的变更（含文件的正文）距今的秒数，没有积压为 0。
 	LagSeconds int64 `json:"lag_seconds"`
 }
 

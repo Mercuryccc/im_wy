@@ -223,6 +223,8 @@ type Querier interface {
 	FileMessages(ctx context.Context, arg FileMessagesParams) ([]FileMessagesRow, error)
 	// 对账：这段时间里应当进搜索索引的聊天文件、所在消息，以及有没有撤回、有没有正文。
 	FileStates(ctx context.Context, arg FileStatesParams) ([]FileStatesRow, error)
+	// 这些文件记录里已经发出的聊天文件，补正文用。
+	FilesToIndex(ctx context.Context, ids []int64) ([]FilesToIndexRow, error)
 	// 引用这个 blob、已经发出的聊天文件：正文抽取好以后更新索引。按 ID 升序，从 after 之后取 n 条。
 	FilesToIndexByBlob(ctx context.Context, arg FilesToIndexByBlobParams) ([]FilesToIndexByBlobRow, error)
 	// 这些消息里的聊天文件，写进搜索索引用；聊天记录条目里的文件和表情不进文件搜索。

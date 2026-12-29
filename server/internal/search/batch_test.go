@@ -42,13 +42,15 @@ func (e *kbEnv) once(t *testing.T, name string, ids []int64) {
 	}
 }
 
+// handler 是这个队列的处理函数。
+func (e *kbEnv) handler(queue string) task.BatchHandler {
+	return map[string]task.BatchHandler{QueueIndex: e.in.handle, QueueText: e.in.handleTexts, QueueKB: e.in.handleKB}[queue]
+}
+
 // drain 一批一批处理，直到队列空了；返回处理了几批。
 func (e *kbEnv) drain(t *testing.T, queue string) (rounds int) {
 	t.Helper()
-	handle := e.in.handle
-	if queue == QueueKB {
-		handle = e.in.handleKB
-	}
+	handle := e.handler(queue)
 	for tasks := e.take(t, queue); len(tasks) > 0; tasks = e.take(t, queue) {
 		if rounds++; rounds > 50 {
 			t.Fatal("一直做不完")
@@ -70,10 +72,7 @@ func TestBatchDedupe(t *testing.T) {
 	for _, queue := range []string{QueueIndex, QueueKB} {
 		e := newKBEnv(t)
 		dir, files := e.folder(t, "甲", 30)
-		handle := e.in.handle
-		if queue == QueueKB {
-			handle = e.in.handleKB
-		}
+		handle := e.handler(queue)
 		for range 50 {
 			e.entriesChanged(t, dir)
 		}
@@ -90,6 +89,13 @@ func TestBatchDedupe(t *testing.T) {
 				t.Fatalf("%s 第 %d 个任务没有记下失败：%v", queue, i, err)
 			}
 		}
+		if queue == QueueIndex { // 这些任务还会再来，写进去了的也先补上正文：坏文件一直写不进去时不连累它们
+			e.take(t, QueueText)
+			_, _ = handle(t.Context(), tasks)
+			if fill := e.take(t, QueueText); len(fill) != 1 || KindFile.Summary(fill[0].Payload) != "29 个文件" {
+				t.Errorf("补正文的任务有 %d 个", len(fill))
+			}
+		}
 		e.es.reject = "甲-5.txt"
 		if errs, err := handle(t.Context(), tasks); err != nil || errs[0] == nil || errs[50] != nil {
 			t.Errorf("和坏文件无关的任务 = %v，%v", errs, err)
@@ -101,6 +107,9 @@ func TestBatchDedupe(t *testing.T) {
 func TestBatchSegments(t *testing.T) {
 	for _, q := range []quota{{files: 20, bytes: math.MaxInt64}, {files: math.MaxInt, bytes: 200}} {
 		for _, queue := range []string{QueueIndex, QueueKB} {
+			if queue == QueueIndex && q.bytes == 200 {
+				continue // 不带正文，只按个数分段
+			}
 			e := newKBEnv(t)
 			e.in.quota = q
 			big, files := e.folder(t, "大", 90)
@@ -119,11 +128,7 @@ func TestBatchSegments(t *testing.T) {
 			}
 			tasks := e.take(t, queue)
 			e.exec(t, "DELETE FROM outbox")
-			handle := e.in.handle
-			if queue == QueueKB {
-				handle = e.in.handleKB
-			}
-			if errs, err := handle(t.Context(), tasks); err != nil || errors.Join(errs...) != nil {
+			if errs, err := e.handler(queue)(t.Context(), tasks); err != nil || errors.Join(errs...) != nil {
 				t.Fatalf("第一批 = %v，%v", errs, err)
 			}
 			e.once(t, "第一批里的小目录和单个文件", append(few, loose[:35]...))
@@ -155,10 +160,7 @@ func TestBatchBadFile(t *testing.T) {
 		e.in.quota.files, e.es.reject = 10, "甲-2.txt"
 		dir, files := e.folder(t, "甲", 25)
 		e.entriesChanged(t, dir)
-		handle := e.in.handle
-		if queue == QueueKB {
-			handle = e.in.handleKB
-		}
+		handle := e.handler(queue)
 		if errs, err := handle(t.Context(), e.take(t, queue)); err != nil || errs[0] != nil {
 			t.Fatalf("分段的任务 = %v，%v", errs, err)
 		}
@@ -200,7 +202,7 @@ func TestBatchBlob(t *testing.T) {
 	}
 	e.setText(t, blob, "正文")
 	e.exec(t, "DELETE FROM outbox WHERE kind = ?", KindMessage.Name)
-	if n := e.drain(t, QueueIndex); n < 5 || n > 7 {
+	if n := e.drain(t, QueueText); n < 5 || n > 7 {
 		t.Errorf("做了 %d 批", n)
 	}
 	e.once(t, "文件搜索", files)
@@ -215,13 +217,107 @@ func TestBatchBlob(t *testing.T) {
 	}
 	e.once(t, "知识库", files)
 
-	// 聊天文件写不进去：这一段还会再来，先不排后面的
+	// 聊天文件写不进去：和文件库的一样，自己排一个任务重试，后面的照常
 	e.es.reject = `"scope":"chat"`
 	if err := TextReady(t.Context(), db.New(e.conn), blob, true); err != nil {
 		t.Fatal(err)
 	}
-	if errs, err := e.in.handle(t.Context(), e.take(t, QueueIndex)); err != nil || errs[0] == nil || len(e.take(t, QueueIndex)) != 0 {
+	if errs, err := e.in.handleTexts(t.Context(), e.take(t, QueueText)); err != nil || errs[0] != nil {
 		t.Errorf("写不进去时 = %v，%v", errs, err)
+	}
+	rest := e.take(t, QueueText)
+	if len(rest) != 2 || KindFile.Summary(rest[1].Payload) != "10 个文件" {
+		t.Fatalf("排了 %d 个后续任务", len(rest))
+	}
+	if errs, err := e.in.handleTexts(t.Context(), rest[1:]); err != nil || errs[0] == nil || len(e.take(t, QueueText)) != 0 {
+		t.Errorf("一个都写不进去 = %v，%v；应按失败重试", errs, err)
+	}
+}
+
+// withText 是文件搜索的索引里现在有多少份带正文。
+func (e *kbEnv) withText() (n int) {
+	for _, body := range e.es.live("im-file") {
+		if strings.Contains(body, `"text":`) {
+			n++
+		}
+	}
+	return n
+}
+
+// 随消息、随改名写的文件文档都不带正文，正文在自己的队列里补：每批不超过一份额度，积压时新消息照样马上写。
+func TestTextQueue(t *testing.T) {
+	e := newKBEnv(t)
+	const size = 1 << 10 // 正文按 1/1024 缩小
+	e.in.quota.bytes = 32 * size
+	e.store = im.NewStore(e.conn)
+	e.store.OnChange = MessageChanged
+	conv := e.group(t, 1)
+	blob := e.blob(t, "很长的")
+	e.setText(t, blob, strings.Repeat("a", size))
+	for range 120 {
+		e.sendFile(t, conv, 1, protocol.MsgKindFile, "转发的.txt", blob)
+	}
+	e.exec(t, "DELETE FROM outbox WHERE queue <> ?", QueueIndex)
+	for i := range 80 {
+		e.entriesChanged(t, e.entry(t, 7, "/", fmt.Sprintf("改名-%d.txt", i), &blob))
+	}
+	tasks := e.take(t, QueueIndex)
+	if len(tasks) != 200 {
+		t.Fatalf("有 %d 个任务", len(tasks))
+	}
+	e.handle(t, tasks)
+	if n := e.withText(); n != 0 || len(e.es.live("im-file")) != 200 {
+		t.Errorf("这一批写了 %d 份正文，%d 个文件", n, len(e.es.live("im-file")))
+	}
+	for done := 0; done < 200; {
+		tasks := e.take(t, QueueText)
+		if done == 0 && len(tasks) != 2 {
+			t.Errorf("补正文的任务有 %d 个，同一批的应当合并", len(tasks))
+		}
+		if errs, err := e.in.handleTexts(t.Context(), tasks); err != nil || errors.Join(errs...) != nil {
+			t.Fatalf("补正文 = %v，%v", errs, err)
+		}
+		n := e.withText()
+		if n-done == 0 || n-done > 32 {
+			t.Fatalf("一批补了 %d 份", n-done)
+		}
+		done = n
+		m := e.send(t, conv, 1, protocol.MsgKindText, "新消息")
+		e.handle(t, e.take(t, QueueIndex))
+		if e.es.writes[m.ID.String()] != 1 {
+			t.Fatal("正文积压时新消息没有写")
+		}
+	}
+	if n := len(e.take(t, QueueText)); n != 0 {
+		t.Errorf("做完还剩 %d 个任务", n)
+	}
+}
+
+// 几份内容都存了很多处、正文又大：点名的和别的内容不会一直轮不到。
+func TestTextQueueFair(t *testing.T) {
+	e := newKBEnv(t)
+	e.in.quota.bytes = 30 // 一批两份
+	for i := range 4 {
+		blob := e.blob(t, fmt.Sprint("多处 ", i))
+		for j := range 20 {
+			e.entry(t, 7, "/", fmt.Sprintf("多处-%d-%d.txt", i, j), &blob)
+		}
+		e.setText(t, blob, fmt.Sprint("四个正文", i, i, i)) // 15 字节
+	}
+	blob := e.blob(t, "一处")
+	last := e.entry(t, 7, "/", "一处.txt", &blob)
+	e.setText(t, blob, "五个字正文")
+	named := e.entry(t, 7, "/", "点名.txt", &blob)
+	if _, err := task.EnqueueTo(t.Context(), db.New(e.conn), KindFile, fileJob{Entries: []int64{named}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if errs, err := e.in.handleTexts(t.Context(), e.take(t, QueueText)); err != nil || errors.Join(errs...) != nil {
+			t.Fatalf("= %v，%v", errs, err)
+		}
+	}
+	if e.es.writes[entryKey(last)] == 0 || e.es.writes[entryKey(named)] == 0 || e.withText() > 6 {
+		t.Errorf("三批以后：一处 %d、点名 %d，一共 %d 份", e.es.writes[entryKey(last)], e.es.writes[entryKey(named)], e.withText())
 	}
 }
 
@@ -253,16 +349,24 @@ func TestBatchDeadline(t *testing.T) {
 
 func TestQuotaSplit(t *testing.T) {
 	var got []string
-	_ = quota{files: 10, bytes: 100}.split(4, func(i int, left *quota) error {
-		got = append(got, fmt.Sprint(left.files, " ", left.bytes))
-		for range []int{1, 0, 9, 1}[i] { // 第三份用超了
-			left.take(20)
+	for _, least := range []int{1, 0} {
+		_ = quota{files: 10, bytes: 100}.split(4, least, func(i int, left *quota) error {
+			got = append(got, fmt.Sprint(left.files, " ", left.bytes))
+			for range []int{1, 0, 9, 1}[i] { // 第三份用超了
+				left.take(20)
+			}
+			return nil
+		})
+	}
+	if s := strings.Join(got, "，"); s != "3 25，3 27，5 40，1 1，3 25，3 27，5 40，0 0" {
+		t.Errorf("每份的额度 = %s", s)
+	}
+	_ = noQuota.split(3, 1, func(_ int, left *quota) error {
+		if left.used() {
+			t.Error("不限额度的用完了")
 		}
 		return nil
 	})
-	if s := strings.Join(got, "，"); s != "2 25，3 26，4 40，1 1" {
-		t.Errorf("每份的额度 = %s", s)
-	}
 }
 
 func TestBatchAdd(t *testing.T) {

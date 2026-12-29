@@ -120,7 +120,7 @@ func (s *Service) queueChecks(r *round, v *protocol.MonitorOverview, failing map
 	r.skip[alertKey{protocol.MonitorAlertQueueBacklog, "outbox"}] = failing["outbox"]
 	if s.Index != nil {
 		c := check{kind: protocol.MonitorAlertSearchLag, tone: late(v.Search.LagSeconds, searchLagMax),
-			title: fmt.Sprintf("搜索索引落后 %d 分钟", v.Search.LagSeconds/60), detail: "新的消息和文件暂时搜不到；请查看 im-worker 和 Elasticsearch 是否在运行"}
+			title: fmt.Sprintf("搜索索引落后 %d 分钟", v.Search.LagSeconds/60), detail: "新的消息、文件或文件里的文字暂时搜不到；请查看 im-worker 和 Elasticsearch 是否在运行"}
 		r.checks = append(r.checks, c)
 		// 统计不了各队列时，延迟只算了还没投递的：已经超过的照样告警，没超过的不知道，保持原样
 		r.skip[alertKey{kind: c.kind}] = failing["任务队列"] && c.tone == ""

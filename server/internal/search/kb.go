@@ -201,7 +201,7 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 	if err := s.addEntries(ctx, b, n, s.quota, w); err != nil {
 		return nil, err
 	}
-	if err := s.quota.split(len(jobs), func(k int, left *quota) error {
+	if err := s.quota.split(len(jobs), 1, func(k int, left *quota) error {
 		j := jobs[k]
 		after, done, err := s.entriesOfBlob(ctx, j.id, j.After, left, w, j.owner)
 		if err == nil && !done {
@@ -217,18 +217,22 @@ func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, er
 // kbEntries 写进知识库的索引。正文还没抽取好的，上一个版本的片段也删掉；抽取好以后会再来一次。
 func (s *Indexer) kbEntries(ctx context.Context, b *batch) entryWriter {
 	texts := &textCache{texts: s.texts}
-	return entryWriter{KindKB, func(r db.EntriesToIndexRow, owners []int) error {
+	return entryWriter{KindKB, func(r db.EntriesToIndexRow, owners []int) (int64, error) {
 		d := document{family: kb, id: entryKey(r.ID)}
-		if _, ok := b.at[d.key()]; !ok {
-			var job *db.SaveIndexJobParams
-			var err error
-			if d, job, err = s.kbDocument(ctx, r, texts); err != nil {
-				return err
-			}
-			d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
+		if _, ok := b.at[d.key()]; ok {
+			b.add(d, owners...)
+			return 0, nil
 		}
+		d, job, err := s.kbDocument(ctx, r, texts)
+		if err != nil {
+			return 0, err
+		}
+		d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
 		b.add(d, owners...)
-		return nil
+		if d.load == nil { // 在回收站里的、还没有正文的
+			return 0, nil
+		}
+		return r.TextSize.Int64, nil
 	}, func(id int64) document {
 		return document{family: kb, id: entryKey(id), version: deleteVersion, after: func(ctx context.Context, err error) error { return s.saveKB(ctx, id, nil, err) }}
 	}}

@@ -83,14 +83,16 @@ func (s *Indexer) loadEntries(ctx context.Context, b *batch) error {
 		}
 		n.add(i, j.Entries, j.After)
 	}
-	return s.addEntries(ctx, b, n, s.quota, fileEntries(b, &textCache{texts: s.texts}))
+	return s.addEntries(ctx, b, n, s.quota, fileEntries(b, nil))
 }
 
-// fileEntries 写进文件搜索的索引。
+// fileEntries 写进文件搜索的索引；texts 为 nil 时不带正文。
 func fileEntries(b *batch, texts *textCache) entryWriter {
-	return entryWriter{KindEntry, func(r db.EntriesToIndexRow, owners []int) error {
-		b.add(entryDocument(r, texts), owners...)
-		return nil
+	return entryWriter{KindEntry, func(r db.EntriesToIndexRow, owners []int) (int64, error) {
+		if d := entryDocument(r, texts); b.add(d, owners...) && d.load != nil {
+			return r.TextSize.Int64, nil
+		}
+		return 0, nil
 	}, func(id int64) document { return document{family: files, id: entryKey(id), version: deleteVersion} }}
 }
 
@@ -103,12 +105,14 @@ func entryVersion(rev int64, text bool) int64 {
 	return v
 }
 
+// entryDocument 是一个文件库文件的索引文档；texts 为 nil 时不带正文。
 func entryDocument(r db.EntriesToIndexRow, texts *textCache) document {
-	d := document{family: files, at: r.UpdatedAt, id: entryKey(r.ID), version: entryVersion(r.Rev, r.TextID.Valid), body: obj{
+	full := r.TextID.Valid && texts != nil
+	d := document{family: files, at: r.UpdatedAt, id: entryKey(r.ID), version: entryVersion(r.Rev, full), bare: r.TextID.Valid && !full, body: obj{
 		"scope": protocol.SearchFileScopeSpace, "file_id": r.FileID.Int64, "space_id": r.SpaceID, "dirs": space.PathIDs(r.Path),
 		"at": r.UpdatedAt.UnixMilli(), "recalled": r.TrashID.Valid, "name": clean(r.Name),
 	}}
-	if r.TextID.Valid {
+	if full {
 		d.load = texts.field(r.TextID.String, r.TextDek.String, r.TextSize.Int64)
 	}
 	return d

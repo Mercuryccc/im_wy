@@ -236,7 +236,7 @@ func TestJobs(t *testing.T) {
 func TestSearchStatus(t *testing.T) {
 	e := newEnv(t)
 	e.index.st = protocol.MonitorSearch{Health: "green", DocCount: 5}
-	e.meter.stats = []task.QueueStat{{Unfinished: 90 * time.Second}}
+	e.meter.stats = []task.QueueStat{{Unfinished: 90 * time.Second}, {Unfinished: 3 * time.Second}} // 搜索索引的，文件正文的
 	var st protocol.MonitorSearchStatus
 	if code := e.call(t, "GET", "/search/status", "", &st); code != 200 || st.Search != (protocol.MonitorSearch{Health: "green", DocCount: 5, LagSeconds: 90}) ||
 		len(st.Indices) != 1 || st.LastReconcile != nil || st.LastReindex != nil || st.ReconcileItems == nil {

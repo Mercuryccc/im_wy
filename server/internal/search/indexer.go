@@ -17,7 +17,7 @@ import (
 )
 
 // 写入链路：业务事务里写一条 outbox（只带 ID）→ RabbitMQ 的 search.index 队列 → im-worker 每满 200 条或每隔 1 秒，
-// 从 MySQL 读这些对象现在的样子，整份写进索引。所以任务重复、乱序都无害：文档带版本，旧的盖不掉新的。
+// 从 MySQL 读这些对象现在的样子，整份写进索引。所以任务重复、乱序都无害：文档带版本，旧的盖不掉新的。文件的正文另走一个队列（files.go）。
 
 // QueueIndex 是建索引队列的短名。
 const QueueIndex = "search.index"
@@ -57,7 +57,7 @@ type Indexer struct {
 
 	// Auditor 写操作日志；不设时写进服务日志。
 	Auditor auth.Auditor
-	// Backlog 返回搜索索引、知识库索引两个队列里还没做的任务数，对账前等它做完；nil 表示不等。
+	// Backlog 返回搜索索引、文件正文索引、知识库索引三个队列里还没做的任务数，对账前等它做完；nil 表示不等。
 	Backlog func(ctx context.Context) (int64, error)
 
 	quota             quota
@@ -74,7 +74,8 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 
 // RegisterTasks 登记搜索索引队列和定时任务。
 func (s *Indexer) RegisterTasks(reg *task.Registry) {
-	reg.HandleBatch(task.QueueConfig{Name: QueueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile, KindFilesGone, KindNotice, KindEntry)
+	reg.HandleBatch(task.QueueConfig{Name: QueueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFilesGone, KindNotice, KindEntry)
+	reg.HandleBatch(task.QueueConfig{Name: QueueText, Label: "文件正文索引", Batch: textBatch}, s.handleTexts, KindFile)
 	reg.HandleBatch(task.QueueConfig{Name: QueueKB, Label: "AI 知识库索引", Batch: kbBatch}, s.handleKB, KindKB)
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReconcile, Label: "搜索索引对账", At: reconcileAt, Run: s.reconcile})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
@@ -87,7 +88,7 @@ func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, erro
 	if err := s.loadMessages(ctx, b, byMsg, ids); err != nil {
 		return nil, err
 	}
-	if err := s.loadFiles(ctx, b, byMsg, ids); err != nil {
+	if err := s.msgFiles(ctx, b, byMsg, ids, nil); err != nil {
 		return nil, err
 	}
 	if err := s.loadEntries(ctx, b); err != nil {
