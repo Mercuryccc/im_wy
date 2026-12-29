@@ -54,6 +54,12 @@ function clickMenuItem(label: string): void {
   item?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 }
 
+it('最后一条没发出去：摘要前面写明', async () => {
+  const w = mountList([group, li])
+  await w.setProps({ display: (e: ConvEntry) => ({ ...display(e), failed: e === group }) })
+  expect(w.findAll('.cp').map((p) => p.text())).toEqual(['[发送失败] 张伟：这个口径和财务那边确认了吗？', '[有人@我] 收到，我下午看完给意见。'])
+})
+
 describe('会话总结', () => {
   const open = async (summary: { problem?: string; note?: string }, i: number) => {
     const wrapper = mountList([group, li])

@@ -331,14 +331,14 @@ func (s *Service) offlineText(ctx context.Context, conv Conv, sender Member, mem
 	return content, text, mentions, err
 }
 
-// offlineQuote 补全引用；被引用的消息找不到或发送者看不到时返回 nil。
+// offlineQuote 补全引用；被引用的消息找不到、发送者看不到，或者不是签名里写的那个人发的时返回 nil。
 func (s *Service) offlineQuote(ctx context.Context, convID int64, sender Member, in *protocol.MsgQuote) (*protocol.MsgQuote, error) {
 	if in == nil {
 		return nil, nil
 	}
 	q, err := s.quote(ctx, convID, sender, in.MsgID)
 	var e *Error
-	if errors.As(err, &e) {
+	if errors.As(err, &e) || q != nil && in.SenderID != 0 && in.SenderID != q.SenderID {
 		return nil, nil
 	}
 	return q, err

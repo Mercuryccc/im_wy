@@ -104,6 +104,9 @@ func (s *Service) Restore(ctx context.Context, a Actor, spaceID, id int64, req p
 			return err
 		}
 		e, err := c.trashed(ctx, id)
+		if err == nil {
+			err = s.limitDir(ctx, a.UserID, e)
+		}
 		if err != nil {
 			return err
 		}

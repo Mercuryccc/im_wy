@@ -130,6 +130,14 @@ func TestEntryDocuments(t *testing.T) {
 		doc["dirs"].([]int64)[0] != dir || doc["text"] != nil {
 		t.Errorf("文档 = %v", doc)
 	}
+	if err := DirMoved(ctx, db.New(e.conn), dir); err != nil { // 移动目录：只更新搜索索引，知识库里没有位置
+		t.Fatal(err)
+	}
+	var moved string
+	if err := e.conn.QueryRow("SELECT CONCAT_WS(' ', kind, payload) FROM outbox ORDER BY id DESC LIMIT 1").Scan(&moved); err != nil || moved != fmt.Sprintf(`search.index_entry {"entries": [%d]}`, dir) {
+		t.Errorf("移动目录安排的任务 = %s，%v", moved, err)
+	}
+	e.tasks(t)
 	// 目录：更新下面各级的文件；修订号变了，版本更大
 	e.exec(t, "UPDATE space_entries SET trash_id = ?, rev = 3 WHERE id IN (?, ?)", dir, a, b)
 	e.entriesChanged(t, dir)
