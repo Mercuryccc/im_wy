@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * 在线终端（原型 AdminDevices 最上面的卡片）：强制下线、清除本地数据，都要先确认。
+ * 状态里另有“已退出登录”的（原型没有）：登录已经失效，但退出登录不删本地数据，丢了的电脑要在这里找，只能清除。
  * 做完后在原来的行上写结果，不自动重新取：行的位置不会变，不容易点错下一个；每次取第一页也都会写操作日志。
  */
 import { ApiError } from '@im/core'
@@ -30,16 +31,17 @@ const done = ref(new Map<string, { wipe?: string; gone?: boolean }>())
 const wipeOf = (d: AdminDevice): string | undefined => done.value.get(d.id)?.wipe ?? d.wipe
 
 const all = computed(() => query.status === 'all')
+const loggedOut = computed(() => query.status === 'logged_out')
 const columns = computed<ColumnDef[]>(() => [
   { prop: 'user', label: '用户', width: 184, slot: true },
   { prop: 'platform', label: '终端', minWidth: 264, slot: true },
   { prop: 'ip', label: 'IP', width: wide.value ? 280 : 144, slot: true },
   { prop: 'client_version', label: '版本', width: 144, slot: true },
-  { prop: 'logged_in_at', label: '登录时间', width: 136, slot: true },
-  ...(all.value ? [{ prop: 'online', label: '状态', width: 208, slot: true }] : []),
+  { prop: 'logged_in_at', label: loggedOut.value ? '最近登录' : '登录时间', width: 136, slot: true },
+  ...(all.value || loggedOut.value ? [{ prop: 'online', label: '状态', width: 208, slot: true }] : []),
   { prop: 'ops', label: '操作', width: 208, align: 'right' as const, fixed: 'right' as const, slot: true, tooltip: false },
 ])
-const sub = computed(() => (failed.value ? '' : `${all.value ? '在线 ' : ''}${counts.devices} 个 · ${counts.users} 人`))
+const sub = computed(() => (failed.value ? '' : loggedOut.value ? '上面可能还有聊天记录和文件' : `${all.value ? '在线 ' : ''}${counts.devices} 个 · ${counts.users} 人`))
 
 /** 浏览器 · Edge；Windows 客户端 · 电脑名。 */
 const termOf = (d: AdminDevice): string => [platformName(d.platform), d.name].filter(Boolean).join(' · ')
@@ -97,7 +99,7 @@ async function kick(d: AdminDevice): Promise<void> {
   const web = d.platform === 'web'
   const detail = [
     `${d.online ? '' : '这个终端现在不在线。'}要重新输入密码才能再用；${web ? '' : '终端上的聊天记录不会删除。'}此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。`,
-    web ? '' : '下线后它不再出现在列表里，就不能再清除本地数据了。电脑或手机丢失时请改用“清除本地数据”，它会同时让终端下线。',
+    web ? '' : '电脑或手机丢失时请改用“清除本地数据”，它会同时让终端下线。先下线了也还能清除（状态选“已退出登录，电脑上可能还有数据”），但可能要等有人在上面登录才会执行。',
   ]
   if (!(await confirmDanger(what, { title: '强制下线', detail, confirmText: '强制下线' }))) return
   await run(d, async () => {
@@ -111,9 +113,11 @@ async function wipe(d: AdminDevice): Promise<void> {
   const offline = !d.online || done.value.has(d.id)
   const detail = [
     '在这台设备上登录过的其他账号，聊天记录和文件也会一起删掉。没有发出去的消息和草稿也会删掉，不能撤销；服务器上的数据不受影响。',
-    `${offline ? '终端现在离线，下次连接或登录时执行。' : ''}该操作会写入操作日志。`,
+    loggedOut.value ? `请先和此人核对是哪一台（最近登录 ${shortTime(d.logged_in_at)}，${d.last_seen_at ? `最近在线 ${shortTime(d.last_seen_at)}` : '没有连上过'}）：正常退出、还在用的也列在这里，清除后下次登录时同样会删掉。` : '',
+    loggedOut.value ? '它再连上服务器，或者有人在上面登录时才执行，不论用哪个账号；用别的账号登录的，这里仍显示等待。这台电脑后来有别的账号登录过的，这一行不会执行，要清除最后登录的那个账号名下、最近登录时间最晚的那一行。' : offline ? '终端现在离线，下次连接或登录时执行。' : '',
+    '此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。',
   ]
-  if (!(await confirmDanger(`删除${whose(d)}（${d.ip || 'IP 未知'}）上的全部本地数据，并让它下线？`, { title: '清除本地数据', detail, confirmText: '确认清除', typeInput: d.username }))) return
+  if (!(await confirmDanger(`删除${whose(d)}（${d.ip || 'IP 未知'}）上的全部本地数据${loggedOut.value ? '' : '，并让它下线'}？`, { title: '清除本地数据', detail, confirmText: '确认清除', typeInput: d.username }))) return
   await run(d, async () => {
     const wipe = await wipeDevice(d.id)
     done.value.set(d.id, { wipe })
@@ -124,7 +128,7 @@ async function wipe(d: AdminDevice): Promise<void> {
 
 <template>
   <AdminCard
-    :title="all ? '已登录的终端' : '在线终端'"
+    :title="loggedOut ? '已退出登录的终端' : all ? '已登录的终端' : '在线终端'"
     :sub="sub"
   >
     <template #head>
@@ -174,6 +178,12 @@ async function wipe(d: AdminDevice): Promise<void> {
           label="包括离线的"
           value="all"
         />
+        <el-option
+          label="已退出登录的"
+          value="logged_out"
+        >
+          已退出登录，电脑上可能还有数据
+        </el-option>
       </el-select>
       <el-button
         :disabled="loading || !!busy"
@@ -186,7 +196,7 @@ async function wipe(d: AdminDevice): Promise<void> {
       :columns="columns"
       :rows="rows"
       :loading="loading"
-      :empty-text="failed ? '终端没有取到，请点“刷新”重试' : filters.q || filters.platform ? '没有符合条件的终端' : all ? '没有已登录的终端' : '现在没有在线的终端'"
+      :empty-text="failed ? '终端没有取到，请点“刷新”重试' : filters.q || filters.platform ? '没有符合条件的终端' : loggedOut ? '没有已退出登录、可能还有数据的终端' : all ? '没有已登录的终端' : '现在没有在线的终端'"
     >
       <template #cell-user="{ row }">
         <span class="who"><PersonCell :name="row.user.display_name" /><small>{{ row.username }}</small></span>
@@ -236,7 +246,7 @@ async function wipe(d: AdminDevice): Promise<void> {
         <span
           v-else
           class="soft"
-        >离线{{ row.last_seen_at ? ` · 最近 ${shortTime(row.last_seen_at)}` : '' }}</span>
+        >{{ loggedOut ? '已退出' : '离线' }}{{ row.last_seen_at ? ` · 最近 ${shortTime(row.last_seen_at)}` : '' }}</span>
       </template>
       <template #cell-ops="{ row }">
         <span
@@ -257,7 +267,7 @@ async function wipe(d: AdminDevice): Promise<void> {
             text="已下线"
           />
           <el-button
-            v-else
+            v-else-if="!loggedOut"
             link
             type="primary"
             :disabled="!!busy || loading"
@@ -289,7 +299,8 @@ async function wipe(d: AdminDevice): Promise<void> {
         <MenuIcon
           name="info"
           :size="14"
-        />浏览器端不在本地缓存聊天记录，只能强制下线。终端离线时，清除指令会在它下次连接或登录时执行；进度选“包括离线的”查看。
+        />{{ loggedOut ? '这里不列浏览器端：它不在本地缓存聊天记录。清除指令已送达的不再列出，选“包括离线的”查看。'
+          : '浏览器端不在本地缓存聊天记录，只能强制下线。终端离线时，清除指令会在它下次连接或登录时执行；进度选“包括离线的”查看。' }}
       </TablePagination>
     </template>
   </AdminCard>

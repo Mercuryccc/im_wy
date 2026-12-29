@@ -190,14 +190,14 @@ func (s *Server) login(req protocol.AuthLoginRequest, ip string) (*protocol.Auth
 	if u == nil { // 申请已标为通过、账号还没开通，只在后台模块的数据不一致时出现；按密码错误处理，不计数
 		return nil, fail(http.StatusUnauthorized, protocol.CodeAuthWrongPassword, "工号或密码错误", nil)
 	}
-	if u.disabled { // 先校验密码再提示停用，不向不知道密码的人透露账号状态
-		return nil, fail(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
-	}
-	if w := s.adminDB().wiped[req.Device.ID]; w != nil { // 带着已被远程擦除的设备 ID 登录；它自己的账号登录才算送达
+	if w := s.adminDB().wiped[req.Device.ID]; w != nil { // 带着已被远程擦除的设备 ID 登录，停用的账号也一样；它自己的账号登录才算送达
 		if w.userID != u.id {
 			return nil, adminWipedErr(req.Device.ID)
 		}
 		return nil, s.adminCheckWiped(req.Device.ID)
+	}
+	if u.disabled { // 先校验密码再提示停用，不向不知道密码的人透露账号状态
+		return nil, fail(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
 	}
 	sess := s.newSession(u, req.Device, now)
 	s.authNoteLogin(sess.deviceID, req.Device.Name, ip, now)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -44,21 +45,23 @@ func (h *Handler) listDevices(c *gin.Context, a *Actor) (int, any, error) {
 	return http.StatusOK, resp, err
 }
 
-// Devices 列出登录状态有效的终端和下达过远程擦除的终端；在线与否以网关里的连接为准。
+// Devices 列出登录状态有效的终端和下达过远程擦除的终端，或者登录已经失效、上面可能还有数据的终端；在线与否以网关里的连接为准。
 func (s *Service) Devices(ctx context.Context, a *Actor, q protocol.AdminDeviceListRequest) (*protocol.AdminDeviceListResponse, error) {
 	fields := map[string]string{}
 	if q.Platform != "" && auth.PlatformLabels[q.Platform] == "" {
 		fields["platform"] = "invalid"
 	}
 	q.Status = cmp.Or(q.Status, protocol.AdminDeviceListOnline)
-	if q.Status != protocol.AdminDeviceListOnline && q.Status != protocol.AdminDeviceListAll {
+	switch q.Status {
+	case protocol.AdminDeviceListOnline, protocol.AdminDeviceListAll, protocol.AdminDeviceListLoggedOut:
+	default:
 		fields["status"] = "invalid"
 	}
 	if len(fields) > 0 {
 		return nil, invalidFields(fields)
 	}
 	now := s.now()
-	rows, err := s.q.ListAdminDevices(ctx, now)
+	rows, err := s.listedDevices(ctx, q.Status, now)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +73,7 @@ func (s *Service) Devices(ctx context.Context, a *Actor, q protocol.AdminDeviceL
 	text := strings.ToLower(strings.TrimSpace(q.Q))
 	seen := map[string]bool{}
 	var items []protocol.AdminDevice
-	for _, r := range rows { // 按登录时间从新到旧
+	for _, r := range rows { // 同一终端的几行里，最近一次登录在最前面
 		u, _ := a.snap.User(r.UserID)
 		has := func(v string) bool { return strings.Contains(strings.ToLower(v), text) }
 		on := online[r.ID] && !r.WipePending // 已下达擦除的，连接正在断开
@@ -102,6 +105,19 @@ func (s *Service) Devices(ctx context.Context, a *Actor, q protocol.AdminDeviceL
 	s.recordList(ctx, a, q.Page, "admin.device.query", fmt.Sprintf("查看终端，共 %d 个", len(items)),
 		map[string]any{"platform": q.Platform, "status": q.Status, "user_id": q.UserID, "q": q.Q}, len(items))
 	return resp, nil
+}
+
+// listedDevices 按范围取出终端，已经排好序；登录有效的，同一终端可能有几行。
+func (s *Service) listedDevices(ctx context.Context, status string, now time.Time) ([]db.ListAdminDevicesRow, error) {
+	if status != protocol.AdminDeviceListLoggedOut {
+		return s.q.ListAdminDevices(ctx, now)
+	}
+	rows, err := s.q.ListLoggedOutDevices(ctx, now)
+	out := make([]db.ListAdminDevicesRow, len(rows))
+	for i, r := range rows {
+		out[i] = db.ListAdminDevicesRow(r)
+	}
+	return out, err
 }
 
 // device 读出要操作的终端和它的使用人；不能对自己正在用的这个终端操作。

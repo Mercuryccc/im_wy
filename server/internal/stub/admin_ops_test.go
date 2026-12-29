@@ -190,6 +190,11 @@ func TestAdminDevices(t *testing.T) {
 		t.Fatalf("admin.device.kick = %+v", k)
 	}
 
+	// 登录失效以后还找得到；浏览器不列。
+	if p := list("?status=logged_out"); p.Total != 1 || p.Items[0].ID != win.DeviceID || p.Items[0].Online {
+		t.Fatalf("logged out = %+v", p)
+	}
+
 	apiErr(t, adminDo(t, srv, sys, http.MethodPost, devices+"/"+web.DeviceID+"/wipe", nil), http.StatusBadRequest, protocol.CodeAdminWipeNotSupported)
 	apiErr(t, adminDo(t, srv, sys, http.MethodPost, devices+"/"+sysL.DeviceID+"/wipe", nil), http.StatusConflict, protocol.CodeAdminSelfOperation)
 	and := login(t, srv, "IT0012", protocol.PlatformAndroid)
@@ -225,7 +230,24 @@ func TestAdminDevices(t *testing.T) {
 	if wiped != 2 || len(adminLogs(s, "admin.device.wipe")) != 2 {
 		t.Fatalf("wiped = %d", wiped)
 	}
-	if n := len(adminLogs(s, "admin.device.query")); n != 4 { // 第 2 页和参数错误不写
+	gone := func() string { // 清除送达以前还列着，带着进度
+		for _, d := range list("?status=logged_out").Items {
+			if d.ID == win.DeviceID {
+				return d.Wipe
+			}
+		}
+		return "不在"
+	}
+	if w := wipe(win.DeviceID); w != protocol.AdminWipePending || gone() != protocol.AdminWipePending {
+		t.Fatalf("wipe logged out = %s, %s", w, gone())
+	}
+	adminLocked(s, func() { s.byName["IT0012"].disabled = true })
+	body := protocol.AuthLoginRequest{Username: "IT0012", Password: samplePassword, Device: protocol.AuthLoginDevice{Platform: protocol.PlatformWindows, ID: win.DeviceID}}
+	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/login", "", "", body), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+	if g := gone(); g != "不在" {
+		t.Fatalf("delivered = %s", g)
+	}
+	if n := len(adminLogs(s, "admin.device.query")); n != 7 { // 第 2 页和参数错误不写
 		t.Fatalf("admin.device.query x%d", n)
 	}
 	dept := adminToken(t, srv, "IT0002")

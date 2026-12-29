@@ -154,6 +154,37 @@ describe('登录与终端管控', () => {
     expect(row('陈晨').textContent).toContain('等待终端连接后清除')
   })
 
+  it('已退出登录的：不能强制下线，只能清除本地数据；确认时提醒先核对是哪一台', async () => {
+    await open(DevicesPage)
+    const items = [device('dv5', '孙悦', { name: 'PC-005', online: false, last_seen_at: '2026-12-19T00:12:00Z' }), device('dv6', '周敏', { online: false })]
+    on('GET /admin/devices', () => ({ items: structuredClone(items), total: 2, online_devices: 156, online_users: 142 }))
+    on('POST /admin/devices/dv5/wipe', () => ({ wipe: 'pending' }))
+    await pick('在线状态', '已退出登录，电脑上可能还有数据')
+    expect(sent('GET /admin/devices').at(-1)).toEqual({ q: undefined, platform: undefined, status: 'logged_out', page: 1, page_size: 10 })
+    for (const part of ['已退出登录的终端', '最近登录']) expect(pageText()).toContain(part)
+    expect(pageText()).not.toContain('142 人')
+    for (const name of ['孙悦', '周敏']) {
+      expect(row(name).textContent).toContain('已退出')
+      expect([...row(name).querySelectorAll('button')].map((b) => b.textContent!.trim())).toEqual(['清除本地数据'])
+    }
+    expect(row('孙悦').textContent).toContain('已退出 · 最近 ')
+    await inRow('孙悦', '清除本地数据')
+    for (const part of ['请先和此人核对是哪一台（最近登录 ', '，最近在线 ', '后来有别的账号登录过的，这一行不会执行', '其他内网系统也会退出']) expect(box()).toContain(part)
+    expect(box()).not.toContain('并让它下线')
+    expect(box()).toContain('或者有人在上面登录时才执行，不论用哪个账号；用别的账号登录的，这里仍显示等待')
+    await type('IT0005')
+    expect(row('孙悦').textContent).toContain('等待终端连接后清除')
+    expect(row('孙悦').querySelectorAll('button')).toHaveLength(0)
+    await inRow('周敏', '清除本地数据')
+    expect(box()).toContain('，没有连上过）')
+    await click('.el-message-box button', '取消')
+    // 重新取：已下达、还没送达的仍在这里
+    items[0]!.wipe = 'pending'
+    await click('button', '刷新')
+    expect(row('孙悦').textContent).toContain('等待终端连接后清除')
+    expect(row('孙悦').querySelectorAll('button')).toHaveLength(0)
+  })
+
   it('终端、锁定账号没取到：说清楚，不当成没有', async () => {
     const down = (): never => {
       throw new ApiError(429, 'rate_limited', '操作太频繁，请稍后再试')
@@ -179,7 +210,7 @@ describe('登录与终端管控', () => {
     expect(row('周婷').textContent).not.toContain('自动解锁')
     expect(row('孙悦').textContent).toContain('自动解锁')
     await inRow('孙悦', '重置密码')
-    await shows('要收回设备的，请先到那里清除本地数据，再重置。')
+    await shows('要收回设备的，请先到“登录与终端管控”清除本地数据，再重置。')
     await click('.el-message-box button', '重置密码')
     expect(pageText()).toContain('Ab3dEf7h')
     expect(sent('GET /admin/locked-users')).toHaveLength(1)

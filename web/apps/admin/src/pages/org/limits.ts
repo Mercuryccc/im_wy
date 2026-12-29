@@ -41,9 +41,9 @@ export function unmanagedNote(store: DeptStore, leaving: AdminUser[], deptIds: n
 }
 export const noAdminNote = (dept: string): string => `${dept}的部门群将没有群管理员；如果开着全员禁言，要重新任命部门管理员才能关闭。`
 
-/** 禁用、重置密码会让终端全部下线，下线的终端不在“登录与终端管控”里，再也不能清除本地数据：动手前先提醒。只有系统管理员能清除。 */
+/** 禁用、重置密码会让终端全部下线。下线以后也能清除本地数据，但终端手里的登录已经作废，可能要等有人在上面登录才执行：动手前先提醒。只有系统管理员能清除。 */
 export const wipeFirst = (sysadmin: boolean, next: '禁用' | '重置'): string =>
-  `下线的终端不再出现在“登录与终端管控”里，不能再清除本地数据。电脑或手机丢失、要收回设备的，请先${sysadmin ? '到那里' : '联系系统管理员'}清除本地数据，再${next}。`
+  `电脑或手机丢失、要收回设备的，请先${sysadmin ? '到“登录与终端管控”' : '联系系统管理员'}清除本地数据，再${next}。先${next}了也还能清除，但终端已经下线，可能要等有人在上面登录才会执行。`
 
 export const labelOf = (u: AdminUser): string => `${u.display_name}（${u.username}）`
 /** 张伟；张伟、李娜；张伟、李娜、王强等 5 人。 */

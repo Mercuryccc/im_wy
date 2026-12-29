@@ -749,8 +749,9 @@ const (
 
 // 终端列表的范围（AdminDeviceListRequest.Status）。
 const (
-	AdminDeviceListOnline = "online" // 只列现在有连接的终端（默认）
-	AdminDeviceListAll    = "all"    // 列出登录状态有效的全部终端，含离线的
+	AdminDeviceListOnline    = "online"     // 只列现在有连接的终端（默认）
+	AdminDeviceListAll       = "all"        // 列出登录状态有效的全部终端，含离线的
+	AdminDeviceListLoggedOut = "logged_out" // 只列登录已经失效、上面可能还有本地数据的桌面端和手机端，远程擦除已经送达的除外
 )
 
 // AdminDevice 是后台看到的一个终端。
@@ -773,7 +774,7 @@ type AdminDevice struct {
 	Outdated bool `json:"outdated"`
 	// Online 为 true 表示现在有 WebSocket 连接。
 	Online bool `json:"online"`
-	// LoggedInAt 是本次登录的时间。
+	// LoggedInAt 是本次登录的时间；登录已经失效的，是最近一次登录的时间。
 	LoggedInAt time.Time `json:"logged_in_at"`
 	// LastSeenAt 是最近一次在线的时间，从未建连为 null。
 	LastSeenAt *time.Time `json:"last_seen_at"`
@@ -787,7 +788,7 @@ type AdminDevice struct {
 type AdminDeviceListRequest struct {
 	// Platform 是按终端类型筛选。
 	Platform string `json:"platform,omitempty" form:"platform"`
-	// Status 是范围：online（默认）或 all。
+	// Status 是范围：online（默认）、all 或 logged_out。
 	Status string `json:"status,omitempty" form:"status"`
 	// UserID 是只看某人的终端。
 	UserID int64 `json:"user_id,omitempty" form:"user_id"`
@@ -799,7 +800,7 @@ type AdminDeviceListRequest struct {
 	PageSize int `json:"page_size,omitempty" form:"page_size"`
 }
 
-// AdminDeviceListResponse 是 GET /api/v1/admin/devices 的响应，按登录时间从新到旧。
+// AdminDeviceListResponse 是 GET /api/v1/admin/devices 的响应，按登录时间从新到旧；status 为 logged_out 时按最近在线从新到旧。
 type AdminDeviceListResponse struct {
 	// Items 是本页终端。
 	Items []AdminDevice `json:"items"`

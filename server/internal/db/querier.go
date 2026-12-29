@@ -403,6 +403,10 @@ type Querier interface {
 	ListFinishedImports(ctx context.Context) ([]ListFinishedImportsRow, error)
 	// 全部普通群的在会话中的成员。部门群不算：根部门的群里是全单位的人，按同群下发会把隐藏、隔离的人的地址发给所有人。
 	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
+	// 登录已经失效、还没有送达过远程擦除的桌面端和手机端：退出登录不删本地库，那台机器上可能还有数据。
+	// 已经下达、还没送达的也列：清除几台以后翻页，后面的不会往前挪、被跳过。
+	// 每台一行，按最近在线从新到旧，从没连上过的按登录时间；logged_in_at 是最近一次登录。
+	ListLoggedOutDevices(ctx context.Context, expiresAt time.Time) ([]ListLoggedOutDevicesRow, error)
 	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
 	// 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。

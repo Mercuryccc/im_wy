@@ -96,7 +96,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 | 接口 | 接口桩的行为 |
 | --- | --- |
-| `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；带着已被远程擦除的 `device.id` 登录返回 `device_wiped`，这台终端所属的账号登录时进度才改为 `delivered`。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
+| `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；带着已被远程擦除的 `device.id` 登录返回 `device_wiped`（停用的账号也一样），这台终端所属的账号登录时进度才改为 `delivered`。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
 | `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>令牌是这台终端的，而它已被远程擦除时返回 `device_wiped` |
 | `POST /api/v1/auth/logout` | 吊销本终端的令牌，以关闭码 1000 断开本终端的 WebSocket，清除 `im_rt`；总是返回 204 |
 | `GET /api/v1/auth/me` | 返回当前用户和角色；必须先改密的账号也能调 |
@@ -778,7 +778,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | GET/POST/PATCH/DELETE /admin/visibility/rules | 规则存在本模块里；两个部门相同的隔离规则重复时返回 409 |
 | GET /admin/visibility/preview | 按启用中的规则计算看不到的人（与“不能主动单聊”的名单相同）和命中的规则 |
 | GET/PUT /admin/visibility/fields | 保存后把每人不是“全员可见”的字段写进公共数据的 `hidden` |
-| GET /admin/devices | 终端来自登录有效的会话，名称、IP、登录时间取登录接口记下的；加上已下达擦除的终端（只在 status=all 时列出）；按 WebSocket 连接判断是否在线；第一页写日志 |
+| GET /admin/devices | 终端来自登录有效的会话，名称、IP、登录时间取登录接口记下的；加上已下达擦除的终端（只在 status=all 时列出）；status=logged_out 时换成登录已经失效的桌面端和手机端，包括已下达、还没送达擦除的，不记最近在线时间，按登录时间排；按 WebSocket 连接判断是否在线；第一页写日志 |
 | POST /admin/devices/{device_id}/kick | 吊销会话，推 `kicked`（原因 `device_removed`）后以 4003 断开；不能操作自己正在用的终端（`self_operation`） |
 | POST /admin/devices/{device_id}/wipe | 浏览器端返回 `wipe_not_supported`；在线时推 `device_wipe` 后以 4003 断开，进度为 `delivered`；离线时为 `pending`，该终端下次 WebSocket `auth`、刷新令牌、所属账号带这个设备 ID 登录时返回 `device_wiped`，进度变为 `delivered`；设备 ID 作废，不能再沿用；重复下达返回当前进度 |
 | GET/PUT /admin/settings/login | 整体替换；保存后当前 IP 不在允许范围内时返回 `self_ip_excluded` |
