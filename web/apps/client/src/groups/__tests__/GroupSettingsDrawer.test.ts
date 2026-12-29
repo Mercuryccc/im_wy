@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { Conv, ConvMember } from '@im/protocol'
+import type { Conv, ConvMember, Space } from '@im/protocol'
 import { im } from '../../client'
 import { convEntries as entries, engine } from '../../im/session'
 import { card } from '../../contacts/card'
@@ -17,6 +17,7 @@ vi.mock('../../client', () => ({
     onPush: () => () => {},
     convs: { get: vi.fn(), members: vi.fn(), robots: vi.fn(), settings: vi.fn(), update: vi.fn() },
     apps: { lookup: vi.fn(), iconUrl: () => undefined },
+    spaces: { list: vi.fn() },
   },
 }))
 vi.mock('../../im/session', async (importOriginal) => {
@@ -89,6 +90,7 @@ beforeEach(() => {
   vi.mocked(im.convs.get).mockReset()
   vi.mocked(im.convs.members).mockReset()
   vi.mocked(im.convs.robots).mockReset().mockResolvedValue({ items: [], can_manage: false, max_robots: 10 })
+  vi.mocked(im.spaces.list).mockReset().mockResolvedValue({ items: [] })
 })
 
 describe('群设置按角色显示入口', () => {
@@ -120,6 +122,25 @@ describe('群设置按角色显示入口', () => {
     expect(wrapper.get('#gs-mute-all').text()).toBe('全员禁言')
     expect(texts(wrapper, '.dz .btn')).toEqual(['解散群聊'])
     expect(wrapper.get('.dzn').text()).toContain('群主要先转让群主才能退出')
+  })
+
+  it('解散前写明后果：开过群空间的写明文件只有群主还能看，没开过的不写，没取到时带“如果”', async () => {
+    const ask = async (): Promise<string> => {
+      const wrapper = await open({ owner_id: ME }, [[ME, 'owner'], [12, 'member']])
+      await settingsTab(wrapper)
+      await wrapper.get('.dz .btn').trigger('click')
+      const text = document.body.querySelector('[role="alertdialog"], .dlg, dialog')?.textContent ?? ''
+      wrapper.unmount()
+      return text
+    }
+    const files = '解散后只有你还能查看和下载群空间里的文件，其他人都打不开，请先通知大家另存。'
+    const none = await ask()
+    expect([none.includes('解散“项目周会”后所有成员都退出'), none.includes('群空间')]).toEqual([true, false])
+    vi.mocked(im.spaces.list).mockResolvedValue({ items: [{ id: 7, kind: 'group', name: '项目周会' } as Space] })
+    const opened = await ask()
+    expect([opened.includes(`存档。${files}`), opened.includes('如果')]).toEqual([true, false])
+    vi.mocked(im.spaces.list).mockRejectedValue(new Error('503'))
+    expect(await ask()).toContain(`如果开过群空间，${files}`)
   })
 
   it('添加成员：标题写明在做什么，能从最近联系人里选', async () => {

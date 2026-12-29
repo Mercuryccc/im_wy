@@ -38,7 +38,7 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
     title: '数据与版本',
     items: [
       { key: 'local', label: '本地数据', hint: '缓存和待补传', icon: 'database' },
-      { key: 'about', label: '关于', hint: '版本和更新', icon: 'info' },
+      { key: 'about', label: '关于', hint: '版本和服务器', icon: 'info' },
     ],
   },
 ]

@@ -94,3 +94,9 @@ it('没清成：提示，按钮回来；读不到时可以重试；库没有打�
   await flushPromises()
   expect(second.w.text()).toContain('只在内存里')
 })
+
+it('写明电脑丢了要告诉系统管理员；不说停用账号会清除', async () => {
+  const { w } = await open()
+  expect(w.get('.note').text()).toContain('电脑丢了，马上告诉系统管理员，可以远程清除这台电脑上的聊天数据')
+  expect(w.text()).not.toContain('停用')
+})

@@ -123,7 +123,7 @@ async function clear(): Promise<void> {
         name="shield"
         :size="16"
       />
-      <span>本机缓存的消息和文件用本机密钥加密保存，其他账号和其他电脑打不开；账号被停用或设备挂失时，管理员可以远程清除。</span>
+      <span>本机缓存的消息和文件用本机密钥加密保存，其他账号和其他电脑打不开；电脑丢了，马上告诉系统管理员，可以远程清除这台电脑上的聊天数据。</span>
     </div>
   </template>
 </template>

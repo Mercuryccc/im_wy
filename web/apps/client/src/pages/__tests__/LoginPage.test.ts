@@ -28,6 +28,14 @@ describe('登录页', () => {
     w.unmount()
   })
 
+  it('介绍不说“不出内网”“不连公网”：管理员可以开公网模型', () => {
+    const w = mount(LoginPage, { props: { client: fakeClient() } })
+    const text = w.get('aside').text()
+    expect(text).toContain('数据存在单位内网')
+    expect(text).not.toMatch(/不出内网|公网/)
+    w.unmount()
+  })
+
   it('服务器状态探测过才写“正常”，连不上时如实写', async () => {
     const w = mount(LoginPage, { props: { client: fakeClient() } })
     expect(w.get('.srv').text()).toBe('正在检查内网连接…')

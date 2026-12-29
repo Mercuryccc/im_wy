@@ -56,13 +56,9 @@ const META: Record<SettingsSection, { title: string; desc: string }> = {
   keys: { title: '快捷键', desc: '截图、显示主窗口、发送消息' },
   general: { title: '通用', desc: '开机启动、托盘、保存位置' },
   local: { title: '本地数据', desc: '缓存和待补传' },
-  about: { title: '关于', desc: '版本和更新' },
+  about: { title: '关于', desc: '版本和服务器' },
 }
 const meta = computed(() => META[section.value])
-
-function pending(label: string): void {
-  toast(`“${label}”还没有开放`)
-}
 
 // ---- 通用（桌面端） ----
 
@@ -915,21 +911,6 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
                   class="stx"
                   :class="serverTone"
                 ><i />{{ serverLine }}</span>
-              </span>
-            </div>
-            <div class="prow">
-              <span class="pl">
-                <b>检查更新</b>
-                <small>浏览器端每次打开都是最新版本</small>
-              </span>
-              <span class="pv">
-                <button
-                  type="button"
-                  class="btn btn-sm"
-                  @click="pending('检查更新')"
-                >
-                  检查更新
-                </button>
               </span>
             </div>
           </section>
