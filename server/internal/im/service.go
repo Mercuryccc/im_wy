@@ -62,6 +62,7 @@ type Pusher interface {
 // Limiter 是 Redis 令牌桶（kv.Limiter 实现）。
 type Limiter interface {
 	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
+	AllowN(ctx context.Context, name, subject string, lim kv.Limit, n int, now time.Time) (bool, time.Duration, error)
 	// Refund 把 Allow 算上的一次还回去。
 	Refund(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) error
 }

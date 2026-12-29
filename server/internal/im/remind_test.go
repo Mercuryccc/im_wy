@@ -24,6 +24,10 @@ type onceLimiter struct {
 	used map[string]bool
 }
 
+func (l *onceLimiter) AllowN(ctx context.Context, name, subject string, lim kv.Limit, _ int, now time.Time) (bool, time.Duration, error) {
+	return l.Allow(ctx, name, subject, lim, now)
+}
+
 func (*onceLimiter) Refund(context.Context, string, string, kv.Limit, time.Time) error { return nil }
 
 func (l *onceLimiter) Allow(_ context.Context, name, subject string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {

@@ -36,8 +36,8 @@ type Span struct {
 // Lines 返回 sp 里最近的 n 条，按序号升序；系统事件和已撤回的不算。
 func (r Reader) Lines(ctx context.Context, sp Span, n int) ([]Line, error) {
 	var out []Line
-	for page := min(max(n, 200), 500); ; {
-		msgs, err := r.MessagesBefore(ctx, sp.ConvID, sp.From, sp.Before, page)
+	for page := min(max(n, 50), 500); ; {
+		msgs, err := r.TextsBefore(ctx, sp.ConvID, sp.From, sp.Before, page)
 		if err != nil || len(msgs) == 0 {
 			return out, err
 		}

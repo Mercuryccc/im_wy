@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -479,15 +480,52 @@ func (s *Store) MessagesBefore(ctx context.Context, convID, from, before int64, 
 
 // MessagesByIDs 返回本会话里这些 ID 的消息，按序号升序；不在本会话的略过。
 func (s *Store) MessagesByIDs(ctx context.Context, convID int64, ids []MsgID) ([]Message, error) {
+	return s.MessagesByIDsIn(ctx, convID, -1, math.MaxInt64, ids)
+}
+
+// MessagesByIDsIn 和 MessagesByIDs 一样，只取序号在 (from, upto] 内的。
+func (s *Store) MessagesByIDsIn(ctx context.Context, convID, from, upto int64, ids []MsgID) ([]Message, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	rows, err := s.q.MessagesByIDs(ctx, db.MessagesByIDsParams{ConvID: convID, FromSeq: from, UptoSeq: upto, Ids: rawIDs(ids)})
+	return messagesFromDB(rows), err
+}
+
+// BriefMessagesByIDs 和 MessagesByIDs 一样，只是聊天记录只有标题：里面的各条可以有几百 KB。
+func (s *Store) BriefMessagesByIDs(ctx context.Context, convID int64, ids []MsgID) ([]Message, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q.BriefMessagesByIDs(ctx, db.BriefMessagesByIDsParams{ConvID: convID, Ids: rawIDs(ids)})
+	out := make([]Message, len(rows))
+	for i, r := range rows {
+		out[i] = messageFromDB(db.Message(r))
+	}
+	return out, err
+}
+
+// TextsBefore 和 MessagesBefore 一样，只是 Content 只留 PlainText 要用的：图片、文件、卡片的内容和聊天记录的标题，其余的看 ContentText。
+func (s *Store) TextsBefore(ctx context.Context, convID, from, before int64, n int) ([]Message, error) {
+	rows, err := s.q.TextsBefore(ctx, db.TextsBeforeParams{ConvID: convID, FromSeq: from, BeforeSeq: before, Limit: int32(n)}) //nolint:gosec // n 不超过 500
+	out := make([]Message, len(rows))
+	for i, r := range rows {
+		out[len(rows)-1-i] = messageFromDB(db.Message(r))
+	}
+	return out, err
+}
+
+// RecordBytes 返回这些 ID 里、序号在 (from, upto] 内的聊天记录的内容一共多少字节。
+func (s *Store) RecordBytes(ctx context.Context, convID, from, upto int64, ids []MsgID) (int64, error) {
+	return s.q.RecordBytes(ctx, db.RecordBytesParams{ConvID: convID, FromSeq: from, UptoSeq: upto, Ids: rawIDs(ids)})
+}
+
+func rawIDs(ids []MsgID) [][]byte {
 	raw := make([][]byte, len(ids))
 	for i := range ids {
 		raw[i] = ids[i][:]
 	}
-	rows, err := s.q.MessagesByIDs(ctx, db.MessagesByIDsParams{ConvID: convID, Ids: raw})
-	return messagesFromDB(rows), err
+	return raw
 }
 
 // SearchScope 返回本人当前所在的会话：会话 ID → 入群时的序号，能搜到的是序号更大的消息。
