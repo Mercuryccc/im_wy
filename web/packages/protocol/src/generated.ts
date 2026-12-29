@@ -1285,7 +1285,7 @@ export const AdminDeviceListAll = "all"; // 列出登录状态有效的全部终
 /**
  * 终端列表的范围（AdminDeviceListRequest.Status）。
  */
-export const AdminDeviceListLoggedOut = "logged_out"; // 只列登录已经失效、上面可能还有本地数据的桌面端和手机端，没有下达过远程擦除的
+export const AdminDeviceListLoggedOut = "logged_out"; // 只列登录已经失效、上面可能还有本地数据的桌面端和手机端，远程擦除已经送达的除外
 /**
  * AdminDevice 是后台看到的一个终端。
  */

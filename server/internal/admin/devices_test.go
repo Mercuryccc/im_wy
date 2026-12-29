@@ -267,7 +267,7 @@ func TestLoggedOutDevices(t *testing.T) {
 		t.Errorf("登录有效的 = %s", got)
 	}
 
-	// 清除：这时终端离线，等它来；之后不在这个范围里了，在 all 里看进度。
+	// 清除：这时终端离线，等它来；送达以前还在这个范围里，翻页时后面的不会往前挪。
 	for _, id := range []string{lost.DeviceID, left.DeviceID} {
 		var resp protocol.AdminDeviceWipeResponse
 		want(t, "清除", e.call(t, root, "POST", "/devices/"+id+"/wipe", nil, &resp), "202")
@@ -275,7 +275,7 @@ func TestLoggedOutDevices(t *testing.T) {
 			t.Errorf("清除 %s = %s", name[id], resp.Wipe)
 		}
 	}
-	if got := list(gone); got != "[dv_old dv_never] 2" {
+	if got := list(gone); got != "[丢的pending dv_old 离职的pending dv_never] 4" {
 		t.Errorf("清除以后 = %s", got)
 	}
 	if got := list("?status=all&q=pc-"); !strings.Contains(got, "丢的pending") || !strings.Contains(got, "离职的pending") {
@@ -309,5 +309,29 @@ func TestLoggedOutDevices(t *testing.T) {
 	}
 	if _, code := signIn("T0021", "windows", ""); code != "account_disabled" {
 		t.Errorf("停用的账号在别的电脑上登录 = %s", code)
+	}
+	if got := list(gone); got != "[dv_old dv_never] 2" {
+		t.Errorf("送达以后 = %s", got)
+	}
+
+	// 换过账号登录的电脑：桌面端只带最后一次的设备 ID，前面账号名下的那一行清除不了，进度不变；清除最后登录的那个账号名下的才有用。
+	e.setPassword(t, liu, "Passw0rd")
+	first, _ := signIn("T0009", "windows", "")
+	last, _ := signIn("T0041", "windows", first.DeviceID)
+	name[first.DeviceID], name[last.DeviceID] = "先登录的", "后登录的"
+	if last.DeviceID == first.DeviceID {
+		t.Fatal("换了账号还用原来的设备 ID")
+	}
+	e.exec(t, "UPDATE sessions SET revoked_at = ? WHERE device_id IN (?, ?)", e.now, first.DeviceID, last.DeviceID)
+	want(t, "清除先登录的", e.call(t, root, "POST", "/devices/"+first.DeviceID+"/wipe", nil, nil), "202")
+	if resp, code := signIn("T0009", "windows", last.DeviceID); code != "" || resp.DeviceID == first.DeviceID {
+		t.Errorf("清除先登录的以后再登录 = %s", code)
+	}
+	if got := list(gone); !strings.Contains(got, "先登录的pending") {
+		t.Errorf("先登录的 = %s", got)
+	}
+	want(t, "清除后登录的", e.call(t, root, "POST", "/devices/"+last.DeviceID+"/wipe", nil, nil), "202")
+	if _, code := signIn("T0009", "windows", last.DeviceID); code != "device_wiped" {
+		t.Errorf("清除后登录的以后再登录 = %s", code)
 	}
 }

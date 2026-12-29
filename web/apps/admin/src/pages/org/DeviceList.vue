@@ -113,8 +113,9 @@ async function wipe(d: AdminDevice): Promise<void> {
   const offline = !d.online || done.value.has(d.id)
   const detail = [
     '在这台设备上登录过的其他账号，聊天记录和文件也会一起删掉。没有发出去的消息和草稿也会删掉，不能撤销；服务器上的数据不受影响。',
-    loggedOut.value ? '请先和此人核对是哪一台：正常退出、还在用的也列在这里，清除后下次登录时同样会删掉。' : '',
-    `${loggedOut.value ? '这台终端已经退出登录，它再连上服务器，或者有人用这个账号在上面登录时才执行。' : offline ? '终端现在离线，下次连接或登录时执行。' : ''}该操作会写入操作日志。`,
+    loggedOut.value ? `请先和此人核对是哪一台（最近登录 ${shortTime(d.logged_in_at)}，${d.last_seen_at ? `最近在线 ${shortTime(d.last_seen_at)}` : '没有连上过'}）：正常退出、还在用的也列在这里，清除后下次登录时同样会删掉。` : '',
+    loggedOut.value ? '它再连上服务器，或者有人用这个账号在上面登录时才执行。这台电脑后来有别的账号登录过的，这一行不会执行，要清除最后登录的那个账号名下的终端。' : offline ? '终端现在离线，下次连接或登录时执行。' : '',
+    '此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。',
   ]
   if (!(await confirmDanger(`删除${whose(d)}（${d.ip || 'IP 未知'}）上的全部本地数据${loggedOut.value ? '' : '，并让它下线'}？`, { title: '清除本地数据', detail, confirmText: '确认清除', typeInput: d.username }))) return
   await run(d, async () => {
@@ -298,7 +299,7 @@ async function wipe(d: AdminDevice): Promise<void> {
         <MenuIcon
           name="info"
           :size="14"
-        />{{ loggedOut ? '这里不列浏览器端：它不在本地缓存聊天记录。下达清除以后，进度选“包括离线的”查看。'
+        />{{ loggedOut ? '这里不列浏览器端：它不在本地缓存聊天记录。清除指令已送达的不再列出，选“包括离线的”查看。'
           : '浏览器端不在本地缓存聊天记录，只能强制下线。终端离线时，清除指令会在它下次连接或登录时执行；进度选“包括离线的”查看。' }}
       </TablePagination>
     </template>

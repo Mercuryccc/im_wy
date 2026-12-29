@@ -751,7 +751,7 @@ const (
 const (
 	AdminDeviceListOnline    = "online"     // 只列现在有连接的终端（默认）
 	AdminDeviceListAll       = "all"        // 列出登录状态有效的全部终端，含离线的
-	AdminDeviceListLoggedOut = "logged_out" // 只列登录已经失效、上面可能还有本地数据的桌面端和手机端，没有下达过远程擦除的
+	AdminDeviceListLoggedOut = "logged_out" // 只列登录已经失效、上面可能还有本地数据的桌面端和手机端，远程擦除已经送达的除外
 )
 
 // AdminDevice 是后台看到的一个终端。

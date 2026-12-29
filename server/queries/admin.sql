@@ -129,13 +129,14 @@ WHERE d.wipe_pending
 ORDER BY logged_in_at DESC, id;
 
 -- name: ListLoggedOutDevices :many
--- 登录已经失效、没有下达过远程擦除的桌面端和手机端：退出登录不删本地库，那台机器上可能还有数据。
+-- 登录已经失效、还没有送达过远程擦除的桌面端和手机端：退出登录不删本地库，那台机器上可能还有数据。
+-- 已经下达、还没送达的也列：清除几台以后翻页，后面的不会往前挪、被跳过。
 -- 每台一行，按最近在线从新到旧，从没连上过的按登录时间；logged_in_at 是最近一次登录。
 SELECT d.id, d.user_id, d.platform, d.name, d.client_version, d.ip, d.wipe_pending, d.wipe_delivered_at, d.last_seen_at,
        CAST(MAX(s.created_at) AS DATETIME(3)) AS logged_in_at
 FROM devices d
 JOIN sessions s ON s.device_id = d.id
-WHERE NOT d.wipe_pending AND d.platform <> 'web'
+WHERE (NOT d.wipe_pending OR d.wipe_delivered_at IS NULL) AND d.platform <> 'web'
   AND NOT EXISTS (SELECT 1 FROM sessions v WHERE v.device_id = d.id AND v.revoked_at IS NULL AND v.expires_at > ?)
 GROUP BY d.id
 ORDER BY COALESCE(d.last_seen_at, MAX(s.created_at)) DESC, d.id;

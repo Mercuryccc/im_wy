@@ -169,10 +169,18 @@ describe('登录与终端管控', () => {
     }
     expect(row('孙悦').textContent).toContain('已退出 · 最近 ')
     await inRow('孙悦', '清除本地数据')
-    expect(box()).toContain('请先和此人核对是哪一台')
+    for (const part of ['请先和此人核对是哪一台（最近登录 ', '，最近在线 ', '后来有别的账号登录过的，这一行不会执行', '其他内网系统也会退出']) expect(box()).toContain(part)
     expect(box()).not.toContain('并让它下线')
     expect(box()).toContain('有人用这个账号在上面登录时才执行')
     await type('IT0005')
+    expect(row('孙悦').textContent).toContain('等待终端连接后清除')
+    expect(row('孙悦').querySelectorAll('button')).toHaveLength(0)
+    await inRow('周敏', '清除本地数据')
+    expect(box()).toContain('，没有连上过）')
+    await click('.el-message-box button', '取消')
+    // 重新取：已下达、还没送达的仍在这里
+    items[0]!.wipe = 'pending'
+    await click('button', '刷新')
     expect(row('孙悦').textContent).toContain('等待终端连接后清除')
     expect(row('孙悦').querySelectorAll('button')).toHaveLength(0)
   })

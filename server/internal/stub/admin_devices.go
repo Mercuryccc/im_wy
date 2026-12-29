@@ -97,7 +97,7 @@ func (s *Server) adminListDevices(r *adminReq) (int, any, *apiError) {
 		}
 	}
 	for id, w := range s.adminDB().wiped {
-		if !loggedOut {
+		if !loggedOut || w.status == protocol.AdminWipePending {
 			all = append(all, s.adminDeviceView(r, id, w.userID, w.platform, w.loggedInAt, w.status))
 		}
 	}
