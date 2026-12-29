@@ -21,6 +21,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"im/server/internal/db"
+	"im/server/internal/pace"
 	"im/server/internal/protocol"
 )
 
@@ -147,7 +148,7 @@ func streamPDF(n int) []byte {
 	return b.Bytes()
 }
 
-// 页树从头到尾只走一遍：页数很多的也很快，几层的按顺序，指回上层的不会没完，认不得的跳过。
+// 页树从头到尾只走一遍：用时和页数成正比，几层的按顺序，指回上层的不会没完，认不得的跳过。
 func TestPDFPages(t *testing.T) {
 	extract := func(data []byte) []string {
 		t.Helper()
@@ -161,10 +162,11 @@ func TestPDFPages(t *testing.T) {
 		}
 		return pages[:len(pages)-1]
 	}
-	start := time.Now()
-	if p := extract(streamPDF(800)); len(p) != 800 || p[0] != "Page 1" || p[799] != "Page 800" || time.Since(start) > 5*time.Second {
-		t.Errorf("800 页 = %d 页，用了 %s", len(p), time.Since(start))
+	few, many := streamPDF(100), streamPDF(400)
+	if p := extract(many); len(p) != 400 || p[0] != "Page 1" || p[399] != "Page 400" {
+		t.Errorf("400 页 = %d 页", len(p))
 	}
+	pace.Within(t, "400 页和 100 页比", 10, func() { extract(few) }, func() { extract(many) })
 	page := func(parent, content int) string {
 		return fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 200 200] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>", parent, content)
 	}
@@ -182,9 +184,8 @@ func TestPDFPages(t *testing.T) {
 	if p := extract(tree("5 0 R 4 0 R", "7 0 R 2 0 R")); len(p) != pdfDepth || p[0] != "A" || p[1] != "B" {
 		t.Errorf("指回上层的 = %d 页 %.20q", len(p), p)
 	}
-	start = time.Now()
-	if p := extract(tree("5 0 R 4 0 R 4 0 R", "2 0 R 2 0 R")); len(p) == 0 || time.Since(start) > 10*time.Second {
-		t.Errorf("每层都分两支指回上层的 = %d 页，用了 %s", len(p), time.Since(start))
+	if p := extract(tree("5 0 R 4 0 R 4 0 R", "2 0 R 2 0 R")); len(p) == 0 || len(p) > pdfNodes { // 不限个数的话做不完
+		t.Errorf("每层都分两支指回上层的 = %d 页", len(p))
 	}
 }
 
@@ -265,14 +266,10 @@ func TestExtract(t *testing.T) {
 	limit = 300 * time.Millisecond
 	for _, mode := range []string{"hang", "crash"} {
 		s.pdfCmd = []string{os.Args[0], mode}
-		start := time.Now()
-		_, err = s.pdfText(ctx, id, wrapped, size, limit)
+		_, err = s.pdfText(ctx, id, wrapped, size, limit) // 卡死的要睡 1 小时，能返回就是被杀掉了
 		broken(mode, err)
 		if errors.Is(err, errPDFLate) != (mode == "hang") {
 			t.Errorf("%s = %v，是不是超时认错了", mode, err)
-		}
-		if d := time.Since(start); d > 5*time.Second {
-			t.Errorf("%s 用了 %s，应在超时后被杀掉", mode, d)
 		}
 	}
 }

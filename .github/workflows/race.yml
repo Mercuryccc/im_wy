@@ -1,0 +1,147 @@
+# 竞态检测：带 -race 跑服务端的全部测试，找出没有加锁就同时读写的地方。比平时慢好几倍，不放进每个合并请求的 CI，
+# 只在这个文件改动时和每天夜里（main 的最新提交）跑，也可以在 Actions 页面手动运行。夜间任务是单独的运行，失败不影响任何合并请求。
+name: race
+
+on:
+  schedule:
+    - cron: '0 20 * * *' # UTC，北京时间凌晨 4 点
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/race.yml
+
+concurrency:
+  group: race-${{ github.ref }}
+  cancel-in-progress: true
+
+# 指定 bash 才会带 pipefail：脚本后面接着 tee，不带的话测试失败也算通过
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 按包分成几份同时跑，每份各有一套服务；没有写在这里的包都归 rest，新加的包不会漏掉
+        include:
+          - part: im
+            packages: internal/im internal/gateway internal/task internal/kv
+          - part: files
+            packages: internal/file internal/search internal/space internal/notice
+          - part: admin
+            packages: internal/admin internal/ai internal/monitor internal/audit
+          - part: rest
+            packages: ''
+    name: race ${{ matrix.part }}
+    # 服务和环境变量同 ci.yml 的 server 任务，说明见那边
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-root --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      rabbitmq:
+        image: rabbitmq:4
+        env:
+          RABBITMQ_DEFAULT_USER: im
+          RABBITMQ_DEFAULT_PASS: ci-rabbit
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 30
+    env:
+      IM_TEST_MYSQL_DSN: root:ci-root@tcp(127.0.0.1:3306)/
+      IM_TEST_MYSQL_REQUIRED: "1"
+      IM_TEST_REDIS_ADDR: 127.0.0.1:6379
+      IM_TEST_REDIS_REQUIRED: "1"
+      IM_TEST_RABBITMQ_URL: amqp://im:ci-rabbit@127.0.0.1:5672/
+      IM_TEST_RABBITMQ_REQUIRED: "1"
+      IM_TEST_ES_URL: http://127.0.0.1:9200
+      IM_TEST_ES_REQUIRED: "1"
+      IM_TEST_IK_DICT_ADDR: ":18081"
+      IM_TEST_GOTENBERG_URL: http://127.0.0.1:3000
+      IM_TEST_GOTENBERG_REQUIRED: "1"
+      IM_TEST_EXAMPLES_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      # Elasticsearch 要带 IK 分词插件，得自己构建镜像，不能写成服务容器。在后台启动，跑单元测试前再等它就绪。
+      - name: 启动 Elasticsearch
+        run: |
+          version=$(sed -n 's/^ES_VERSION=//p' deploy/dev.env.example)
+          docker build -q --build-arg "ES_VERSION=$version" --build-arg IK_DICT_URL=http://host.docker.internal:18081/ik/words.txt \
+            -t im-elasticsearch deploy/elasticsearch
+          docker run -d --name im-test-es --add-host host.docker.internal:host-gateway -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
+            -e cluster.routing.allocation.disk.threshold_enabled=false -e "ES_JAVA_OPTS=-Xms1g -Xmx1g" im-elasticsearch
+
+      # 参数同 deploy/compose.dev.yml；要带启动参数，也不能写成服务容器。镜像较大，在后台构建和启动。
+      - name: 启动 Gotenberg
+        run: |
+          nohup sh -c "docker build --progress=plain -t im-gotenberg deploy/gotenberg \
+            && docker run -d --name im-test-gotenberg --tmpfs /tmp:mode=1777 -p 127.0.0.1:3000:3000 im-gotenberg \
+              gotenberg --api-timeout=120s --api-disable-download-from=true --webhook-disable=true --libreoffice-auto-start=true \
+              --libreoffice-deny-private-ips=true --libreoffice-deny-public-ips=true" > /tmp/gotenberg-run.log 2>&1 &
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: 等 Elasticsearch 就绪
+        run: |
+          curl -fsS --retry 60 --retry-delay 2 --retry-all-errors "$IM_TEST_ES_URL/_cluster/health?wait_for_status=yellow&timeout=60s" \
+            || { docker logs --tail 50 im-test-es; exit 1; }
+
+      - name: 等 Gotenberg 就绪
+        run: |
+          curl -fsS --retry 60 --retry-delay 2 --retry-all-errors "$IM_TEST_GOTENBERG_URL/health" \
+            || { cat /tmp/gotenberg-run.log; docker logs --tail 50 im-test-gotenberg; exit 1; }
+
+      # 查出竞争时那个用例算失败，报告（WARNING: DATA RACE 起的一段）写在运行页面的摘要里，另写几条注释。
+      - name: 带 -race 跑测试
+        working-directory: server
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          if [ -n "$PACKAGES" ]; then
+            printf 'im/server/%s\n' $PACKAGES > "$RUNNER_TEMP/packages"
+          else
+            listed=$(sed -n 's/^ *packages: \(internal.*\)/\1/p' ../.github/workflows/race.yml)
+            go list ./... | grep -vxF "$(printf 'im/server/%s\n' $listed)" > "$RUNNER_TEMP/packages"
+          fi
+          if ! go test -race -timeout 25m $(cat "$RUNNER_TEMP/packages") 2>&1 | tee "$RUNNER_TEMP/race.log"; then
+            races=$(grep -c '^WARNING: DATA RACE' "$RUNNER_TEMP/race.log") || true
+            {
+              echo "### race ${{ matrix.part }}：$races 处报告"
+              echo '```'
+              grep -E '^(ok|FAIL|---|panic:)|--- FAIL' "$RUNNER_TEMP/race.log" | head -n 100
+              echo
+              awk '/^WARNING: DATA RACE/ { on = 1 } on { print } /^=+$/ { on = 0 }' "$RUNNER_TEMP/race.log" | head -c 300000 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            failed=$(grep -E -A 3 '^ *--- FAIL|^panic: |^FAIL.*\[' "$RUNNER_TEMP/race.log" | head -n 40 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }') || true
+            echo "::error title=race ${{ matrix.part }} 没通过（$races 处竞争）::$failed"
+            exit 1
+          fi

@@ -54,10 +54,9 @@ func TestStatusNoReply(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
 	defer srv.Close()
 	defer close(stop)
-	start := time.Now()
-	st, _, err := NewIndex(es.New(srv.URL, "", ""), "").Status(t.Context())
-	if d := time.Since(start); err != nil || st.Health != protocol.MonitorESUnavailable || d > replyTimeout+2*time.Second {
-		t.Errorf("= %+v %v，等了 %v", st, err, d)
+	st, _, err := NewIndex(es.New(srv.URL, "", ""), "").Status(t.Context()) // 没有时限的话一直等下去
+	if err != nil || st.Health != protocol.MonitorESUnavailable {
+		t.Errorf("= %+v %v", st, err)
 	}
 }
 

@@ -100,7 +100,7 @@ func TestStrangerDoesNotLock(t *testing.T) {
 	if _, err := tx.Exec("SELECT id FROM conversations WHERE id = ? FOR UPDATE", alarm); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second) // 群一直锁着，去锁群的话等到这时也等不到
 	defer cancel()
 	for _, user := range []int64{li, chen} {
 		var fail *Error

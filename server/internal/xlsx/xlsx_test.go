@@ -9,7 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
+
+	"im/server/internal/pace"
 )
 
 func TestWriteThenRead(t *testing.T) {
@@ -173,15 +174,17 @@ func TestNumberFormats(t *testing.T) {
 		t.Errorf("Rows = %q %v %v", rows[0].Cells, rows[0].Odd, rows[0].Dates)
 	}
 	// 很多样式用同一个很长的格式：每个格式只算一次。
-	extraFormats = `<numFmt numFmtId="200" formatCode="` + strings.Repeat(`_a`, 500) + `"/>`
-	extraStyles = strings.Repeat(`<xf numFmtId="200"/>`, 200_000)
-	start := time.Now()
-	if b, err = Open(book(t, "", "")); err != nil || len(b.styles) != 200_005 {
-		t.Fatal(err)
+	open := func(code string) func() {
+		extraFormats = `<numFmt numFmtId="200" formatCode="` + code + `"/>`
+		extraStyles = strings.Repeat(`<xf numFmtId="200"/>`, 20_000)
+		data := book(t, "", "")
+		return func() {
+			if b, err := Open(data); err != nil || len(b.styles) != 20_005 {
+				t.Fatal(err)
+			}
+		}
 	}
-	if d := time.Since(start); d > 5*time.Second { // 逐个算要几十秒
-		t.Errorf("20 万个样式用了 %v", d)
-	}
+	pace.Within(t, "很长的格式和很短的比", 5, open("0"), open(strings.Repeat(`_a`, 500)))
 }
 
 // 几十 KB 的文件，解压、解析后能放大到几个 GB：各种放大的办法都有上限。

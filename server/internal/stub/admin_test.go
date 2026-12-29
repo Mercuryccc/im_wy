@@ -119,10 +119,10 @@ func adminSheetXML(t *testing.T, data []byte, n int) string {
 	return string(b)
 }
 
-// adminWaitFor 轮询直到 cond 成立，最多 3 秒。
+// adminWaitFor 轮询直到 cond 成立，最多 10 秒。
 func adminWaitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if cond() {
 			return
 		}
