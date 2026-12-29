@@ -215,7 +215,7 @@ Content-Type: application/json
 - 因为 `other_device_ids` 被拒的，本终端的会话同时吊销，长连接以 4001 断开：本地数据要全部删除，令牌也在里面。登录因为 `device.other_ids` 被拒的，本账号在这台终端上还有效的会话也一样吊销。
 
 - 已经换发过的旧刷新令牌如果再次被使用，说明可能被盗用。
-- 这时服务端吊销该终端的整个会话，写操作日志，并返回 `unauthorized`。
+- 这时服务端吊销该终端的整个会话，写操作日志，并返回 `unauthorized`；终端自己或 `other_device_ids` 里有已被远程擦除的，返回 `device_wiped`，会话照样吊销。
 
 ## POST /api/v1/auth/logout
 
@@ -564,7 +564,7 @@ Content-Type: application/json
 | 被挤下线，或改密后其他终端下线 | `auth.kicked` | `platform`、`device_id`（被下线的终端）、`reason` |
 | 本人让其他终端下线 | `auth.device_logout` | 同上 |
 | 刷新令牌被重复使用 | `auth.refresh_reused` | `device_id` |
-| 登录、刷新令牌时上报的别的账号的设备 ID 已被远程擦除 | `auth.device_wiped` | `device_id`（被擦除的终端）；对象是这个终端所属的账号，操作人是登录或刷新的人；几个终端都被擦除的各写一条 |
+| 登录、刷新令牌时上报的别的账号的设备 ID 已被远程擦除 | `auth.device_wiped` | `device_id`（被擦除的终端）、`by_device_id`（收到指令的终端：登录或刷新的人在那台机器上的设备 ID，第一次登录的没有）；对象是这个终端所属的账号，操作人是登录或刷新的人；几个终端都被擦除的各写一条 |
 | 提交、修改注册申请 | `auth.register_submitted`、`auth.register_updated` | `username`、`name`、`dept_id`，修改时另有 `old_username` |
 
 - 上表是 `detail`；操作人和来源 IP 在日志自己的字段里。操作人就是本人，对象 `target` 是 `user:<id>`，对象说明是“姓名（工号）”。

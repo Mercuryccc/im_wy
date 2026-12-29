@@ -160,7 +160,21 @@ func (s *Service) checkWiped(ctx context.Context, tx Store, u User, devices []st
 			}
 		}
 	}
-	return s.refuseWiped(ctx, tx, u.ID, list)
+	e, err := s.refuseWiped(ctx, tx, u.ID, list)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range devices { // 退出过的没有会话，所以按设备 ID 找
+		d, err := tx.Device(ctx, id)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		if err == nil && d.UserID == u.ID {
+			e.wipedOn = d.ID
+			break
+		}
+	}
+	return e, nil
 }
 
 // loginWithoutAccount 处理没有账号的工号：注册申请审核中或被退回时，用申请时设置的密码校验后返回原因；
@@ -403,6 +417,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 		if err != nil {
 			return nil, err
 		}
+		fail.wipedOn = sess.DeviceID
 		s.recordWiped(ctx, s.person(ctx, sess.UserID), fail, ip)
 	}
 	if fail != nil {

@@ -3,6 +3,9 @@ import { createClient, createRuntime, type Store } from './index'
 import { MockSocket } from './test-socket'
 import { loginOkBody, mockFetch } from './test-fetch'
 
+/** 没删干净时的提示。 */
+const FAILED = '本机数据没有清干净。请再登录一次，或者右键右下角的托盘图标、点“退出”后重新打开程序，会接着清除'
+
 const socketFactory = (url: string) => new MockSocket(url) as unknown as WebSocket
 
 beforeEach(() => {
@@ -110,7 +113,7 @@ describe('远程擦除', () => {
     expect(store.data.get('im.device_id')).toBe('dv_new')
   })
 
-  it('没删干净：设备 ID 留着，如实提示；重新打开程序不用连服务端就接着删', async () => {
+  it('没删干净：设备 ID 留着，如实提示；再登录、重新打开程序都不用连服务端就接着删', async () => {
     const wiped = Response.json({ err: { code: 'device_wiped', msg: '本设备的数据已被管理员清除，请重新登录', details: {} } }, { status: 403 })
     const refreshed: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -131,14 +134,14 @@ describe('远程擦除', () => {
     }
     const first = open()
     await expect(first.client.loadSession()).resolves.toBe('anonymous')
-    expect(first.notices).toEqual(['本机数据没有清干净，请重启程序，会接着清除'])
+    expect(first.notices).toEqual([FAILED])
     expect(store.data.get('im.device_id')).toBe('dv_1')
     expect(['im.user', 'im.refresh'].some((k) => store.data.has(k))).toBe(false) // 不能再凭本机缓存进去
-    await expect(first.client.login('IT0021', 'Test1234')).rejects.toMatchObject({ code: 'device_wiped', msg: '本机数据没有清干净，请重启程序，会接着清除' })
+    await expect(first.client.login('IT0021', 'Test1234')).rejects.toMatchObject({ code: 'device_wiped', msg: FAILED })
     expect(onWipe).toHaveBeenCalledTimes(2)
     const still = open()
     await expect(still.client.loadSession()).resolves.toBe('anonymous')
-    expect(still.notices).toEqual(['本机数据没有清干净，请重启程序，会接着清除'])
+    expect(still.notices).toEqual([FAILED])
 
     onWipe.mockImplementation(async () => {})
     const again = open()
@@ -147,6 +150,70 @@ describe('远程擦除', () => {
     expect(again.notices).toEqual(['本设备的数据已被管理员清除，请重新登录'])
     expect(onWipe).toHaveBeenCalledTimes(4)
     expect(store.data.size).toBe(0)
+  })
+
+  it('没删干净，服务端已经不拒绝了（换了服务器、恢复了备份）：登录前先删完，以后重新打开不再删', async () => {
+    const devices: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (!input.endsWith('/login')) return Response.json({ err: { code: 'internal', msg: '', details: {} } }, { status: 500 })
+      devices.push(JSON.parse(String(init?.body)).device)
+      return Response.json(loginOkBody())
+    }))
+    const { client, store } = desktopClient({ onWipe: async () => void order.push(`删 ${devices.length}`) })
+    const order: string[] = []
+    store.data.set('im.wipe_pending', true)
+    store.data.set('im.device_id', 'dv_1')
+    await expect(client.login('IT0021', 'Test1234')).resolves.toBe('ok')
+    expect(devices).toEqual([{ platform: 'windows' }])
+    await desktopClient({ store, onWipe: async () => void order.push('重开又删') }).client.loadSession().catch(() => undefined)
+    expect(order).toEqual(['删 0'])
+    expect(store.data.get('im.device_id')).toBe('dv_test')
+  })
+
+  it('删到一半程序被关掉：断着网重新打开也接着删，不凭缓存进去；这时点登录，等删完再登录', async () => {
+    let up = true
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (!up) throw new TypeError('Failed to fetch')
+      return input.endsWith('/login') ? Response.json(loginOkBody()) : Response.json({ err: { code: 'device_wiped', msg: '', details: {} } }, { status: 403 })
+    }))
+    const store = memoryStore()
+    store.data.set('im.device_id', 'dv_1')
+    store.data.set('im.refresh', { refresh_token: 'rt_1', device_id: 'dv_1' })
+    store.data.set('im.user', { user: { id: 9, username: 'IT0021', display_name: '王强' }, roles: [] })
+    const started = vi.fn(() => new Promise<void>(() => {}))
+    void desktopClient({ store, onWipe: started }).client.loadSession()
+    await vi.waitFor(() => expect(started).toHaveBeenCalled())
+
+    up = false
+    let finish!: () => void
+    const onWipe = vi.fn(() => new Promise<void>((r) => (finish = r)))
+    const { client } = desktopClient({ store, onWipe })
+    const opened = client.loadSession()
+    await vi.waitFor(() => expect(onWipe).toHaveBeenCalled())
+    up = true
+    const login = client.login('IT0021', 'Test1234')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(client.state).toBe('anonymous')
+    finish()
+    await expect(opened).resolves.toBe('anonymous')
+    await expect(login).resolves.toBe('ok')
+    expect(onWipe).toHaveBeenCalledTimes(1)
+  })
+
+  it('磁盘满，开头记不下来：删掉一些以后再记一次，重新打开时接着删', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ err: { code: 'device_wiped', msg: '', details: {} } }, { status: 403 })))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let full = true
+    const store = memoryStore()
+    const { set } = store
+    store.set = async (k, v) => {
+      if (full) throw new Error('磁盘满')
+      await set(k, v)
+    }
+    store.data.set('im.refresh', { refresh_token: 'rt_1', device_id: 'dv_1' })
+    const { client } = desktopClient({ store, onWipe: async () => { full = false; throw new Error('文件被占用') } })
+    await expect(client.loadSession()).resolves.toBe('anonymous')
+    expect(store.data.get('im.wipe_pending')).toBe(true)
   })
 
   it('启动时要删很久：等删完，不先用缓存进主界面', async () => {

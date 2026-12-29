@@ -96,8 +96,8 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 | 接口 | 接口桩的行为 |
 | --- | --- |
-| `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；`device.id`、`device.other_ids` 里有已被远程擦除的，返回 `device_wiped`（停用的账号也一样），这台终端所属的账号登录时进度才改为 `delivered`。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
-| `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>令牌是这台终端的，而它已被远程擦除时返回 `device_wiped`；`other_device_ids` 里有的也一样，但要令牌还有效（真实服务已经失效的也说） |
+| `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；`device.id`、`device.other_ids` 里有已被远程擦除的，返回 `device_wiped`（停用的账号也一样），这台终端所属的账号登录时进度才改为 `delivered`；登录的账号自己在这些设备 ID 上的登录一起失效。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
+| `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>令牌是这台终端的，而它已被远程擦除时返回 `device_wiped`；`other_device_ids` 里有的也一样，但要令牌还有效（真实服务已经失效的也说），这时会话一起吊销，并以 4001 断开它的连接 |
 | `POST /api/v1/auth/logout` | 吊销本终端的令牌，以关闭码 1000 断开本终端的 WebSocket，清除 `im_rt`；总是返回 204 |
 | `GET /api/v1/auth/me` | 返回当前用户和角色；必须先改密的账号也能调 |
 | `POST /api/v1/auth/password` | 按默认规则校验新密码：8 位以上、含大小写字母、含数字、不能与工号相同（不区分大小写）。<br>当前密码输错计入登录的失败次数。<br>成功后清除 `must_change_password`；本账号的其他终端收到 `kicked`（`password_changed`）后以 4003 断开 |

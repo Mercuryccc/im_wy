@@ -10,7 +10,7 @@ const LABELS: Record<string, string> = {
   revoked_devices: '下线的终端数', revoked_roles: '撤销的管理角色', transferred: '转让的群', untransferred: '没能转让的群', removed_shares: '删除的共享数', incomplete: '没有做完',
   file_name: '文件名', user_rows: '人员行数', ok_rows: '可导入行数', error_rows: '错误行数', confirm_rows: '要确认的行数', created_depts: '新建部门数', created_users: '新建人员数', skipped_rows: '跳过行数',
   // 终端和登录
-  platform: '终端类型', device_id: '终端编号', online: '当时在线', locked_until: '锁定到',
+  platform: '终端类型', device_id: '终端编号', by_device_id: '收到指令的终端', online: '当时在线', locked_until: '锁定到',
   // 设置
   ip_allowlist: '允许登录的 IP 段', device_limits: '终端数上限', windows: 'Windows 客户端', web: '浏览器', mobile: '手机', on_exceed: '超出上限时', password: '密码策略',
   min_length: '最短长度', rules: '其他规则', min_char_classes: '至少几类字符', lock_threshold: '输错几次锁定', lock_duration: '锁定时长（秒）', force_change_after_reset: '首次登录须改密码',

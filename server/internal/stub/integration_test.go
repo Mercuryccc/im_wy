@@ -168,16 +168,22 @@ func TestIntegrationAdminWipeOffline(t *testing.T) {
 	req.Device.ID = l.DeviceID
 	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/login", "", "", req), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 	later := login(t, srv, "IT0002", protocol.PlatformWindows) // 同一台电脑后来换了人用，登录和刷新时报上存着的别的设备 ID
-	req.Device.ID, req.Device.OtherIDs = later.DeviceID, []string{"dv_x", l.DeviceID}
+	third := login(t, srv, "IT0012", protocol.PlatformWindows) // 他的设备 ID 也存在这台电脑上：不知道是不是真的，登录留着
+	req.Device.ID, req.Device.OtherIDs = later.DeviceID, []string{"dv_x", l.DeviceID, third.DeviceID}
 	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/login", "", "", req), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 	if code := call(t, srv, http.MethodGet, "/api/v1/auth/me", later.AccessToken, "", nil).status; code != http.StatusUnauthorized { // 数据要清空，登录一起失效
 		t.Errorf("登录被拒以后 /me = %d", code)
 	}
 	later = login(t, srv, "IT0002", protocol.PlatformWindows)
+	conn := authed(t, srv, later)
 	apiErr(t, call(t, srv, http.MethodPost, "/api/v1/auth/refresh", "", "", protocol.AuthRefreshRequest{RefreshToken: later.RefreshToken, DeviceID: later.DeviceID, OtherDeviceIDs: req.Device.OtherIDs}),
 		http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 	if code := call(t, srv, http.MethodGet, "/api/v1/auth/me", later.AccessToken, "", nil).status; code != http.StatusUnauthorized { // 数据要清空，登录一起失效
 		t.Errorf("被拒以后 /me = %d", code)
+	}
+	conn.expectClose(protocol.WSCloseUnauthenticated)
+	if code := call(t, srv, http.MethodGet, "/api/v1/auth/me", third.AccessToken, "", nil).status; code != http.StatusOK {
+		t.Errorf("第三个人 /me = %d", code)
 	}
 	adminLocked(s, func() {
 		if w := s.adminDB().wiped[l.DeviceID]; w.status != protocol.AdminWipePending {

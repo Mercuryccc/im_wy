@@ -61,14 +61,14 @@ const REFRESH_AHEAD_SEC = 300
 const REFRESH_RETRY_SEC = 30
 /** device_wiped、device_wipe 没带文案时的提示（auth.md 草拟）。 */
 const WIPED_TEXT = '本设备的数据已被管理员清除，请重新登录'
-/** 远程擦除时本机数据没有删干净（文件被别的程序占着、磁盘满）：记下 WIPE_PENDING_KEY，重新打开程序时接着删。 */
-const WIPE_FAILED_TEXT = '本机数据没有清干净，请重启程序，会接着清除'
+/** 远程擦除时本机数据没有删干净（文件被别的程序占着、磁盘满）：见 WIPE_PENDING_KEY。只点关闭是藏到托盘，不算重新打开。 */
+const WIPE_FAILED_TEXT = '本机数据没有清干净。请再登录一次，或者右键右下角的托盘图标、点“退出”后重新打开程序，会接着清除'
 /** 退出时等服务端吊销的最长时间。 */
 const REVOKE_TIMEOUT_MS = 5_000
 const DEVICE_ID_KEY = 'im.device_id'
 /** 桌面端：本机登录过的账号各自的设备 ID（KnownDevice[]），最近登录的在前。 */
 const KNOWN_DEVICES_KEY = 'im.devices'
-/** 桌面端：远程擦除还没删干净的记号。 */
+/** 桌面端：远程擦除开始了、还没删干净的记号。再登录或重新打开程序时，先接着删。 */
 const WIPE_PENDING_KEY = 'im.wipe_pending'
 /** 同一浏览器的标签页之间传新换到的访问令牌。 */
 const TABS_CHANNEL = 'im-session'
@@ -385,10 +385,14 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   /**
    * 删除本机的本地数据，删干净了再删设备 ID（已作废，下次登录由服务端发新的）；返回有没有删干净。
-   * 没删干净时设备 ID 留着，再登录还会收到 device_wiped，再删一次；桌面端另留记号，重新打开程序时不用连服务端就接着删。
+   * 没删干净时设备 ID 留着，再登录还会收到 device_wiped，再删一次；桌面端另留记号，不靠服务端也会接着删。
    */
   async function eraseLocal(): Promise<boolean> {
     transport.stop()
+    const mark = async () => {
+      if (runtime.kind === 'tauri') await runtime.store.set(WIPE_PENDING_KEY, true).catch(() => undefined)
+    }
+    await mark() // 先记下：删到一半程序被关掉，断着网重新打开也不能凭缓存进去
     try {
       await options.onWipe?.()
       const wiped = deviceId
@@ -403,7 +407,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       return true
     } catch (e) {
       console.error('远程擦除时删除本地数据失败', e)
-      if (runtime.kind === 'tauri') await runtime.store.set(WIPE_PENDING_KEY, true).catch(() => undefined)
+      await mark() // 磁盘满时开头那次写不进去，删掉一些以后再写一次
       return false
     }
   }
@@ -813,6 +817,9 @@ export function createClient(options: CreateClientOptions): ImClient {
       const platform = DEVICE_PLATFORM[runtime.kind]
       if (logoutPending()) await revokeSession() // 上次退出还没吊销：先补上，免得之后把这次登录的 Cookie 清掉
       await deviceNameReady
+      if (wiping) await wiping
+      // 上次没删干净的先删完：登录进去以后再删，删掉的就是新数据了
+      if (runtime.kind === 'tauri' && (await runtime.store.get(WIPE_PENDING_KEY)) && !(await eraseLocal())) throw new ApiError(403, 'device_wiped', WIPE_FAILED_TEXT, {})
       let res!: AuthLoginResponse
       try {
         await withLock(async () => {
