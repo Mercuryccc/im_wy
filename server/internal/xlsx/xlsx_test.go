@@ -94,8 +94,14 @@ func TestReadExcelFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := fmt.Sprintf("%q", rows)
-	want := `[{'\x01' ["张伟" "" "信息技术部"] [] []} {'\x05' ["13800000100" "2026-12-01" "2026-12-01" "3.5" "2026-12-01"] ['\x03'] ['\x01' '\x02' '\x04']} {'\x06' ["张伟x" "1" "" "0.5"] [] []}]`
+	got := ""
+	for _, r := range rows {
+		got += fmt.Sprintf("%d %q %v %v\n", r.N, r.Cells, r.Odd, r.Dates)
+	}
+	want := `1 ["张伟" "" "信息技术部"] [] []
+5 ["13800000100" "2026-12-01" "2026-12-01" "3.5" "2026-12-01"] [3] [1 2 4]
+6 ["张伟x" "1" "" "0.5"] [] []
+`
 	if got != want {
 		t.Errorf("Rows =\n%s，应为\n%s", got, want)
 	}

@@ -118,6 +118,7 @@
 ### 请求与响应
 
 - 请求体要在 30 秒内发完，上传分块、头像、后台导入和开放接口上传文件是 5 分钟；到时间没有发完的，连接直接断开。
+- 一次请求的请求头最多 500 个，超过返回 431。HTTP/2 上几个响应轮流发，不按客户端标的优先级（`priority` 请求头、`PRIORITY_UPDATE`）。
 - JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 没有这个限制。
 - 请求体和响应体都是 JSON，UTF-8 编码，请求头 `Content-Type: application/json`。例外：文件分块上传的请求体是二进制，下载、缩略图、预览内容的响应体是文件内容，见 [http/files.md](http/files.md)；OIDC、CAS 按各自标准，见 [sso.md](sso.md)。
 - 字段名和查询参数用小写加下划线（snake_case），例如 `conv_id`、`created_at`。
@@ -546,6 +547,7 @@
 | 即时通讯 · 转发、历史，实时通信 · 同步，AI 助手 | messages.md、ws.md、http/convs.md、http/ai.md、stub.md | 字段不变。会话的 `last_msg` 只带摘要（文字前 200 字，聊天记录、卡片、链接只有标题，没有引用），不能当作消息存下来。合并成的一条超过 256 KB、逐条转发合计超过 1 MB 时返回 `invalid_request`，`fields.msg_ids` 为 `too_large`。按 ID 取消息也按约 1 MB 截断，`has_more` 可能为 true，要用剩下的 ID 接着取。历史消息每人每分钟 600 次，超出返回 `rate_limited`。AI 一次最多生成 30000 字 |
 | 全部接口 | README.md | 接口不变。JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 不受影响 |
 | 全部接口、文件 · 下载 | http/files.md | 接口不变。HTTP/2 连接上有内容要发、对方超过 1 分钟一个字节都不收时断开整条连接，下载按 `Range` 续传 |
+| 全部接口 | README.md | 服务端换到 Go 1.27.5。请求头最多 500 个，超过返回 431（以前只限总大小）；带冒号又没有加方括号的主机名（例如 `http://::1/`、`http://a:1:2/`）不再当成合法地址。其余不变，HTTP/2 上的响应仍然轮流发 |
 | 公告与文件库 · 文件库，即时通讯 · 群管理，运行监控 | http/spaces.md、http/convs.md、http/monitor.md | 字段不变。文件库的写接口、改群的接口每人同时最多 6 个，超过返回 429 `rate_limited`。`/readyz` 查 MySQL 用单独的一条连接 |
 | 即时通讯 · 转发、建群、会话对象 | http/convs.md、ws.md、offline.md | 字段不变。转发的内容合计每人每分钟 10 MB、逐条转发的文件和图片每人每分钟 300 个（最多攒到 900 个；发到几个会话就算几份；`msg.send`、`sync.offline` 用已经发过的文件也算在里面）、建群每人每分钟 20 次，超过返回 `rate_limited`；选中的聊天记录明显放不下时不取内容就返回 `too_large`；改群公告以后，会话的 `last_msg` 不再带公告全文 |
 | 搜索 · 消息搜索 | http/search.md | 字段不变。会话内搜索退回 MySQL 时：每人同时 1 次、合计 4 次，等 2 秒轮不到返回 `rate_limited`；5 秒没扫完返回 `search_too_broad`。退回 MySQL 时的游标在搜索服务恢复以后返回 `invalid_request`，要从首页重新搜 |
