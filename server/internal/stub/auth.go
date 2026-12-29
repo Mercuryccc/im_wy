@@ -194,7 +194,13 @@ func (s *Server) login(req protocol.AuthLoginRequest, ip string) (*protocol.Auth
 		return nil, fail(http.StatusUnauthorized, protocol.CodeAuthWrongPassword, "工号或密码错误", nil)
 	}
 	// 带着已被远程擦除的设备 ID 登录，停用的账号也一样
-	if e := s.adminRefuseWiped(u.id, append([]string{req.Device.ID}, req.Device.OtherIDs...)); e != nil {
+	ids := append([]string{req.Device.ID}, req.Device.OtherIDs...)
+	if e := s.adminRefuseWiped(u.id, ids); e != nil {
+		for _, id := range ids { // 他自己在那台机器上的登录一起失效
+			if sess := s.sessions[id]; sess != nil && sess.userID == u.id && !sess.revoked {
+				s.revoke(sess)
+			}
+		}
 		return nil, e
 	}
 	if u.disabled { // 先校验密码再提示停用，不向不知道密码的人透露账号状态
@@ -315,7 +321,9 @@ func (s *Server) refreshTokens(req protocol.AuthRefreshRequest, web bool) (*prot
 	if req.RefreshToken == "" || sess == nil || now.After(sess.refreshExp) || (!web && req.DeviceID != sess.deviceID) {
 		return nil, unauthorized()
 	}
-	if e := s.adminRefuseWiped(sess.userID, req.OtherDeviceIDs); e != nil { // 本机存着的别的账号的
+	if e := s.adminRefuseWiped(sess.userID, req.OtherDeviceIDs); e != nil { // 本机存着的别的账号的；清完令牌就没了，本机的登录一起失效
+		s.revoke(sess)
+		s.closeConn(sess.deviceID, protocol.WSCloseUnauthenticated, "device wiped")
 		return nil, e
 	}
 	// 旧的访问令牌和刷新令牌一起作废，旧刷新令牌记下来做盗用检测。

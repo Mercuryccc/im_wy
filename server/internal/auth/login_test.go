@@ -3,8 +3,10 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -264,7 +266,8 @@ func TestWipedDevice(t *testing.T) {
 		if at, ok := e.seed.wipeDelivered(t, res.DeviceID); ok {
 			t.Errorf("别人登录算成送达了：%s", at)
 		}
-		if len(audit.got) != 1 || audit.got[0].Action != "auth.login_failed" || audit.got[0].Detail["device_id"] != res.DeviceID {
+		if len(audit.got) != 2 || audit.got[0].Action != "auth.login_failed" || audit.got[0].Detail["device_id"] != res.DeviceID || audit.got[1].Action != "auth.device_wiped" ||
+			audit.got[1].Summary != "周敏登录着的电脑收到了对李娜的终端下达的清除指令" {
 			t.Errorf("日志 = %+v", audit.got)
 		}
 		sent := e.clock.Now()
@@ -376,6 +379,83 @@ func TestWipedOtherDevice(t *testing.T) {
 			}
 		}
 		wantStatus(t, login("IT0003", "", many[1:]...), http.StatusOK)
+	})
+}
+
+// 本机要因为别的账号清空数据时，正在用的人的登录一起失效，日志记在被清除的人名下。
+func TestWipedOtherDeviceEndsSession(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		a := e.user("IT0002", "李娜")
+		b := e.user("IT0003", "周敏")
+		c := e.user("IT0004", "王芳")
+		e.settings.OnExceed = protocol.AuthOnExceedReject // 登录留着的话，清空以后就登录不了
+		first := e.login("IT0002", "windows", "")
+		now := e.login("IT0003", "windows", "")
+		phone := e.login("IT0003", "android", "")
+		audit := &recAuditor{}
+		e.svc.audit = audit
+		refresh := func(token, id string, others ...string) *httptest.ResponseRecorder {
+			return e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: token, DeviceID: id, OtherDeviceIDs: others})
+		}
+		login := func(no, id string, others ...string) *httptest.ResponseRecorder {
+			return e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: no, Password: testPassword,
+				Device: protocol.AuthLoginDevice{Platform: "windows", ID: id, OtherIDs: others}})
+		}
+		logs := func(want ...string) { // “动作 操作人 对象 终端”
+			t.Helper()
+			got := []string{}
+			for _, x := range audit.got {
+				got = append(got, fmt.Sprintf("%s %d %s %v", x.Action, x.ActorID, x.Target, x.Detail["device_id"]))
+			}
+			if audit.got = nil; !slices.Equal(got, want) {
+				t.Errorf("日志 = %q，应为 %q", got, want)
+			}
+		}
+		wiped := func(by, of int64, id string) string {
+			return fmt.Sprintf("auth.device_wiped %d user:%d %s", by, of, id)
+		}
+		e.seed.setWipe(t, first.DeviceID)
+
+		wantErr(t, refresh(now.RefreshToken, now.DeviceID, first.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if e.me(now.AccessToken) != http.StatusUnauthorized || e.me(phone.AccessToken) != http.StatusOK {
+			t.Error("应只有这台电脑上的登录失效")
+		}
+		if n := e.notes.closes; len(n) != 1 || n[0] != (closeRec{now.DeviceID, protocol.WSCloseUnauthenticated}) {
+			t.Errorf("断开的连接 = %+v", n)
+		}
+		logs(wiped(b, a, first.DeviceID))
+		wantErr(t, refresh(now.RefreshToken, now.DeviceID, first.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped) // 没清干净，再来一次
+		logs(wiped(b, a, first.DeviceID))
+
+		now = e.login("IT0003", "windows", "")
+		audit.got = nil
+		wantErr(t, login("IT0003", now.DeviceID, first.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if e.me(now.AccessToken) != http.StatusUnauthorized || e.me(phone.AccessToken) != http.StatusOK {
+			t.Error("登录被拒后，应只有这台电脑上的登录失效")
+		}
+		logs(fmt.Sprintf("auth.login_failed %d user:%d %s", b, b, first.DeviceID), wiped(b, a, first.DeviceID))
+
+		// 已换发过的刷新令牌照样算重复使用，整个会话吊销。
+		now = e.login("IT0003", "windows", "")
+		r := decode[protocol.AuthRefreshResponse](t, refresh(now.RefreshToken, now.DeviceID))
+		audit.got = nil
+		wantErr(t, refresh(now.RefreshToken, now.DeviceID, first.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if e.me(r.AccessToken) != http.StatusUnauthorized {
+			t.Error("旧令牌再次出现，会话应吊销")
+		}
+		logs(fmt.Sprintf("auth.refresh_reused %d user:%d %s", b, b, now.DeviceID), wiped(b, a, first.DeviceID))
+
+		// 两个账号的都下达了：别人的排在前面，自己的照样记成送达；别人的各写一条。
+		e.seed.setWipe(t, now.DeviceID)
+		if err := wantErr(t, login("IT0004", "", first.DeviceID, now.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped); err.Details["device_id"] != first.DeviceID {
+			t.Errorf("details = %v", err.Details)
+		}
+		logs(fmt.Sprintf("auth.login_failed %d user:%d %s", c, c, first.DeviceID), wiped(c, a, first.DeviceID), wiped(c, b, now.DeviceID))
+		wantErr(t, login("IT0003", "", first.DeviceID, now.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		_, own := e.seed.wipeDelivered(t, now.DeviceID)
+		if _, other := e.seed.wipeDelivered(t, first.DeviceID); !own || other {
+			t.Errorf("送达：自己的 %v，别人的 %v", own, other)
+		}
 	})
 }
 
