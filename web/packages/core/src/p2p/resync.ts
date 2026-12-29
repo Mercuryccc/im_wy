@@ -81,6 +81,10 @@ function limitedLast(todo: StoredMessage[], limited: Map<number, number>): Store
   return [...todo.filter((m) => !late.has(keyOf(m))), ...todo.filter((m) => late.has(keyOf(m)))]
 }
 
+/** 编号被占用；说已经有了、却在别的会话里的也是，不是同一条。 */
+const idTaken = (m: StoredMessage, r: OfflineSyncResult): boolean =>
+  r.reason === OfflineRejectIDConflict || (r.result !== OfflineResultRejected && r.conv_id !== undefined && r.conv_id !== m.conv_id)
+
 /** 这一次补传不再继续（断线、退出登录、服务端不收）。 */
 class Stopped extends Error {}
 
@@ -252,7 +256,14 @@ export class Resync {
         this.step()
       }
       for (const id of new Set(settled.filter(([, r]) => r.result !== OfflineResultRejected).map(([m]) => m.conv_id))) await this.pull(round, id)
-      for (const [m, r] of settled) await this.settle(m, r, files.get(keyOf(m)))
+      // 编号被占用的按会话一次处理，不用每条都读一遍整个会话
+      const taken = new Map<number, StoredMessage[]>()
+      for (const [m, r] of settled) if (idTaken(m, r)) taken.set(m.conv_id, [...(taken.get(m.conv_id) ?? []), m])
+      for (const [convId, list] of taken) {
+        await sync.idTaken(convId, list.map((m) => m.id))
+        for (const m of list) this.opts.onRejected?.(m)
+      }
+      for (const [m, r] of settled) if (!idTaken(m, r)) await this.settle(m, r, files.get(keyOf(m)))
       await this.reportRead()
     }
   }
@@ -330,12 +341,7 @@ export class Resync {
       const c = content as { file?: { id: number } }
       return r.file_attached && fileId && c?.file ? { ...c, file: { ...c.file, id: fileId } } : content
     }
-    // 不是同一条：编号被别的会话的消息占着
-    const elsewhere = r.result !== OfflineResultRejected && r.conv_id !== undefined && r.conv_id !== msg.conv_id
-    if (elsewhere || r.reason === OfflineRejectIDConflict) {
-      await sync.idTaken(msg.conv_id, msg.id)
-      this.opts.onRejected?.(msg)
-    } else if (r.result !== OfflineResultRejected) {
+    if (r.result !== OfflineResultRejected) {
       // 补拉时一般已经换成服务端的内容。没拉到的（序号在本机最近一页之前）只标已存档，不写序号：
       // 往前翻从本机最小的序号取，单独写上一个小的，它到最近一页之间的就永远取不回来。翻到那一页时由历史带上
       await sync.patchMessage(msg.conv_id, msg.id, (m) =>
