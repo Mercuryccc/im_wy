@@ -1309,11 +1309,12 @@ export class SyncEngine {
         const unsent = local?.last_msg as StoredMessage | undefined
         next.last_msg = unsent && unsent.seq === undefined ? unsent : undefined
       }
-      // 最后一条按时间算：没补传的直连消息服务端不知道，比服务端给的晚就仍用它
+      // 最后一条按时间算：没补传的直连消息、正在发和没发出去的服务端不知道，比服务端给的晚就仍用它
       const last = local && lastMessageOf(local)
-      if (last && (local.last_msg as StoredMessage).p2p?.state === 'pending') {
+      const own = local?.last_msg as StoredMessage | undefined
+      if (last && (own?.p2p?.state === 'pending' || (own?.local && own.seq === undefined))) {
         const remote = lastMessageOf(next)
-        if (!remote || compareMessageOrder(remote, last) < 0) next.last_msg = local.last_msg
+        if (!remote || (remote.id !== last.id && compareMessageOrder(remote, last) < 0)) next.last_msg = own
       }
       const readSeq = (await this.store.getReadSeq(conv.id)) ?? 0
       if (local && (readSeq > (conv.read_seq ?? 0) || conv.max_seq < (this.countedTo.get(conv.id) ?? 0))) {
@@ -1583,13 +1584,14 @@ export class SyncEngine {
     }
     await this.store.putMessage(msg)
     // 会话列表立刻显示“我：…”，不等服务端确认
-    const existing = await this.store.getConversation(convId)
-    if (existing) {
+    await this.exclusive(async () => {
+      const existing = await this.store.getConversation(convId)
+      if (!existing) return
       this.countedFrom(existing)
       this.profiledFrom(existing)
       await this.store.putConversation({ id: convId, last_msg: msg })
       this.events.emit('conversations', undefined)
-    }
+    })
     this.events.emit('messages', convId)
     const item: OutgoingMessage = { msgId: id, convId, kind, content, hlc, ...(ask && { ask }) }
     if (this.direct?.active() && (await this.direct.send(item))) return id
@@ -1628,6 +1630,17 @@ export class SyncEngine {
       await this.store.putMessage(next)
       if (msg.p2p?.unread && !next.p2p?.unread) await this.takeLocalUnread(convId, 1)
       this.events.emit('messages', convId)
+      // 会话的最后一条就是它：发送中、发送失败跟着变，会话列表要显示
+      const conv = await this.store.getConversation(convId)
+      const last = conv?.last_msg as StoredMessage | undefined
+      if (last?.id === msgId) {
+        if (last.local?.status === next.local?.status) return
+        await this.store.putConversation({ id: convId, last_msg: { ...last, local: next.local } })
+      } else if (conv && next.local?.status === 'failed' && next.seq === undefined && (!last || compareMessageOrder(last, next) < 0)) {
+        // 等着发的时候最后一条换成了服务端给的：没发出去的比它晚，换回来
+        await this.store.putConversation({ id: convId, last_msg: next })
+      } else return
+      this.events.emit('conversations', undefined)
     })
   }
 
@@ -1721,8 +1734,7 @@ export class SyncEngine {
       const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc, ...(asking && { ask: asking }) }
       if (this.direct?.active() && (await this.direct.send(item))) return
       this.outbox.unshift({ ...item, firstAt: 0, nextAt: this.wallNow(), attempts: 0 })
-      await this.store.putMessage({ ...msg, local: { status: 'sending', ...(item.ask && { ask: item.ask }) } })
-      this.events.emit('messages', convId)
+      await this.patchMessage(convId, msgId, (m) => ({ ...m, local: { status: 'sending', ...(item.ask && { ask: item.ask }) } }))
       this.flushOutbox()
     })()
   }
@@ -1818,8 +1830,16 @@ export class SyncEngine {
           await this.exclusive(async () => {
             const now = await this.store.getConversation(item.convId)
             const sent = await this.store.getMessage(item.convId, item.msgId)
-            if (!now || !sent || res.seq <= now.max_seq) return
+            if (!now || !sent) return
             const last = lastMessageOf(now) // 后面还排着自己发的：仍显示最晚的那条
+            if (res.seq <= now.max_seq) {
+              // 重发得到的是以前的序号，后面可能已经有别人的：列表上还是没发出去的那一份，先换掉，再取真正的最后一条
+              if (last?.id !== sent.id || (now.last_msg as StoredMessage).seq !== undefined) return
+              await this.store.putConversation({ id: item.convId, last_msg: sent })
+              this.events.emit('conversations', undefined)
+              void this.refetchConversation(item.convId) // 自己会排队，这里不能等
+              return
+            }
             const newer = !last || last.id === sent.id || compareMessageOrder(last, sent) < 0
             await this.store.putConversation({ id: item.convId, max_seq: res.seq, ...(newer ? { last_msg: sent } : {}) })
             this.events.emit('conversations', undefined)

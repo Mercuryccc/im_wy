@@ -22,7 +22,7 @@ import (
 const (
 	ticketKind   = "cas_ticket"
 	ticketPrefix = "ST-"
-	ticketMax    = 100 // 一个会话里每个系统最多记几张票据：接入系统出错来回跳转时不会越积越多
+	ticketMax    = 20 // 一个会话里每个系统最多记几张票据：接入系统出错来回跳转时不会越积越多
 	casNS        = "http://www.yale.edu/tp/cas"
 )
 

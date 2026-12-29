@@ -1110,15 +1110,20 @@ function openTransferConv(id: number): void {
 /* 拖放提示：盖住整个聊天区 */
 .drop {
   position: absolute;
-  inset: 8px;
+  inset: 0;
   z-index: 30;
-  border: 2px dashed var(--bl-ln);
-  border-radius: var(--r-card);
   background: color-mix(in srgb, var(--sheet) 88%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
+}
+.drop::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border: 2px dashed var(--bl-ln);
+  border-radius: var(--r-card);
 }
 .dropb {
   display: flex;

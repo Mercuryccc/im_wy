@@ -22,6 +22,7 @@ const (
 	historyMax     = 200     // 历史每页最多 200 条
 	historyIDsMax  = 50      // 按 ID 取最多 50 个
 	pageBytes      = 1 << 20 // 一页编码后最多约 1 MB，超过的留到下一页；单独一条再大也返回
+	pageBatch      = 50      // 从库里一次取这么多条，够 pageBytes 就不再取
 )
 
 // 对账和补齐的限频，同一账号的全部终端合计。正常的客户端一次补一个会话的一页，到不了；
@@ -29,6 +30,7 @@ const (
 var (
 	limitSyncMsgs  = kv.Limit{Count: 2000, Per: time.Minute}
 	limitSyncConvs = kv.Limit{Count: 120, Per: time.Minute}
+	limitHistory   = kv.Limit{Count: 600, Per: time.Minute} // 翻历史和按 ID 取，两种合计
 )
 
 // fitPage 返回 n 条里从头数起编码后合计不超过 pageBytes 的条数，至少 1 条；at 取第 i 条。
@@ -44,6 +46,27 @@ func fitPage(n int, at func(i int) protocol.Message) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// readPage 分批取最多 n 条，内容合计够 pageBytes 就停；more 表示后面还有。next 取 last（第一批是 nil）之后的最多 n 条。
+func readPage(n int, next func(last *Message, n int) ([]Message, error)) (out []Message, more bool, err error) {
+	var last *Message
+	for size := 0; len(out) <= n && size < pageBytes; { // 多取一条，看后面还有没有
+		want := min(pageBatch, n+1-len(out))
+		batch, err := next(last, want)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, batch...)
+		if len(batch) < want {
+			return out, false, nil
+		}
+		for _, m := range batch {
+			size += len(m.Content)
+		}
+		last = &out[len(out)-1]
+	}
+	return out[:len(out)-1], true, nil
 }
 
 func (s *Service) handleSyncMsgs(ctx context.Context, c *gateway.Conn, d json.RawMessage) (any, error) {
@@ -96,13 +119,15 @@ func (s *Service) SyncMsgs(ctx context.Context, userID int64, req protocol.SyncM
 	if n == 0 {
 		n = syncPageMax
 	}
-	msgs, err := s.store.MessagesAfter(ctx, conv.ID, max(req.AfterSeq, me.JoinedSeq), visibleMax(conv, me), n+1)
+	after := max(req.AfterSeq, me.JoinedSeq)
+	msgs, more, err := readPage(n, func(last *Message, n int) ([]Message, error) {
+		if last != nil {
+			after = last.Seq
+		}
+		return s.store.MessagesAfter(ctx, conv.ID, after, visibleMax(conv, me), n)
+	})
 	if err != nil {
 		return nil, err
-	}
-	more := len(msgs) > n
-	if more {
-		msgs = msgs[:n]
 	}
 	views, err := s.store.Views(ctx, msgs...)
 	if err != nil {
@@ -125,14 +150,18 @@ func (s *Service) History(ctx context.Context, userID, convID, before int64, lim
 	if before == 0 || before > upper {
 		before = upper
 	}
-	msgs, err := s.store.MessagesBefore(ctx, conv.ID, me.JoinedSeq, before, limit+1)
+	msgs, more, err := readPage(limit, func(last *Message, n int) ([]Message, error) { // 从最新的取起
+		if last != nil {
+			before = last.Seq
+		}
+		batch, err := s.store.MessagesBefore(ctx, conv.ID, me.JoinedSeq, before, n)
+		slices.Reverse(batch)
+		return batch, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	more := len(msgs) > limit
-	if more {
-		msgs = msgs[1:] // 多取的一条是最早的
-	}
+	slices.Reverse(msgs)
 	views, err := s.store.Views(ctx, msgs...)
 	if err != nil {
 		return nil, err
@@ -142,7 +171,7 @@ func (s *Service) History(ctx context.Context, userID, convID, before int64, lim
 	return &protocol.ConvHistoryResponse{Items: views[n-fit:], HasMore: more || fit < n}, err
 }
 
-// MessagesByID 按 ID 取本会话里本人能看到的消息，按序号升序；不在本会话或看不到的略过。
+// MessagesByID 按 ID 取本会话里本人能看到的消息，按序号升序，最多约 pageBytes 字节，没给全时 has_more 为 true；不在本会话或看不到的略过。
 func (s *Service) MessagesByID(ctx context.Context, userID, convID int64, ids []MsgID) (*protocol.ConvHistoryResponse, error) {
 	_, me, err := s.membership(ctx, convID, userID)
 	if err != nil {
@@ -154,5 +183,9 @@ func (s *Service) MessagesByID(ctx context.Context, userID, convID int64, ids []
 	}
 	msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !visible(me, m.Seq) })
 	views, err := s.store.Views(ctx, msgs...)
-	return &protocol.ConvHistoryResponse{Items: views, HasMore: false}, err
+	if err != nil {
+		return nil, err
+	}
+	fit, err := fitPage(len(views), func(i int) protocol.Message { return views[i] })
+	return &protocol.ConvHistoryResponse{Items: views[:fit], HasMore: fit < len(views)}, err
 }

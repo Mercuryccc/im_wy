@@ -90,7 +90,7 @@ func render(text []rune, spans [][2]int, from, to int) string {
 	return b.String()
 }
 
-// snippet 按字面在 s 里找 q，返回围绕第一处命中、最长 snippetLen 字的片段；没找到时取开头一段。
+// snippet 按字面在 s 里找 q，返回围绕第一处命中、最长 snippetLen 字的片段，前后截掉了的加“…”；没找到时取开头一段。
 func snippet(s, q string) string {
 	text := []rune(clean(s))
 	spans := literalSpans(text, q)
@@ -98,5 +98,17 @@ func snippet(s, q string) string {
 	if len(spans) > 0 && len(text) > snippetLen {
 		from = min(max(0, spans[0][0]-snippetLead), len(text)-snippetLen)
 	}
-	return render(text, spans, from, min(len(text), from+snippetLen))
+	to := min(len(text), from+snippetLen)
+	return ellipsis(render(text, spans, from, to), from > 0, to < len(text))
+}
+
+// ellipsis 在截掉了的一头加“…”。
+func ellipsis(s string, before, after bool) string {
+	if before {
+		s = "…" + s
+	}
+	if after {
+		s += "…"
+	}
+	return s
 }

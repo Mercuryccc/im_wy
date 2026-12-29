@@ -143,6 +143,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err := mysql.CheckMigrated(ctx, db); err != nil {
 			return err
 		}
+		probe, err := mysql.OpenProbe(ctx, cfg.MySQLDSN)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = probe.Close() }()
 		warnIfAuditWritable(ctx, db)
 		warnIfNoAdmin(ctx, db)
 		kvc, mqc, err := openQueues(cfg, "im-server")
@@ -153,7 +158,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		ready := health.New(
 			health.Check{Name: health.MySQL, Required: true, Probe: func(ctx context.Context) error {
 				var one int
-				return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
+				return probe.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 			}},
 			health.Check{Name: health.Redis, Required: true, Probe: kvc.Ping},
 			health.Check{Name: health.RabbitMQ, Required: true, Probe: mqc.Ping},
@@ -215,9 +220,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 			Attempts: kvc.Attempts(), Auditor: auditLog})
 		login.Sessions = authSvc
 		go authSvc.WatchRevoked(ctx)
-		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params}
+		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params, Limiter: kvc.Limiter()}
 		if index != nil {
-			spaceCfg.OnChange = search.EntriesChanged
+			spaceCfg.OnChange, spaceCfg.OnMoveDir = search.EntriesChanged, search.DirMoved
 		}
 		spaceSvc := space.New(spaceCfg)
 		fileSvc.SetSpaces(spaceSvc)
@@ -252,6 +257,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		auditH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		imH.SetLimiter(rl)
 		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string) {
 			p := auth.CurrentPrincipal(c)
 			return p.UserID, p.DeviceID
@@ -274,6 +280,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)
 		spaceH := space.NewHandler(spaceSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		spaceH.SetLimiter(rl)
 		noticeH := notice.NewHandler(noticeSvc, authH.RequireLogin(false),
 			func(c *gin.Context) (int64, string) {
 				p := auth.CurrentPrincipal(c)
@@ -576,7 +583,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	orgCache := org.NewCache(org.NewMySQLStore(db))
 	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params, Auditor: auditLog}
 	if cfg.ESURL != "" {
-		spaceCfg.OnChange = search.EntriesChanged
+		spaceCfg.OnChange, spaceCfg.OnMoveDir = search.EntriesChanged, search.DirMoved
 	}
 	spaceSvc := space.New(spaceCfg)
 	var indexer *search.Indexer

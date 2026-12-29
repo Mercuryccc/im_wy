@@ -216,13 +216,14 @@ export const meProfile = computed(() => {
 })
 
 /** 一行会话的展示数据。 */
-export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean; icon?: string } {
+export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean; failed: boolean; icon?: string } {
   const conv = entry.conv
   return {
     title: entry.kind === 'ai' ? 'AI 助手' : conversationTitle(conv),
     preview: conv.last_msg ? conversationPreview(conv, { meId: state.meId, nameOf }) : conv.id ? '' : '提问、写作、翻译',
     time: lastTime(conv),
     mention: entry.kind === 'conv' && (!!conv.mention_local || (conv.mention_seq ?? 0) > (conv.read_seq ?? 0)),
+    failed: (conv.last_msg as StoredMessage | undefined)?.local?.status === 'failed',
     icon: conv.type === 'app' && entry.kind === 'conv' ? appSender('app', conv.peer_app_id).icon : undefined,
   }
 }

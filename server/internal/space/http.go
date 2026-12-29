@@ -9,21 +9,31 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/file"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
-const maxBodyBytes = 64 << 10 // JSON 请求体上限
+const (
+	maxBodyBytes     = 64 << 10 // JSON 请求体上限
+	writeConcurrency = 6        // 每人同时进行的写请求：每个占一条数据库连接，同一空间的还要排队
+	writeHold        = time.Minute
+)
+
+// limitWrites 是每人的写请求。一次传很多小文件时每个文件都要登记一次，所以放得宽。
+var limitWrites = ratelimit.PerMinute("space.writes", 600)
 
 // Handler 是 /api/v1/spaces 的 HTTP 层（docs/api/http/spaces.md）：只做参数绑定和响应，业务在 Service。
 type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
 	userID       func(*gin.Context) int64
+	rl           *ratelimit.Limiter
 	log          *slog.Logger
 }
 
@@ -32,34 +42,39 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Con
 	return &Handler{svc: svc, requireLogin: requireLogin, userID: userID, log: svc.log}
 }
 
+// SetLimiter 接上按 Redis 计数的并发限制；不设时不限制。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/spaces", h.requireLogin)
+	user := func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }
+	w := g.Group("", h.rl.ConcurrentBy("space.write", writeConcurrency, writeHold, user), h.rl.By(limitWrites, user))
 	g.GET("", h.do(h.list))
-	g.POST("", h.do(h.open))
+	w.POST("", h.do(h.open))
 	g.GET("/recent", h.do(h.recent))
 	g.GET("/shared-with-me", h.do(h.sharedWithMe))
 	g.GET("/quotas", h.do(h.quotas))
 	g.GET("/:space_id", h.do(h.get))
-	g.DELETE("/:space_id", h.do(h.deleteSpace))
-	g.PUT("/:space_id/quota", h.do(h.setQuota))
+	w.DELETE("/:space_id", h.do(h.deleteSpace))
+	w.PUT("/:space_id/quota", h.do(h.setQuota))
 	g.GET("/:space_id/entries/:entry_id/shares", h.do(h.shares))
-	g.PUT("/:space_id/entries/:entry_id/shares", h.do(h.setShares))
+	w.PUT("/:space_id/entries/:entry_id/shares", h.do(h.setShares))
 	g.GET("/:space_id/entries", h.do(h.entries))
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
-	g.POST("/:space_id/dirs", h.do(h.mkdir))
-	g.POST("/:space_id/files", h.do(h.addFile))
+	w.POST("/:space_id/dirs", h.do(h.mkdir))
+	w.POST("/:space_id/files", h.do(h.addFile))
 	g.GET("/:space_id/members", h.do(h.members))
-	g.PATCH("/:space_id/members/:user_id", h.do(h.setMember))
+	w.PATCH("/:space_id/members/:user_id", h.do(h.setMember))
 	g.GET("/:space_id/trash", h.do(h.trash))
-	g.DELETE("/:space_id/trash", h.do(h.emptyTrash))
-	g.POST("/:space_id/trash/:entry_id/restore", h.do(h.restore))
-	g.DELETE("/:space_id/trash/:entry_id", h.do(h.purge))
+	w.DELETE("/:space_id/trash", h.do(h.emptyTrash))
+	w.POST("/:space_id/trash/:entry_id/restore", h.do(h.restore))
+	w.DELETE("/:space_id/trash/:entry_id", h.do(h.purge))
 	g.GET("/:space_id/entries/:entry_id/versions", h.do(h.versions))
-	g.POST("/:space_id/entries/:entry_id/versions/:version/restore", h.do(h.restoreVersion))
-	g.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
-	g.DELETE("/:space_id/entries/:entry_id", h.do(h.remove))
-	g.POST("/:space_id/entries/:entry_id/move", h.do(h.move))
+	w.POST("/:space_id/entries/:entry_id/versions/:version/restore", h.do(h.restoreVersion))
+	w.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
+	w.DELETE("/:space_id/entries/:entry_id", h.do(h.remove))
+	w.POST("/:space_id/entries/:entry_id/move", h.do(h.move))
 }
 
 // do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
@@ -69,6 +84,9 @@ func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.Han
 		var e *file.Error
 		switch {
 		case errors.As(err, &e):
+			if v, ok := e.Body.Details["retry_after"].(int); ok {
+				c.Header("Retry-After", strconv.Itoa(v))
+			}
 			httpapi.WriteError(c, e.Status, e.Body)
 		case err != nil && httpapi.ClientGone(c, err): // 已经断开，不用再写响应
 		case err != nil:

@@ -362,7 +362,8 @@ type Querier interface {
 	// 最近一次重建知识库；imctl search reindex 也重建它。
 	LastKBRebuild(ctx context.Context) (LastKBRebuildRow, error)
 	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
-	LastMessages(ctx context.Context, userID int64) ([]Message, error)
+	// 会话列表只用来显示摘要，聊天记录只取标题：里面的各条可以有几百 KB。
+	LastMessages(ctx context.Context, userID int64) ([]LastMessagesRow, error)
 	// 退出、被移出、群解散：记下状态、left_seq 和这时的群名，只改还在会话中的。
 	LeaveMembers(ctx context.Context, arg LeaveMembersParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
@@ -649,6 +650,9 @@ type Querier interface {
 	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
 	// 比已有的旧的不写。updated_at、queued_at 要在 status 之前算，它们看的是原来的状态。
 	SaveIndexJob(ctx context.Context, arg SaveIndexJobParams) error
+	// 会话内搜索退回 MySQL 时逐条比对用的几列，序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
+	// 不取 content：聊天记录的可以有几百 KB，命中的再按 ID 取。
+	ScanMessages(ctx context.Context, arg ScanMessagesParams) ([]ScanMessagesRow, error)
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
 	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)
 	// 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。

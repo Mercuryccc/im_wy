@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,4 +162,51 @@ func TestMentionExpired(t *testing.T) {
 	}
 	e.exec(t, "UPDATE messages SET recalled_at = created_at")
 	mention("撤回的", 0, 4)
+}
+
+// 会话列表里最后一条消息只带摘要：很多会话的最后一条都是很长的内容时，响应也不大。
+func TestLastMsgIsBrief(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	long := strings.Repeat("长", 5000)
+	item := protocol.ChatRecordItem{SenderKind: "user", SenderName: "用户1", Kind: "text", Content: json.RawMessage(`{"text":"` + long + `"}`), SentAt: t0}
+	record := jsonString(protocol.ChatRecordContent{Title: "测试群的聊天记录", Items: slices.Repeat([]protocol.ChatRecordItem{item}, 16)})
+	quote := `"quote":{"msg_id":"` + testID(1).String() + `","text":"` + strings.Repeat("引", 100) + `"}`
+	file := `{"id":7,"name":"a.png","size":3}`
+	for _, c := range []struct{ kind, content, want string }{
+		{"chat_record", record, `{"title":"测试群的聊天记录"}`},
+		{"text", `{"text":"` + long + `","mentions":[1],` + quote + `}`, `{"text":"` + long[:600] + `"}`},
+		{"markdown", `{"title":"周报","text":"` + long + `"}`, `{"title":"周报","text":"` + long[:600] + `"}`},
+		{"link", `{"title":"通知","desc":"说明","url":"https://a.example/"}`, `{"title":"通知"}`},
+		{"card", `{"title":"告警","fields":[{"label":"主机","value":"a"}]}`, `{"title":"告警"}`},
+		{"image", `{"file":` + file + `,"width":1,"height":2,` + quote + `}`, `{"file":` + file + `,"width":1,"height":2}`},
+		{"system", `{"event":"group_dissolved"}`, `{"event":"group_dissolved"}`},
+	} {
+		g := newGroup(t, e.svc.store, 1, 2)
+		e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at, origin)
+			VALUES (?, 1, UUID_TO_BIN(UUID()), 'user', 2, ?, ?, ?, 1, ?, 'online')`, g, c.kind, c.content, long, t0)
+		e.exec(t, "UPDATE conversations SET max_seq = 1 WHERE id = ?", g)
+		norm := func(raw []byte) string { // JSON 列里键的顺序会变
+			var v any
+			_ = json.Unmarshal(raw, &v)
+			return jsonString(v)
+		}
+		one, err := e.svc.Conv(ctx, 1, g)
+		if err != nil || one.LastMsg == nil || norm(one.LastMsg.Content) != norm([]byte(c.want)) {
+			t.Errorf("%s = %.300s %v", c.kind, jsonString(one), err)
+		}
+	}
+	for range 200 {
+		g := newGroup(t, e.svc.store, 1, 2)
+		e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at, origin)
+			VALUES (?, 1, UUID_TO_BIN(UUID()), 'user', 2, 'chat_record', ?, '', 1, ?, 'online')`, g, record, t0)
+		e.exec(t, "UPDATE conversations SET max_seq = 1 WHERE id = ?", g)
+	}
+	r, err := e.svc.SyncConvs(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(jsonString(r)); len(r.Items) != 207 || n > pageBytes {
+		t.Errorf("%d 个会话，%d 字节", len(r.Items), n)
+	}
 }

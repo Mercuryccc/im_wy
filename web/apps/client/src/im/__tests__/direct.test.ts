@@ -141,6 +141,12 @@ describe('降级直连的界面接线', () => {
     expect([shown({}), shown({ mention_local: true }), shown({ mention_seq: 3 }), shown({ mention_seq: 2 })]).toEqual([false, true, true, false])
   })
 
+  it('会话列表：最后一条没发出去的标出来，发送中和发出的不标', () => {
+    const shown = (last_msg?: object) => session.convDisplay({ kind: 'conv', conv: { id: 8, type: 'group', max_seq: 2, last_msg } } as never).failed
+    const mine = { id: 'm', hlc: '1', kind: 'text', content: { text: '在吗' }, sender_kind: 'user', sender_id: 9 }
+    expect([shown(), shown(mine), shown({ ...mine, local: { status: 'sending' } }), shown({ ...mine, local: { status: 'failed' } })]).toEqual([false, false, false, true])
+  })
+
   it('会话列表的未读：服务端的数加上直连收到、还没有序号的', async () => {
     const unread = () => session.convEntries.value.find((e) => e.conv.id === 8)?.unread
     await session.engine.putConversation({ id: 8, type: 'group', name: '机房', max_seq: 2, status: 'active', unread: 1, unread_local: 2 })

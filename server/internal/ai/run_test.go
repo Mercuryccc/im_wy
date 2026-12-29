@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -210,6 +211,20 @@ func TestTooLong(t *testing.T) {
 	}), "")
 	if got := e.run(t.Context(), "", nil); got != "用big ai_unavailable 生成时间太长，已经中断，请重试" {
 		t.Errorf("一直在想 = %q", got)
+	}
+	// 写得太长的也一样，多出来的不要；写成消息以后不超过一条的大小上限。
+	e.svc.longest = time.Minute
+	for name, piece := range map[string]string{"一片一片": strings.Repeat("<", 999), "一片就超过": strings.Repeat("<", answerMax+9)} {
+		e.at(t, id, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+			for range answerMax/len(piece) + 1 {
+				send(w, `{"choices":[{"delta":{"content":"`+piece+`"}}]}`)
+			}
+			hang(w, r)
+		}), "")
+		said, got, _ := strings.Cut(strings.ReplaceAll(strings.TrimPrefix(e.run(t.Context(), "", nil), "用big "), "< <", "<<"), " ")
+		if b, _ := json.Marshal(protocol.MarkdownContent{Text: said}); len(said) != answerMax || len(b) > 200<<10 || got != "ai_unavailable 回答太长，已经中断，请分几次问" {
+			t.Errorf("%s = %d 字，编码后 %d，%s", name, len(said), len(b), got)
+		}
 	}
 	if h, _ := e.svc.pool.health(id); h.lastErr != "" {
 		t.Errorf("不该算提供方的失败：%+v", h)

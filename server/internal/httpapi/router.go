@@ -25,7 +25,7 @@ type HealthResponse struct {
 // register 是各模块挂路由的函数，按顺序调用；同一路径只能由一个模块注册。
 func NewRouter(register ...func(*gin.Engine)) *gin.Engine { return newRouter(bodyTimeout, register...) }
 
-// newEngine 返回带上每个服务都要的几层的 Engine：访问日志、崩溃处理、安全响应头、收请求体的时限。
+// newEngine 返回带上每个服务都要的几层的 Engine：发 JSON 响应的时限、访问日志、崩溃处理、安全响应头、收请求体的时限。
 func newEngine(limit time.Duration) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -35,7 +35,7 @@ func newEngine(limit time.Duration) *gin.Engine {
 	if err := r.SetTrustedProxies(nil); err != nil {
 		panic(err) // nil 不会出错
 	}
-	r.Use(accessLog, gin.CustomRecoveryWithWriter(nil, recovered), secureHeaders, BodyWithin(limit))
+	r.Use(jsonWithin(jsonTimeout), accessLog, gin.CustomRecoveryWithWriter(nil, recovered), secureHeaders, BodyWithin(limit))
 	return r
 }
 

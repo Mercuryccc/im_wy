@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,6 +168,111 @@ func TestScanLimit(t *testing.T) {
 	res, fail := e.search(t, 1, "q=评审&conv_id="+strconv.FormatInt(a, 10))
 	if fail != "" || res.Scanned != scanMax || res.Total != 10 || res.Items[0].Message.Seq != n || res.Items[9].Message.Seq != 1005 {
 		t.Errorf("扫描 = %+v，%s", res, fail)
+	}
+}
+
+// 带序号的游标只在 Elasticsearch 不能用时接着扫；能用时要从首页重来，不能拿它绕开 Elasticsearch。
+func TestScanCursor(t *testing.T) {
+	conn := mysqltest.New(t)
+	e := &env{conn: conn, store: im.NewStore(conn)}
+	a := e.group(t, 1)
+	e.send(t, a, 1, protocol.MsgKindText, "评审一")
+	e.send(t, a, 1, protocol.MsgKindText, "评审二")
+	var down atomic.Bool
+	var asked atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1); down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`))
+	}))
+	defer srv.Close()
+	s := NewService(conn, NewIndex(es.New(srv.URL, "", ""), ""), e.store, nil)
+	c := condition{q: "评审", sort: protocol.SearchSortTime, limit: 1}
+	c.cursor = cursor{Digest: (&request{condition: c, family: messages, scope: []int64{a, 0}}).digest(), Seq: math.MaxInt64}.encode()
+	step := func(name string, items int, code string, wantAsked int64) {
+		t.Helper()
+		asked.Store(0)
+		res, err := s.Messages(t.Context(), 1, a, 0, c)
+		var fe *Error
+		got := ""
+		if errors.As(err, &fe) {
+			got = fmt.Sprint(fe.Body.Code, fe.Body.Details)
+		}
+		if got != code || err == nil && len(res.Items) != items || asked.Load() != wantAsked {
+			t.Errorf("%s = %+v %v，问了 Elasticsearch %d 次", name, res, err, asked.Load())
+		}
+	}
+	const again = "invalid_requestmap[fields:map[cursor:invalid]]"
+	step("能用，还没有查过", 0, again, 1)
+	step("能用，刚查过", 0, again, 0)
+	down.Store(true)
+	s.sawAt = time.Time{}
+	step("停了", 1, "", 1)
+	step("停了，刚查过", 1, "", 0)
+	down.Store(false)
+	step("恢复了，记着的还没过期", 1, "", 0)
+	s.sawAt = time.Now().Add(-aliveFor)
+	step("恢复了", 0, again, 1)
+
+	down.Store(true)
+	s.sawAt, s.scanTime = time.Time{}, -1 // 一开始就到了时间
+	step("扫描太久", 0, "search_too_broadmap[suggest:[sender_id time]]", 1)
+	s.scanTime = scanTime
+	leave := s.scans.enter(t.Context(), 1, 0)
+	step("本人的上一个还没有完", 0, "rate_limitedmap[retry_after:2]", 0)
+	leave()
+	step("完了", 1, "", 0)
+}
+
+// 每人一个、一共 4 个；满了等着，有人结束就轮到。
+func TestScanSlots(t *testing.T) {
+	s := NewService(nil, nil, nil, nil)
+	leave := map[int64]func(){}
+	for uid := range int64(scanSlots) {
+		leave[uid] = s.scans.enter(t.Context(), uid, 0)
+	}
+	if len(s.scans.busy) != scanSlots || s.scans.enter(t.Context(), 9, 20*time.Millisecond) != nil {
+		t.Fatalf("满了还能进，占着 %d 个", len(s.scans.busy))
+	}
+	got := make(chan func())
+	go func() { got <- s.scans.enter(t.Context(), 9, time.Minute) }()
+	time.Sleep(20 * time.Millisecond)
+	leave[0]()
+	if next := <-got; next == nil {
+		t.Error("有人结束了还没有轮到")
+	}
+	leave[1]()
+	if s.scans.enter(t.Context(), 9, 0) != nil {
+		t.Error("一个人占了两个")
+	}
+}
+
+// 逐条比对时不读消息内容，只有命中的才读。
+func TestScanSkipsContent(t *testing.T) {
+	conn := mysqltest.New(t)
+	conn.SetMaxOpenConns(1) // 下面看的是这条连接收到的字节数
+	e := &env{conn: conn, store: im.NewStore(conn)}
+	a := e.group(t, 1)
+	e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at)
+		WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+		SELECT ?, i, UUID_TO_BIN(UUID()), 'user', 1, 'chat_record', JSON_OBJECT('title', IF(i = 7, '评审', '别的'), 'items', JSON_ARRAY(REPEAT('x', 100000))), IF(i = 7, '评审', '别的'), i, ? FROM n`, a, t0)
+	sent := func() (n int64) {
+		var name string
+		if err := conn.QueryRow("SHOW SESSION STATUS LIKE 'Bytes_sent'").Scan(&name, &n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := sent()
+	res, fail := e.search(t, 1, "q=评审&conv_id="+strconv.FormatInt(a, 10))
+	if fail != "" || res.Scanned != 300 || len(res.Items) != 1 || res.Items[0].Message.Seq != 7 || len(res.Items[0].Message.Content) < 100000 {
+		t.Fatalf("搜到 %.300s，%s", fmt.Sprintf("%+v", res), fail)
+	}
+	if n := sent() - before; n > 300_000 {
+		t.Errorf("扫描读了 %d 字节", n)
 	}
 }
 

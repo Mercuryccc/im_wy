@@ -103,7 +103,7 @@ describe('添加到表情', () => {
     expect(await addStickerFromMessage(100026)).toBe(true)
     expect(api.addSticker).toHaveBeenCalledWith(100026)
     expect(stickers.value.map((s) => s.id)).toEqual([5, 1, 2])
-    expect(lastToast()).toBe('已添加到表情')
+    expect(lastToast()).toBe('已添加，在表情面板的“收藏”里')
 
     api.addSticker.mockResolvedValueOnce(sticker(2))
     expect(await addStickerFromMessage(100030)).toBe(true)

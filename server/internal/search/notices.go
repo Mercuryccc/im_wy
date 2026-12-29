@@ -74,9 +74,7 @@ func (s *Indexer) loadNotices(ctx context.Context, b *batch, want map[string][]i
 		if err != nil {
 			return err
 		}
-		for _, i := range want[d.id] {
-			b.add(i, d)
-		}
+		b.add(d, want[d.id]...)
 	}
 	return nil
 }

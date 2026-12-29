@@ -4,12 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/db"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 // mkdir 经接口新建目录，返回 ID。
@@ -153,6 +161,15 @@ func TestFreeName(t *testing.T) {
 			t.Errorf("%s → %s，应为 %s", c.name, got, c.want)
 		}
 	}
+	// 编号用掉很多时也很快：这时锁着空间，占着连接。
+	many := make([]sql.NullString, 40000)
+	for i := range many {
+		many[i] = nameKey(fmt.Sprintf("%s (%d)", strings.Repeat("报", 120), i+1))
+	}
+	start := time.Now()
+	if got := freeName(strings.Repeat("报", 120), true, many); !strings.HasSuffix(got, " (40001)") || time.Since(start) > time.Second {
+		t.Errorf("%s，用了 %v", got, time.Since(start))
+	}
 }
 
 // 窗口内的变化合并成一次推出，之后的重新计时。
@@ -200,5 +217,123 @@ func TestAccessors(t *testing.T) {
 		if len(want) == 0 || !slices.Equal(got, want) {
 			t.Errorf("空间 %d 能访问的人 = %v，应为 %v", id, got, want)
 		}
+	}
+}
+
+// slots 按 name 和 subject 数同时进行的，和 kv 里的一样，只是在内存里。
+type slots struct {
+	mu   sync.Mutex
+	held map[string]int
+}
+
+func (s *slots) Acquire(_ context.Context, name, subject string, limit int, _ time.Duration, _ time.Time) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := name + " " + subject
+	if s.held[k] >= limit {
+		return "", false, nil
+	}
+	s.held[k]++
+	return k, true, nil
+}
+
+func (s *slots) Release(_ context.Context, _, _, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held[token]--
+	return nil
+}
+
+// 一个人同时发很多写请求：只有 6 个在等空间的锁，其余马上拒绝，占不满数据库连接，别人照常用。
+func TestWriteConcurrency(t *testing.T) {
+	e := newEnv(t)
+	sp := e.spaceID(t, wang, dept3)
+	r := gin.New()
+	h := NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) int64 { id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64); return id })
+	h.SetLimiter(ratelimit.New(allowed{"space.writes " + strconv.Itoa(wang): 1000, "space.writes " + strconv.Itoa(li): 1000}, &slots{held: map[string]int{}}, nil))
+	h.Register(r)
+	e.h = r
+	e.conn.SetMaxOpenConns(10)
+	tx, err := e.conn.Begin() // 别的写操作正锁着这个空间
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := db.New(tx).LockSpace(t.Context(), sp); err != nil {
+		t.Fatal(err)
+	}
+	const n = 60
+	codes := make(chan int, n)
+	for range n {
+		go func() {
+			req := httptest.NewRequest("POST", fmt.Sprintf("/api/v1/spaces/%d/dirs", sp), strings.NewReader(`{"parent_id":0,"name":"报告"}`))
+			req.Header.Set("X-User", strconv.Itoa(wang))
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			codes <- w.Code
+		}()
+	}
+	got := map[int]int{}
+	wait := func(k int) {
+		t.Helper()
+		for range k {
+			select {
+			case c := <-codes:
+				got[c]++
+			case <-time.After(20 * time.Second):
+				t.Fatalf("一直没有返回，已经返回的 %v", got)
+			}
+		}
+	}
+	if wait(n - writeConcurrency); got[429] != n-writeConcurrency {
+		t.Fatalf("锁着的时候返回 %v", got)
+	}
+	e.call(t, li, "GET", "", "", 200, nil) // 连接没有占满
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if wait(writeConcurrency); got[201] != 1 || got[409] != writeConcurrency-1 {
+		t.Errorf("一共返回 %v", got)
+	}
+}
+
+// allowed 是每个名称还能用几次。
+type allowed map[string]int
+
+var allowMu sync.Mutex
+
+func (a allowed) Allow(_ context.Context, name, subject string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	allowMu.Lock()
+	defer allowMu.Unlock()
+	a[name+" "+subject]--
+	return a[name+" "+subject] >= 0, 90 * time.Second, nil
+}
+
+// 移动、删除、恢复目录合起来限频，按人计，超过时什么都不改；移动文件不算。
+func TestDirLimit(t *testing.T) {
+	e := newEnv(t)
+	sp := e.spaceID(t, wang, dept3)
+	a, b := e.mkdir(t, wang, sp, 0, "甲"), e.mkdir(t, wang, sp, 0, "乙")
+	f, _ := e.add(t, wang, sp, 0, e.upload(t, wang, sp, "1.txt", "one"), "", 201)
+	left := allowed{"space.dirs " + strconv.Itoa(wang): 3}
+	e.svc.limiter = left
+	move := func(id, to int64, want int) protocol.Error {
+		t.Helper()
+		return e.call(t, wang, "POST", fmt.Sprintf("/%d/entries/%d/move", sp, id), fmt.Sprintf(`{"parent_id": %d}`, to), want, nil)
+	}
+	move(b, a, 200)
+	e.del(t, wang, sp, b)
+	e.call(t, wang, "POST", fmt.Sprintf("/%d/trash/%d/restore", sp, b), "", 200, nil)
+	if err := move(b, 0, 429); err.Code != protocol.CodeRateLimited || err.Details["retry_after"] != 90.0 {
+		t.Errorf("超过时 = %+v", err)
+	}
+	e.call(t, wang, "DELETE", fmt.Sprintf("/%d/entries/%d", sp, b), "", 429, nil)
+	var parent int64
+	if e.one(t, &parent, "SELECT parent_id FROM space_entries WHERE id = ? AND trash_id IS NULL", b); parent != a {
+		t.Errorf("超过时还是改了：在 %d 里", parent)
+	}
+	move(f.ID, a, 200)
+	if len(left) != 1 || left["space.dirs "+strconv.Itoa(wang)] != -2 {
+		t.Errorf("剩下的次数不对：%v", left)
 	}
 }

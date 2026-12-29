@@ -215,7 +215,7 @@ type OfflineImageContent struct {
 	// Width、Height 是原图像素尺寸。
 	Width  int `json:"width"`
 	Height int `json:"height"`
-	// Quote 是引用回复，只填 msg_id。
+	// Quote 是引用回复，只填 msg_id 和 sender_id。
 	Quote *MsgQuote `json:"quote,omitempty"`
 }
 
@@ -223,7 +223,7 @@ type OfflineImageContent struct {
 type OfflineFileContent struct {
 	// File 是文件描述。
 	File OfflineFileDesc `json:"file"`
-	// Quote 是引用回复，只填 msg_id。
+	// Quote 是引用回复，只填 msg_id 和 sender_id。
 	Quote *MsgQuote `json:"quote,omitempty"`
 }
 

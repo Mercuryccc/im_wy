@@ -170,6 +170,8 @@ type Conv struct {
 	// MaxSeq 是本人能看到的最大序号：在会话中时为会话的最大序号，已退出时为 LeftSeq。
 	MaxSeq int64 `json:"max_seq"`
 	// LastMsg 是本人能看到的最后一条消息（seq 等于 MaxSeq），用于会话列表的摘要；没有时不出现。
+	// 不是完整的消息，不能当作消息存下来：文字和 Markdown 只有前 200 字，聊天记录、卡片、链接只有标题，
+	// 没有引用和 @，AI 的出处只有第一个。
 	LastMsg *Message `json:"last_msg,omitempty"`
 	// Role 是本人的角色：owner、admin、member。
 	Role string `json:"role"`
@@ -577,4 +579,47 @@ type ConvCommonGroupsQuery struct {
 type ConvCommonGroupsResponse struct {
 	// Items 是本人和对方都在其中的群，按群名排序。
 	Items []ConvBrief `json:"items"`
+}
+
+// LastMsgOf 返回 m 放进 Conv.LastMsg 的样子。
+func LastMsgOf(m Message) *Message {
+	var c struct {
+		TextContent
+		Title string `json:"title"`
+	}
+	var img ImageContent
+	var file FileContent
+	var keep any
+	switch {
+	case m.Content == nil: // 已撤回
+	case m.Kind == MsgKindText && json.Unmarshal(m.Content, &c) == nil:
+		keep = TextContent{Text: firstRunes(c.Text, lastMsgText)}
+	case m.Kind == MsgKindMarkdown && json.Unmarshal(m.Content, &c) == nil:
+		keep = MarkdownContent{Title: c.Title, Text: firstRunes(c.Text, lastMsgText)}
+	case (m.Kind == MsgKindChatRecord || m.Kind == MsgKindCard || m.Kind == MsgKindLink) && json.Unmarshal(m.Content, &c) == nil:
+		keep = map[string]string{"title": c.Title}
+	case m.Kind == MsgKindImage && json.Unmarshal(m.Content, &img) == nil:
+		img.Quote, keep = nil, &img
+	case m.Kind == MsgKindFile && json.Unmarshal(m.Content, &file) == nil:
+		file.Quote, keep = nil, &file
+	}
+	if keep != nil {
+		m.Content, _ = json.Marshal(keep) // 刚解出来的，编得回去
+	}
+	if m.AI != nil && len(m.AI.Sources) > 1 {
+		ai := *m.AI
+		ai.Sources, m.AI = ai.Sources[:1], &ai
+	}
+	return &m
+}
+
+const lastMsgText = 200 // LastMsg 里文字和 Markdown 最多带这么多字
+
+func firstRunes(s string, n int) string {
+	for i := range s {
+		if n--; n < 0 {
+			return s[:i]
+		}
+	}
+	return s
 }

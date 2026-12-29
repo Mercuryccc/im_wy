@@ -2,11 +2,16 @@ package httpapi
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -84,4 +89,164 @@ func TestBodyDeadline(t *testing.T) {
 			t.Errorf("%s 处理得比时限久 = %q", method, got)
 		}
 	}
+}
+
+// 对方一直不读的 JSON 响应到时间写出错、断开；别的响应不受影响，同一个连接后面的请求也不受影响。
+func TestJSONDeadline(t *testing.T) {
+	const limit = 300 * time.Millisecond
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(jsonWithin(limit))
+	left := make(chan error, 1)
+	big := strings.Repeat("x", 32<<20) // 比本机 TCP 缓冲大得多
+	r.GET("/json", func(c *gin.Context) {
+		c.JSON(http.StatusOK, big)
+		var err error
+		for i := 0; i < 64 && err == nil; i++ { // Windows 会把一次写的内容整个收下，再写才等
+			_, err = c.Writer.WriteString(big[:1<<20])
+		}
+		left <- err
+	})
+	r.GET("/file", func(c *gin.Context) {
+		c.Header("Content-Type", "application/octet-stream")
+		_, err := io.WriteString(c.Writer, big)
+		left <- err
+	})
+	r.GET("/small", func(c *gin.Context) { c.JSON(http.StatusOK, "x") })
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = NewServer(r)
+	srv.Start()
+	t.Cleanup(srv.Close) // 在下面的连接都关掉以后
+	dial := func(path string) net.Conn {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_, _ = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\n\r\n", path)
+		return conn
+	}
+	stuck := dial("/json")
+	select {
+	case err := <-left:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("到时间以后 = %v", err)
+		}
+		_ = stuck.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if _, err := io.Copy(io.Discard, stuck); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Error("到时间以后没有断开")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("对方不读，JSON 响应一直写不完")
+	}
+	conn := dial("/file")
+	select {
+	case err := <-left:
+		t.Fatalf("下载也有了写期限：%v", err)
+	case <-time.After(3 * limit):
+	}
+	go func() { _, _ = io.Copy(io.Discard, conn) }()
+	select {
+	case err := <-left:
+		if err != nil {
+			t.Errorf("接着读的下载 = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("下载没有完成")
+	}
+
+	c := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}}
+	defer c.CloseIdleConnections()
+	for _, path := range []string{"/small", "/file"} { // 先发过 JSON 的连接，再慢慢下载
+		resp, err := c.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path == "/file" {
+			time.Sleep(2 * limit)
+		}
+		n, err := io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || path == "/file" && n != int64(len(big)) {
+			t.Errorf("%s = %d 字节 %v", path, n, err)
+		}
+	}
+}
+
+// dialH2 用 HTTP/2 连上，把流量窗口开到最大，请求 n 次 path；之后只有 read 为 true 时才读。
+func dialH2(t *testing.T, srv *httptest.Server, path string, n int, read bool) {
+	t.Helper()
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	conn, err := tls.Dial("tcp", srv.Listener.Addr().String(), &tls.Config{RootCAs: pool, ServerName: "example.com", NextProtos: []string{"h2"}, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.NetConn().Close() })
+	if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
+		t.Fatalf("协商到的是 %q", p)
+	}
+	frame := func(kind, flags byte, stream uint32, payload []byte) []byte {
+		out := binary.BigEndian.AppendUint32(nil, uint32(len(payload))<<8|uint32(kind)) //nolint:gosec // 都很短
+		return append(binary.BigEndian.AppendUint32(append(out, flags), stream), payload...)
+	}
+	const window = 1<<31 - 1
+	out := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+	out = append(out, frame(4, 0, 0, binary.BigEndian.AppendUint32([]byte{0, 4}, window))...) // SETTINGS_INITIAL_WINDOW_SIZE
+	out = append(out, frame(8, 0, 0, binary.BigEndian.AppendUint32(nil, window-65535))...)    // WINDOW_UPDATE
+	head := append([]byte{0x82, 0x87, 0x01, 1, 'x', 0x04, byte(len(path))}, path...)          //nolint:gosec // path 很短；依次是 GET、https、主机名 x、path
+	for i := range n {
+		out = append(out, frame(1, 5, uint32(2*i+1), head)...) //nolint:gosec // 序号很小
+	}
+	if _, err := conn.Write(out); err != nil {
+		t.Fatal(err)
+	}
+	if read {
+		go func() { _, _ = io.Copy(io.Discard, conn) }()
+	}
+}
+
+// HTTP/2：对方不读时，到时间断开整条连接，几个响应的处理函数都返回；一直在读的下载不受影响。
+func TestHTTP2Stall(t *testing.T) {
+	const limit = 300 * time.Millisecond
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(jsonWithin(limit))
+	left := make(chan error, 4)
+	r.GET("/json", func(c *gin.Context) {
+		c.Header("Content-Type", "application/json")
+		_, err := c.Writer.Write(make([]byte, 16<<20))
+		left <- err
+	})
+	r.GET("/file", func(c *gin.Context) {
+		c.Header("Content-Type", "application/octet-stream")
+		var err error
+		for i := 0; i < 8 && err == nil; i++ {
+			time.Sleep(limit / 4)
+			_, err = c.Writer.Write(make([]byte, 1<<20))
+		}
+		left <- err
+	})
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = newServer(r, limit)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close) // 在下面的连接都关掉以后
+	wait := func(name string, n int, broken bool) {
+		t.Helper()
+		for range n {
+			select {
+			case err := <-left:
+				if (err != nil) != broken {
+					t.Errorf("%s = %v", name, err)
+				}
+			case <-time.After(15 * time.Second): // 断开时最多再等 5 秒发 TLS 的关闭通知
+				t.Fatalf("%s：处理函数一直没有返回", name)
+			}
+		}
+	}
+	dialH2(t, srv, "/file", 1, true)
+	wait("一直在读的下载", 1, false)
+	dialH2(t, srv, "/json", 4, false)
+	wait("对方不读的 JSON", 4, true)
 }

@@ -80,6 +80,8 @@ type Service struct {
 
 	mu     sync.Mutex
 	parsed map[string]*key // 解开过的签名密钥，按 kid
+
+	noticeTotal time.Duration // 用例里改小，0 是默认值
 }
 
 // New 返回 Service。

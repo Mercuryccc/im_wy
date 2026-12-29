@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 // Handler 是 /api/v1/convs（docs/api/http/convs.md）和 /api/v1/ai/chats（docs/api/http/ai.md「AI 对话」）的 HTTP 层：
@@ -23,6 +25,7 @@ type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
 	userID       func(*gin.Context) int64
+	rl           *ratelimit.Limiter
 	log          *slog.Logger
 }
 
@@ -31,23 +34,29 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Con
 	return &Handler{svc: svc, requireLogin: requireLogin, userID: userID, log: svc.log}
 }
 
+// SetLimiter 接上按 Redis 计数的并发限制；不设时不限制。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
+const writeConcurrency = 6 // 每人同时进行的改群请求：每个占一条数据库连接，同一个群的还要排队
+
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/convs", h.requireLogin)
+	w := g.Group("", h.rl.ConcurrentBy("conv.write", writeConcurrency, time.Minute, func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }))
 	g.POST("/direct", h.direct)
 	g.POST("/groups", h.createGroup)
 	g.POST("/self", h.self)
 	g.GET("/common-groups", h.commonGroups)
 	g.GET("/:conv_id", h.conv)
-	g.PATCH("/:conv_id", h.updateGroup)
+	w.PATCH("/:conv_id", h.updateGroup)
 	g.GET("/:conv_id/members", h.members)
-	g.POST("/:conv_id/members", h.addMembers)
-	g.DELETE("/:conv_id/members/:user_id", h.removeMember)
-	g.PUT("/:conv_id/admins/:user_id", h.setAdmin(true))
-	g.DELETE("/:conv_id/admins/:user_id", h.setAdmin(false))
-	g.POST("/:conv_id/transfer-owner", h.transferOwner)
-	g.POST("/:conv_id/leave", h.noContent((*Service).Leave))
-	g.POST("/:conv_id/dissolve", h.noContent((*Service).Dissolve))
+	w.POST("/:conv_id/members", h.addMembers)
+	w.DELETE("/:conv_id/members/:user_id", h.removeMember)
+	w.PUT("/:conv_id/admins/:user_id", h.setAdmin(true))
+	w.DELETE("/:conv_id/admins/:user_id", h.setAdmin(false))
+	w.POST("/:conv_id/transfer-owner", h.transferOwner)
+	w.POST("/:conv_id/leave", h.noContent((*Service).Leave))
+	w.POST("/:conv_id/dissolve", h.noContent((*Service).Dissolve))
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
 	g.GET("/:conv_id/files", h.files)
@@ -111,6 +120,10 @@ func (h *Handler) conv(c *gin.Context) {
 func (h *Handler) history(c *gin.Context) {
 	id, ok := h.convID(c)
 	if !ok {
+		return
+	}
+	if err := h.svc.rateLimit(c.Request.Context(), "conv.history", strconv.FormatInt(h.userID(c), 10), limitHistory, "请求得太快了，请稍后再试"); err != nil {
+		h.fail(c, err)
 		return
 	}
 	q := c.Request.URL.Query()

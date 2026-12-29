@@ -19,12 +19,14 @@ import (
 	"im/server/internal/client"
 	"im/server/internal/file"
 	"im/server/internal/httpapi"
+	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/monitor"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
+	"im/server/internal/space"
 	"im/server/internal/sso"
 	"im/server/internal/workbench"
 )
@@ -32,6 +34,7 @@ import (
 // full 当作计数都已经满了（先放行 pass 次），记下最后用的是哪条限额、按什么计数。
 type full struct {
 	pass int
+	free bool // 同时进行的不限
 	got  string
 }
 
@@ -43,7 +46,7 @@ func (f *full) Allow(_ context.Context, _, subject string, lim kv.Limit, _ time.
 
 func (f *full) Acquire(_ context.Context, _, subject string, limit int, _ time.Duration, _ time.Time) (string, bool, error) {
 	f.got = fmt.Sprintf("同时 %d 个 按 %s", limit, subject)
-	return "", false, nil
+	return "", f.free, nil
 }
 
 func (f *full) Release(context.Context, string, string, string) error { return nil }
@@ -89,12 +92,14 @@ func TestDocumentedLimits(t *testing.T) {
 			return ca.Device{UserID: user(c), DeviceID: device(c), Platform: protocol.PlatformWindows}
 		})
 	clientH := client.NewHandler(nil, nil)
+	imH := im.NewHandler(im.New(im.Config{}), login, user)
+	spaceH := space.NewHandler(space.New(space.Config{}), login, user)
 	workbenchH := workbench.NewHandler(workbench.Config{Settings: passwordless{}, Login: login, User: auth.CurrentPrincipal})
 	var register []func(*gin.Engine)
 	for _, h := range []interface {
 		SetLimiter(*ratelimit.Limiter)
 		Register(*gin.Engine)
-	}{authH, orgH, adminH, auditH, fileH, searchH, caH, clientH, sso.NewHandler(sso.New(sso.Config{})), workbenchH} {
+	}{authH, orgH, adminH, auditH, fileH, searchH, imH, spaceH, caH, clientH, sso.NewHandler(sso.New(sso.Config{})), workbenchH} {
 		h.SetLimiter(rl)
 		register = append(register, h.Register)
 	}
@@ -134,6 +139,18 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /admin/monitor/overview", "", "120 次 / 1m0s 按 " + me},
 		{"GET /audit/logs", "", "60 次 / 1m0s 按 " + me},
 		{"PUT /files/uploads/up_1/chunks/0", "", "同时 6 个 按 " + me},
+		{"POST /spaces/1/dirs", "", "同时 6 个 按 " + me},
+		{"PATCH /spaces/1/entries/2", "", "同时 6 个 按 " + me},
+		{"DELETE /spaces/1/trash", "", "同时 6 个 按 " + me},
+		{"POST /spaces/1/files", "", "600 次 / 1m0s 按 " + me},
+		{"PATCH /convs/1", "", "同时 6 个 按 " + me},
+		{"POST /convs/1/members", "", "同时 6 个 按 " + me},
+		{"DELETE /convs/1/members/2", "", "同时 6 个 按 " + me},
+		{"PUT /convs/1/admins/2", "", "同时 6 个 按 " + me},
+		{"DELETE /convs/1/admins/2", "", "同时 6 个 按 " + me},
+		{"POST /convs/1/transfer-owner", "", "同时 6 个 按 " + me},
+		{"POST /convs/1/leave", "", "同时 6 个 按 " + me},
+		{"POST /convs/1/dissolve", "", "同时 6 个 按 " + me},
 		{"GET /search/messages?q=x", "", "5 次 / 1s 按 " + me},
 		{"POST /ca/device-cert", "", "10 次 / 1h0m0s 按 dv_1"},
 		{"POST /workbench/apps/5/login-code", "", "10 次 / 1m0s 按 " + me},
@@ -146,7 +163,7 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /cas/login", "", "60 次 / 1m0s 按 " + ip},
 		{"POST /sso/login", "", "20 次 / 1m0s 按 " + ip},
 	} {
-		counts.got, counts.pass = "", 0
+		counts.got, counts.pass, counts.free = "", 0, c.path == "POST /spaces/1/files"
 		method, path, _ := strings.Cut(c.path, " ")
 		if path == "/admin/users/export" || path == "/admin/import" { // 先过每分钟 120 次的那一条
 			counts.pass = 1

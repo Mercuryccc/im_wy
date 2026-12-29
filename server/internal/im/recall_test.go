@@ -175,8 +175,8 @@ func TestRecalledQuote(t *testing.T) {
 				t.Errorf("%s = %q", name, got)
 			}
 		}
-		if got := quotesOf(t, []protocol.Message{*conv.LastMsg, *list.Items[0].LastMsg}); !slices.Equal(got, []string{want[3], want[3]}) {
-			t.Errorf("会话的最后一条 = %q", got)
+		if got := quotesOf(t, []protocol.Message{*conv.LastMsg, *list.Items[0].LastMsg}); conv.LastMsg.Seq != 7 || len(got) != 0 {
+			t.Errorf("会话的最后一条不带引用 = %q", got)
 		}
 	}
 	// 第 5 条发送时自己填了 expired，不算。
