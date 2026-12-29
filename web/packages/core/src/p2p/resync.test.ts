@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { encodeHlc } from '../hlc'
+import type { StoredMessage } from '../store-adapter'
 import { uuid7 } from '../uuid7'
 import { WsRequestError } from '../ws'
 import { decodeRaw, toStored } from './message'
@@ -702,6 +703,55 @@ describe('消息编号被占用', () => {
     push('第 0 条', (await wang.store.getMessage(DIRECT, first))!.hlc)
     await run(100)
     expect(await zhang.texts(DIRECT)).toHaveLength(101)
+  })
+
+  it('发送者的时钟快，被占用的很多：来一条补传的，内容不同的不查库；内容相同的、已经撤回的照样认得', async () => {
+    const { server, wang, zhang } = await office({ 9: 3600_000 })
+    for (const t of [wang, zhang]) t.down()
+    for (let i = 0; i < 100; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`第 ${i} 条`))
+    await run(20_000)
+    server.judge = () => ({ reason: 'id_conflict' })
+    zhang.back()
+    await run(3_000)
+    expect((await state(zhang, DIRECT)).filter(([, s]) => s === 'rejected')).toHaveLength(100)
+    const get = vi.spyOn(zhang.store, 'getMessage')
+    const push = async (words: string, over: Partial<StoredMessage> = {}) => {
+      get.mockClear()
+      server.add({ conv_id: DIRECT, id: uuid7(), sender_kind: 'user', sender_id: 9, kind: 'text', content: text(words), hlc: encodeHlc({ millis: Date.now(), counter: 0 }), origin: 'p2p', ...over })
+      await run(100)
+      return [get.mock.calls.length < 10, (await zhang.sync.listMessages(DIRECT)).length]
+    }
+    expect(await push('另外说的')).toEqual([true, 101])
+    expect(await push('第 60 条')).toEqual([true, 101])
+    expect((await push('', { content: undefined, recalled: { by_kind: 'user', by: 9, at: '' } }))[1]).toBe(101)
+  })
+
+  it.each([['关掉再打开', 20], ['关掉再打开', 100], ['退出登录再登录', 20], ['退出登录再登录', 100]] as const)('一批编号被占用，标到一半%s（%i 毫秒）：换了编号的到了以后不重复', async (how, ms) => {
+    const { server, wang, zhang } = await office()
+    for (const t of [wang, zhang]) t.down()
+    for (let i = 0; i < 100; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`第 ${i} 条`))
+    await run(20_000)
+    const sent = await wang.sync.listMessages(DIRECT)
+    server.judge = () => ({ reason: 'id_conflict' })
+    const put = vi.spyOn(zhang.store, 'putMessage')
+    const marked = () => put.mock.calls.filter(([m]) => m.p2p?.state === 'rejected').length
+    const undo = slow(server, zhang, 0, 1)
+    zhang.back()
+    for (let i = 0; i < 5_000 && !marked(); i++) await run(1)
+    await run(ms)
+    expect([marked() > 1, marked() < 100]).toEqual([true, true])
+    let again = zhang
+    if (how === '关掉再打开') again = zhang.restart()
+    else {
+      zhang.set('connecting')
+      await Promise.all([zhang.direct.stop(), zhang.sync.stop(), run(1_000)])
+    }
+    undo()
+    await again.login()
+    await run(5_000)
+    for (const m of sent) server.add({ conv_id: DIRECT, id: uuid7(), sender_kind: 'user', sender_id: 9, kind: 'text', content: m.content, hlc: m.hlc, origin: 'p2p' })
+    await run(5_000)
+    expect((await again.texts(DIRECT)).sort()).toEqual(sent.map((m) => (m.content as { text: string }).text).sort())
   })
 
   it('同一批里正文一样、时间都被服务端改早的两条：各并各的', async () => {

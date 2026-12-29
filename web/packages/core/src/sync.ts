@@ -211,10 +211,20 @@ interface ReceivedKey {
   hlc: string
   /** 服务端说过编号被占用。 */
   taken: boolean
+  /** 签名原文里的内容，见 wordsOf。 */
+  words: string
+}
+/** 用来认是不是同一条的内容：种类、正文、文件的名称和大小。 */
+function wordsOf(kind: string, content: unknown): string {
+  const c = (content ?? {}) as { text?: string; file?: { name: string; size: number } }
+  return JSON.stringify([kind, c.text, c.file?.name, c.file?.size])
 }
 /** 发送者签的时间：收到时晚于本机时钟的，本机存的 hlc 改早过（displayHlc），服务端存的是原来的。 */
 const sentHlc = (m: StoredMessage): string => decodeRaw(m.p2p?.raw)?.hlc ?? m.hlc
-const receivedKey = (m: StoredMessage): ReceivedKey => ({ sender: m.sender_id, hlc: sentHlc(m), taken: m.p2p?.reason === OfflineRejectIDConflict })
+function receivedKey(m: StoredMessage): ReceivedKey {
+  const signed = decodeRaw(m.p2p?.raw)
+  return { sender: m.sender_id, hlc: signed?.hlc ?? m.hlc, taken: m.p2p?.reason === OfflineRejectIDConflict, words: wordsOf(m.kind, signed ? signed.content : m.content) }
+}
 
 /** 晚于服务端时钟的，入库时改成服务端当时的。改过的正好是入库的时间；比入库早的是原来的时间，那是说过同样的话的另一条。 */
 const clamped = (sent: string, stored: StoredMessage): boolean =>
@@ -224,9 +234,7 @@ const sameTime = (sent: string, stored: StoredMessage, loose: boolean): boolean 
 /** 编号不同的是不是同一条：发送者、内容、发出时间（sent 是 direct 的 sentHlc）都一样。loose 时入库时改早了的也算。 */
 function sameMessage(direct: StoredMessage, sent: string, stored: StoredMessage, loose: boolean): boolean {
   if (stored.origin !== 'p2p' || stored.seq === undefined || stored.sender_kind !== 'user' || stored.sender_id !== direct.sender_id || stored.kind !== direct.kind) return false
-  if (!sameTime(sent, stored, loose)) return false
-  const [a, b] = [direct, stored].map((m) => (m.content ?? {}) as { text?: string; file?: { name: string; size: number } })
-  return !!stored.recalled || (a!.text === b!.text && a!.file?.name === b!.file?.name && a!.file?.size === b!.file?.size)
+  return sameTime(sent, stored, loose) && (!!stored.recalled || wordsOf(direct.kind, direct.content) === wordsOf(stored.kind, stored.content))
 }
 
 function quoteOf(msg: StoredMessage): MsgQuote | undefined {
@@ -869,7 +877,7 @@ export class SyncEngine {
     return loading
   }
 
-  /** 收到过的有变动：换成 msg，或去掉 id。save 为 false 时由调用的人最后 saveTaken。 */
+  /** 收到过的有变动：换成 msg，或去掉 id。save 为 false 时调用的人已经 saveTaken 过。 */
   private async noteReceived(convId: number, id: string, msg?: StoredMessage, save = true): Promise<void> {
     const gen = this.gen
     const all = await this.receivedAll()
@@ -882,11 +890,13 @@ export class SyncEngine {
     if (save && (before?.taken || known.get(msg?.id ?? '')?.taken)) await this.saveTaken()
   }
 
-  private async saveTaken(): Promise<void> {
+  /** 存下被占用的编号。ids 是 convId 里马上要标成被占用的，一起存。 */
+  private async saveTaken(convId?: number, ids: string[] = []): Promise<void> {
     const gen = this.gen
     const all = await this.receivedAll()
     if (gen !== this.gen) return
-    const taken = [...all].flatMap(([conv, keys]) => [...keys].filter(([, k]) => k.taken).map(([key]) => [conv, key]))
+    const soon = new Set(ids)
+    const taken = [...all].flatMap(([conv, keys]) => [...keys].filter(([key, k]) => k.taken || (conv === convId && soon.has(key))).map(([key]) => [conv, key]))
     await this.store.putMeta(TAKEN_KEY, taken.slice(-MAX_RENUMBERED))
   }
 
@@ -894,9 +904,10 @@ export class SyncEngine {
   private async twinOf(msg: StoredMessage): Promise<StoredMessage | undefined> {
     if (msg.origin !== 'p2p' || msg.seq === undefined) return undefined
     const received = (await this.receivedAll()).get(msg.conv_id) ?? new Map<string, ReceivedKey>()
+    const words = wordsOf(msg.kind, msg.content)
     for (const [id, m] of received) {
-      // 先比时间再查库：被占用的可能留着很多条
-      if (m.sender !== msg.sender_id || !sameTime(m.hlc, msg, m.taken)) continue
+      // 先比时间和内容再查库：被占用的可能留着很多条。撤回了的没有内容可比
+      if (m.sender !== msg.sender_id || !sameTime(m.hlc, msg, m.taken) || (!msg.recalled && m.words !== words)) continue
       const known = await this.store.getMessage(msg.conv_id, id)
       if (!known?.p2p || known.seq !== undefined || known.p2p.state === 'archived') {
         received.delete(id)
@@ -1040,6 +1051,9 @@ export class SyncEngine {
       const gen = this.gen
       let list: StoredMessage[] | undefined // 整个会话只读一遍
       let noted = false
+      // 先记下编号再逐条标：中途退出了，下次启动还认得已经标上的那些；多记的没有影响
+      await this.saveTaken(convId, msgIds)
+      if (gen !== this.gen) return
       try {
         for (const id of msgIds) {
           const msg = await this.store.getMessage(convId, id)
@@ -1062,10 +1076,7 @@ export class SyncEngine {
           if (left.p2p!.received_at) await this.noteReceived(convId, id, left, false)
         }
       } finally {
-        if (noted && gen === this.gen) {
-          await this.saveTaken()
-          this.notify.msgs(convId)
-        }
+        if (noted && gen === this.gen) this.notify.msgs(convId)
       }
     })
   }
