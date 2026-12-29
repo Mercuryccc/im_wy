@@ -286,6 +286,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
 			}, authority.Address)
+		noticeH.SetLimiter(rl)
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}

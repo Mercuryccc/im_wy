@@ -433,7 +433,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET`、`POST /api/v1/convs/{conv_id}/members` | 列表顺序是群主、群管理员、普通成员，同一角色按入群先后；停用的人 `disabled` 为 true。在群里的成员都能拉人，部门群返回 403；只把实际新加入的人写进 `members_added`。重新加入的人 `joined_seq` 是这条事件的 seq 减 1，之前的历史看不到 |
 | `DELETE …/members/{user_id}`、`PUT`/`DELETE …/admins/{user_id}`、`transfer-owner`、`leave`、`dissolve` | 按 convs.md 的权限表和错误码执行。被移出、退群、解散时，先推 system 事件（离开的人也会收到），再把本人状态改为 `removed`、`left` 或 `dissolved`，并记 `left_seq`。群主退群返回 409 `owner_must_transfer` |
 | `PATCH …/settings` | `pinned`、`muted`、`hidden` 都能改，`hidden` 为 true 时 `hidden_seq` 记为本人能看到的最大序号。改完后向本人全部在线终端推 `conv_settings` |
-| `GET …/messages` | 按 `before_seq` 和 `limit` 向上翻页（默认 50 条，最多 200 条），只返回本人可见范围内的消息；也可以用 `msg_ids` 按 ID 取（最多 50 个，不能和 `before_seq`、`limit` 一起用）。翻到 `joined_seq` 时 `has_more` 为 false |
+| `GET …/messages` | 按 `before_seq` 和 `limit` 向上翻页（默认 50 条，最多 200 条），只返回本人可见范围内的消息；也可以用 `msg_ids` 按 ID 取（最多 50 个，不能和 `before_seq`、`limit` 一起用；接口桩不截断，`has_more` 总是 false）。翻到 `joined_seq` 时 `has_more` 为 false |
 | `POST …/messages/{msg_id}/remind` | 只能提醒自己发的、3 天内的消息（按 HLC 算），超过返回 403 `remind_expired`，`details.limit_seconds` 为 259200。同一条消息 30 分钟内再提醒返回 429 `rate_limited`，带 `details.retry_after` 和 `Retry-After` 头；没有需要提醒的人时不计入这 30 分钟。只给在线的人推 `msg_remind`；`online_count` 是有在线终端的人数 |
 | `POST …/forward` | 有逐条转发（`each`）和合并转发（`merged`）两种模式，同一个请求 `id` 24 小时内只执行一次，内容不同返回 409。有不能转发的消息返回 400，`details.msg_ids` 列出它们；内容太多返回 400（`fields.msg_ids` 为 `too_large`）；消息不在本会话或看不到返回 404。<br>每个目标单独检查，失败原因放在这个目标的 `err` 里（`not_member`、`conv_muted`、`peer_disabled`，应用会话返回 `forbidden`）。<br>图片、文件、表情为目标会话新建文件记录；类型照旧（AI 回答是 markdown，转发来的会话总结是 text），`ai.forwarded` 为 true；合并转发生成一条 `chat_record`，标题按 messages.md。每人每分钟 20 次，超过返回 429 |
 | `GET …/reads`、`GET …/files`、`GET /api/v1/convs/common-groups` | reads 返回在会话中成员的已读位置；files 返回 file 消息，按时间倒序，用通用的 cursor 分页；common-groups 只算双方都在群里的群聊 |
@@ -470,7 +470,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | --- | --- |
 | `GET /api/v1/ca/certs`、`/ca`、`/ca/root.crt`、`/ca/root.pem` | 不要求登录，返回真实的根证书和设备 CA 证书。`/ca` 是一个占位页，只有根证书的 SHA-256 指纹和两个下载链接 |
 | `POST /api/v1/ca/device-cert` | 只给 Windows 终端用，其他平台返回 403 `p2p_not_allowed`，`details.platform` 为终端类型。证书请求解析失败、公钥不是 P-256、或自签名无效，返回 400 `invalid_csr`。<br>用设备 CA 签发真实证书：CN=<user_id>/<device_id>，SAN 是 `urn:im:user:…`、`urn:im:device:…`，有效期 7 天，`not_before` 提前 5 分钟，`renew_after` 为 24 小时后，序列号是 32 位十六进制。每个终端每小时 10 次，超过返回 429。签发后用 `p2p.peers` 增量推给其他参与的终端 |
-| `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
+| `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书，只给序列号。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
 | `p2p.peers`、`ca_renew` | Windows 终端都算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；这次没有上报能用的 `lan_addrs` 时不出现在别人的地址表里（地址的取舍和真实服务相同）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
 | `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`、`id_conflict`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送；引用的消息找不到，或者不是签名里 `quote.sender_id` 发的，去掉引用 |
 
@@ -555,7 +555,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST /open/v1/messages/{message_id}/recall` | 只能撤回本应用发的消息，撤回时限内有效（默认 2 分钟），超时 `recall_expired`。消息标记为 `recalled{by_kind: app}`、内容清空，同时追加撤回的系统事件（`actor_kind: app`）并推 `msg.push`；重复撤回返回同样的结果 |
 | `PUT /open/v1/cards/{message_id}`、`card_updated` | 不限时间，整体替换卡片内容。不是卡片返回 `invalid_request`，已撤回返回 `message_recalled`。成功后给会话全部成员的在线终端推 `card_updated` |
 | `GET /open/v1/contacts/departments`、`users`、`users/{user_id}`，`POST /open/v1/contacts/users/resolve` | 只返回可见范围内、启用状态的部门和人员；`dept_id` 不在范围内、人员不存在、已停用或不在范围内都返回 `not_found`；支持 `recursive` 和游标分页。resolve 支持工号、手机号（去掉空格、`-`、开头的 `+86`）和邮箱（按后台录入的，不分大小写），不在范围内的为 null |
-| `POST /open/v1/files` | multipart 的 `file` 字段，可用 `name` 覆盖文件名，最大 100 MB（`file_too_large`），文件为空时 `invalid_request`。按 `purpose: open` 存进文件表，返回 201 |
+| `POST /open/v1/files` | multipart 的 `file` 字段，可用 `name` 覆盖文件名，最大 100 MB（`file_too_large`），文件为空、文件名不符合规则（[http/files.md](http/files.md)）时 `invalid_request`。按 `purpose: open` 存进文件表，返回 201 |
 | `POST /hooks/robot/{key}` | 检查顺序：地址（群已解散也算不存在）→ 停用 → 全局开关与部门 → IP → 签名（钉钉算法，5 分钟窗口）→ 每分钟 20 条 → 请求体。分三种格式解析：格式对不上返回 `robot_format_mismatch`，不支持的类型返回 `robot_msgtype_unsupported`。@ 按手机号和工号找群里启用状态的成员，最多 20 人，`@all` 和 `isAtAll` 忽略。消息以 `sender_kind: robot` 写进群并推 `msg.push`。响应 `{errcode, errmsg, code?, message_id?}`，`errcode` 等于 HTTP 状态；429 带 `Retry-After`。其他方法返回 405 |
 | `GET /.well-known/openid-configuration`、`/oauth2/jwks` | issuer 等于请求的 `scheme://Host`；JWKS 是当前密钥加上保留期内的旧密钥，带 `Cache-Control: max-age=300` |
 | `GET`、`POST /oauth2/authorize` | 按 sso.md 的「处理结果」表实现：`client_id`、`redirect_uri` 不对时跳 `/login?sso_error=…`；其他参数错误跳回 `redirect_uri?error=…&state=…`；支持 `prompt`（none/login）、`max_age`、`login_hint`、PKCE（只支持 S256）；参数的长度、`code_challenge` 的长度照文档检查，带 `request`、`request_uri` 时报不支持。有会话且在范围内时直接签发 5 分钟的授权码；否则暂存登录请求（10 分钟），跳 `/login?sso_req=sr_…` |

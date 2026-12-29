@@ -5452,11 +5452,11 @@ export interface ConvHistoryQuery {
  */
 export interface ConvHistoryResponse {
   /**
-   * Items 是按 seq 升序的消息，即 BeforeSeq 之前最近的若干条。
+   * Items 是按 seq 升序的消息：翻页时是 BeforeSeq 之前最近的若干条，按 ID 取时是找到的那些。
    */
   items: Message[];
   /**
-   * HasMore 为 true 表示更早还有消息，用第一条的 seq 作 before_seq 继续翻。
+   * HasMore 为 true 表示更早还有消息，用第一条的 seq 作 before_seq 继续翻；按 ID 取时表示太大没有给全，用剩下的 ID 接着取。
    */
   has_more: boolean;
 }
@@ -9184,23 +9184,23 @@ export const EventCACRL = "ca_crl"; // 吊销列表更新，d 为 CACRLEvent
  */
 export const EventCARenew = "ca_renew"; // 要求本终端立即续期设备证书，d 为 CARenewEvent
 /**
- * 证书吊销原因（CARevokedCert.Reason）。
+ * 证书吊销原因，记在 device_certs 表里，不发给终端。
  */
 export const CARevokeAccountDisabled = "account_disabled"; // 账号被禁用
 /**
- * 证书吊销原因（CARevokedCert.Reason）。
+ * 证书吊销原因，记在 device_certs 表里，不发给终端。
  */
 export const CARevokeDeviceRemoved = "device_removed"; // 管理员移除了终端
 /**
- * 证书吊销原因（CARevokedCert.Reason）。
+ * 证书吊销原因，记在 device_certs 表里，不发给终端。
  */
 export const CARevokeDeviceWiped = "device_wiped"; // 远程擦除
 /**
- * 证书吊销原因（CARevokedCert.Reason）。
+ * 证书吊销原因，记在 device_certs 表里，不发给终端。
  */
 export const CARevokeLoggedOut = "logged_out"; // 退出登录
 /**
- * 证书吊销原因（CARevokedCert.Reason）。
+ * 证书吊销原因，记在 device_certs 表里，不发给终端。
  */
 export const CARevokeKicked = "kicked"; // 被强制下线、被挤下线或改密后下线
 /**
@@ -9280,29 +9280,13 @@ export interface CADeviceCertResponse {
   renew_after: string /* RFC 3339 时间，UTC */;
 }
 /**
- * CARevokedCert 是吊销列表里的一张证书。
+ * CARevokedCert 是吊销列表里的一张证书。只给序列号：列表发给所有参与降级的终端，不能看出是谁、什么时候、为什么被吊销。
  */
 export interface CARevokedCert {
   /**
    * Serial 是证书序列号。
    */
   serial: string;
-  /**
-   * UserID 是证书所属用户。
-   */
-  user_id: number /* int64 */;
-  /**
-   * DeviceID 是证书所属设备。
-   */
-  device_id: string;
-  /**
-   * RevokedAt 是吊销时间。
-   */
-  revoked_at: string /* RFC 3339 时间，UTC */;
-  /**
-   * Reason 是吊销原因，见 CARevoke… 常量。
-   */
-  reason: string;
 }
 /**
  * CACRLResponse 是 GET /api/v1/ca/crl 的响应：当前的吊销列表（全量）。
