@@ -266,3 +266,33 @@ func TestRestoreStream(t *testing.T) {
 		}
 	}
 }
+
+func TestWholeCut(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		n    int
+		want string
+	}{
+		{"短的", 5, "短的"},
+		{"没有数字的照长度截", 4, "没有数字"},
+		{"手机138–0000–1111", 10, "手机"},
+		{"手机138 - 0000 - 1111", 12, "手机"},
+		{"手机138   0000   1111", 13, "手机"},
+		{"手机138\u200b0000－1111", 10, "手机"},
+		{"138–0000–1111", 6, ""},
+		{"身份证110105 20000307 002 X谢谢", 20, "身份证"},
+		{strings.Repeat("甲", 200) + "138–0000–1111", 206, strings.Repeat("甲", 200)},
+		{strings.Repeat("138 0000 1111 ", 6), 80, strings.Repeat("138 0000 1111 ", 5)},
+		{strings.Repeat("138 0000 1111, ", 6), 82, strings.Repeat("138 0000 1111, ", 5)},
+		{strings.Repeat("138—0000—1111 ", 6), 80, strings.Repeat("138—0000—1111 ", 5)},
+		{strings.Repeat("138 0000 1111\n", 6), 80, strings.Repeat("138 0000 1111\n", 5)},
+		{strings.Repeat("3, 41, 138 0000 1111, ", 5), 81, strings.Repeat("3, 41, 138 0000 1111, ", 3) + "3, 41, "},
+		{strings.Repeat("12 1,200 ", 20), 113, strings.Repeat("12 1,200 ", 12) + "12 "},
+		{"价格100–200–300", 7, "价格100–"},
+	} {
+		r := []rune(c.text)
+		if got := string(r[:WholeCut(r, c.n)]); got != c.want {
+			t.Errorf("%s 截到 %d 字 = %q，应为 %q", c.text, c.n, got, c.want)
+		}
+	}
+}

@@ -369,6 +369,28 @@ describe('换掉选中的文字', () => {
     // 去掉链接和加粗那一步的正文，和加上它们以前的一样：真的退到那里就停下，打的字还在
     expect([await press('undo'), await press('undo'), await press('undo')]).toEqual([from, linked, plain])
     expect([await press('redo'), await press('redo'), await press('redo')]).toEqual([linked, from, done])
+    const edit = (html: string) => {
+      past.push(e.ed.innerHTML)
+      later.length = 0
+      e.ed.innerHTML = html
+      input('insertText')
+    }
+    // 自己改成了和中间一步一样的，接着改，再撤销：停在那里
+    edit(plain)
+    edit('<ol><li>见附件一</li></ol>')
+    expect([await press('undo'), await press('undo')]).toEqual([plain, done])
+    // 另外放进来又撤掉的一稿留下的空段落不算
+    for (const list of [past, later]) list.forEach((html, i) => (list[i] = `${html}<p><br></p>`))
+    e.ed.innerHTML += '<p><br></p>'
+    input('historyUndo')
+    expect(await press('undo')).toBe(`${from}<p><br></p>`)
+    // 撤销以后另外改过，润色的那几步就没有了：碰上一样的正文也一步一步来
+    const bold = '<ol><li>见<b>附件</b></li></ol>'
+    edit(bold)
+    edit(plain)
+    edit(done)
+    expect([await press('undo'), await press('undo'), await press('undo')]).toEqual([plain, bold, `${from}<p><br></p>`])
+    expect([await press('redo'), await press('redo'), await press('redo')]).toEqual([bold, plain, done])
   })
 
   it('跨着列表、小标题、表格的说明格式不保留；在一个里面选的不用', async () => {

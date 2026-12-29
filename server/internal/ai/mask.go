@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"im/server/internal/protocol"
+	"im/server/internal/search"
 )
 
 // 公网脱敏（docs/api/http/ai.md「公网：出网、脱敏、敏感词与留存」）：发往公网以前把手机号等换成占位符，回答里的占位符再换回来。
@@ -137,11 +138,25 @@ func mask(msgs []Message) ([]Message, *masker) {
 }
 
 func (m *masker) hide(s string) string {
-	plain, at := narrow(s)
-	type span struct {
-		from, to int
-		name, v  string
+	var b strings.Builder
+	last := 0
+	for _, x := range secrets(s) {
+		b.WriteString(s[last:x.from])
+		b.WriteString(m.name(x.name, x.v, s[x.from:x.to]))
+		last = x.to
 	}
+	return b.String() + s[last:]
+}
+
+// span 是要换掉的一段：在原文里的位置、种类和统一写法的值。
+type span struct {
+	from, to int
+	name, v  string
+}
+
+// secrets 按先后返回 s 里要换掉的。
+func secrets(s string) []span {
+	plain, at := narrow(s)
 	var found []span
 	for _, r := range maskRules {
 		for i := 0; i < len(plain); {
@@ -163,20 +178,32 @@ func (m *masker) hide(s string) string {
 			if r.kind == protocol.AIRedactPhone {
 				v = v[len(v)-11:] // 带不带 86 都是同一个号码
 			}
-			found = append(found, span{from, to, r.name, v})
+			found = append(found, span{at[from], at[to], r.name, v})
 			clear(plain[from:to]) // 后面的规则看不到
 			i = to
 		}
 	}
 	slices.SortFunc(found, func(a, b span) int { return a.from - b.from })
-	var b strings.Builder
-	last := 0
-	for _, x := range found {
-		b.WriteString(s[last:at[x.from]])
-		b.WriteString(m.name(x.name, x.v, s[at[x.from]:at[x.to]]))
-		last = at[x.to]
+	return found
+}
+
+// WholeCut 是把 r 截到不超过 n 个字的位置：先照 search.WholeCut，落在一个号码中间的退到它前面，切断的号码脱敏时认不出来。
+// 一连串超过 60 个字的不退。
+func WholeCut(r []rune, n int) int {
+	at := search.WholeCut(r, n)
+	if at <= 0 || at >= len(r) {
+		return at
 	}
-	return b.String() + s[last:]
+	from := max(0, at-150) // 前后各看 150 个字，够放下几个号码
+	near, cut := string(r[from:min(len(r), at+150)]), len(string(r[from:at]))
+	for _, x := range secrets(near) {
+		if x.from < cut && cut < x.to {
+			if back := utf8.RuneCountInString(near[x.from:cut]); back <= 60 {
+				return at - back
+			}
+		}
+	}
+	return at
 }
 
 // name 是 value 的占位符，original 是它原来的写法。

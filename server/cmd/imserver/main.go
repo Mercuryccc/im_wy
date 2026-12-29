@@ -596,7 +596,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	if cfg.ESURL != "" {
 		index := search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), "")
 		indexer = search.NewIndexer(db, index, fileSvc, orgCache, log)
-		indexer.Auditor = auditLog
+		indexer.Auditor, indexer.Cut = auditLog, ai.WholeCut
 		cleanCfg.Index, cleanCfg.FilesGone = index, search.FilesGone
 	}
 	cleaner := retention.New(cleanCfg)

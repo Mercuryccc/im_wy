@@ -59,6 +59,8 @@ type Indexer struct {
 	Auditor auth.Auditor
 	// Backlog 返回搜索索引、文件正文索引、知识库索引三个队列里还没做完的任务数，含 im-worker 手上的，对账前等它做完；nil 表示不等。
 	Backlog func(ctx context.Context) (int64, error)
+	// Cut 找知识库片段在哪里断开，见 WholeCut。发往公网前的脱敏在 ai 包，由它换成连脱敏认的号码也不切断的。
+	Cut func(r []rune, n int) int
 
 	quota             quota
 	probeMax, stepMax time.Duration
@@ -69,7 +71,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, Auditor: auth.LogAuditor{Log: log}, log: log, quota: batchQuota, probeMax: probeMax, stepMax: stepMax}
+	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, Auditor: auth.LogAuditor{Log: log}, log: log, quota: batchQuota, Cut: WholeCut, probeMax: probeMax, stepMax: stepMax}
 }
 
 // RegisterTasks 登记搜索索引队列和定时任务。

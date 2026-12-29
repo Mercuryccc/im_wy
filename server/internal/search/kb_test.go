@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestSplit(t *testing.T) {
 		{"没有句子结尾的按长度断", strings.Repeat("丙", 501), false, []chunk{{Text: strings.Repeat("丙", 500)}, {Text: strings.Repeat("丙", 51)}}},
 		{"空的", " \n\f \f", false, nil},
 	} {
-		if got := split(c.text, c.sheet); !reflect.DeepEqual(got, c.want) {
+		if got := split(c.text, c.sheet, WholeCut); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s = %+v", c.name, got)
 		}
 	}
@@ -62,7 +63,7 @@ func TestSplit(t *testing.T) {
 			words[w] = true
 		}
 		seen := map[string]bool{}
-		list := split(text, strings.HasPrefix(name, "表格"))
+		list := split(text, strings.HasPrefix(name, "表格"), WholeCut)
 		for i, c := range list {
 			if n := utf8.RuneCountInString(c.Text); n > chunkSize || n < 200 && i < len(list)-1 {
 				t.Errorf("%s第 %d 段有 %d 个字", name, i+1, n)
@@ -78,22 +79,28 @@ func TestSplit(t *testing.T) {
 		}
 	}
 	csv := strings.Repeat("100,200,300,", 100) // 整行都像千分位的，切在逗号旁边
-	for i, c := range split(csv, false) {
+	for i, c := range split(csv, false, WholeCut) {
 		if s := strings.Trim(c.Text, ","); len(s)%4 != 3 || !strings.Contains(csv, ","+s[:3]+",") && i > 0 {
 			t.Errorf("CSV 第 %d 段 = %q", i+1, c.Text)
 		}
 	}
 	english.Reset()
 	english.WriteString(strings.Repeat("word ", 90) + "end. " + strings.Repeat("next ", 60))
-	if got := split(english.String(), false); len(got) != 2 || !strings.HasSuffix(got[0].Text, "end.") {
+	if got := split(english.String(), false, WholeCut); len(got) != 2 || !strings.HasSuffix(got[0].Text, "end.") {
 		t.Errorf("英文句子 = %+v", got)
 	}
 	pace.Linear(t, "一长串逗号", 1<<18, func(n int) {
-		if got := len(split(strings.Repeat(",", n), false)); got < n/chunkSize {
+		if got := len(split(strings.Repeat(",", n), false, WholeCut)); got < n/chunkSize {
 			t.Errorf("%d 个逗号切成 %d 段", n, got)
 		}
 	})
-	if n := len(split(strings.Repeat("一\f", chunksMax+5), false)); n != chunksMax {
+	// 片段的结尾和下一段的开头都由 cut 定
+	var asked []int
+	split(strings.Repeat("甲", chunkSize+20), false, func(_ []rune, n int) int { asked = append(asked, n); return n - 30 })
+	if want := []int{chunkSize, chunkSize - 30 - chunkOverlap}; !slices.Equal(asked, want) {
+		t.Errorf("找切断位置 %v，应为 %v", asked, want)
+	}
+	if n := len(split(strings.Repeat("一\f", chunksMax+5), false, WholeCut)); n != chunksMax {
 		t.Errorf("片段 %d 个，应封顶", n)
 	}
 }
@@ -111,19 +118,6 @@ func TestWholeCut(t *testing.T) {
 		{"手机138 0000 0000", 7, "手机"},
 		{"卡号6222 0000 0000 0000 000", 12, "卡号"},
 		{"卡号6222, 0000", 7, "卡号"},
-		{"手机138–0000–1111", 10, "手机"},
-		{"手机138 - 0000 - 1111", 12, "手机"},
-		{"手机138   0000   1111", 13, "手机"},
-		{"手机138\u200b0000－1111", 10, "手机"},
-		{"邮箱zhang-san@example.com吧", 8, "邮箱"},
-		{"一、甲—乙", 4, "一、甲—"},
-		{"身份证110105 20000307 002 X谢谢", 20, "身份证"},
-		{"身份证110105 20000307 002 X.", 21, "身份证"},
-		{"138 0000 1110 — 138 0000 1111 — 138 0000 1112 — 138 0000 1113 — 138 0000 1114 — 138 0000 1115", 73, "138 0000 1110 — 138 0000 1111 — 138 0000 1112 — 138 0000 1113 — "},
-		{strings.Repeat("6222 0200 0000 0000\n", 5), 75, strings.Repeat("6222 0200 0000 0000\n", 3)},
-		{strings.Repeat("138 0000 1111, ", 6), 82, strings.Repeat("138 0000 1111, ", 5)},
-		{strings.Repeat("138 0000 1111,", 6), 77, strings.Repeat("138 0000 1111,", 5)},
-		{strings.Repeat("138—0000—1111 ", 6), 80, strings.Repeat("138—0000—1111 ", 5)},
 		{"价格100    200", 7, "价格100  "},
 		{"邮箱zhang.san@example.com吧", 12, "邮箱"},
 		{"地址10.0.0.12上", 7, "地址"},

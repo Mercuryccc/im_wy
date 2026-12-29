@@ -35,8 +35,11 @@ let shown = ''
 /**
  * 润色分几条命令换掉时的中间几步，连同前后各是什么：撤销、重做不停在这里，不然文字回来了、格式还没回来。
  * 只看正文不够：中间一步常常和加粗、加链接以前一模一样，真的退到那里时不能再多退一步。
+ * undone 是已经撤掉的：这时再有新的改动，浏览器就重做不了它们了，跟着删掉。
  */
-const midway: { before: string; at: string; after: string }[] = []
+let midway: { before: string; at: string; after: string; undone?: boolean }[] = []
+/** 放起草内容时直接加的空段落，撤销不会去掉，比对时不算。 */
+const steady = (html: string) => html.replace(/<p>(<br>)?<\/p>/g, '')
 /** 正在放进来的一稿；into 是放进原来的哪个框，没有就是新的一框。 */
 let placing: { source: string; into?: HTMLElement; before: HTMLElement[] } | undefined
 
@@ -81,7 +84,7 @@ function changed(e?: Event): void {
     drafted = one ?? drafted
   }
   // 改完马上读 model 还是改之前的，要用刚算出来的判断
-  const was = shown
+  const was = steady(shown)
   const html = shown = contentOf(box.value)
   model.value = html
   empty.value = !hasText(html) && !box.value.querySelector('li, table, hr')
@@ -90,9 +93,13 @@ function changed(e?: Event): void {
   if (type?.startsWith('history')) {
     nextStep()
     const back = type === 'historyUndo'
-    // 等浏览器做完这一步再接着走
-    if (midway.some((m) => m.at === html && (back ? m.after : m.before) === was)) setTimeout(() => box.value && shown === html && document.execCommand(back ? 'undo' : 'redo'))
-  }
+    const passing = midway.filter((m) => m.at === steady(html) && (back ? m.after : m.before) === was && !m.undone === back).at(back ? -1 : 0)
+    if (passing) {
+      passing.undone = back
+      // 等浏览器做完这一步再接着走
+      setTimeout(() => box.value && shown === html && document.execCommand(back ? 'undo' : 'redo'))
+    }
+  } else if (steady(html) !== was) midway = midway.filter((m) => !m.undone)
   refreshState()
 }
 
@@ -228,17 +235,20 @@ function replacePicked(target: Picked, text: string): string | undefined {
   else if (!has(BLOCK)) run('insertHTML', textToHtml(next))
   else if (!next.includes('\n') && !part.querySelector(BLOCK) && !at?.closest('a')) run('insertHTML', escapeText(next))
   else {
-    const steps = [contentOf(box.value)]
+    const steps = [steady(contentOf(box.value))]
     const [linked, marked] = [has('a'), has(MARKS)]
     const step = (cmd: string, value?: string) => {
       run(cmd, value)
-      if (shown !== steps.at(-1)) steps.push(shown)
+      if (steady(shown) !== steps.at(-1)) steps.push(steady(shown))
     }
     if (linked) step('unlink')
     if (marked) step('removeFormat')
     step('insertText', next)
     for (let i = 1; i < steps.length - 1; i++) midway.push({ before: steps[i - 1]!, at: steps[i]!, after: steps[i + 1]! })
   }
+  // 重设一次选区，收住这一步：不然浏览器把接着打的字也并进来，撤销时一起退掉
+  const sel = document.getSelection()
+  if (sel?.rangeCount) select(sel.getRangeAt(0).cloneRange())
   return undefined
 }
 
