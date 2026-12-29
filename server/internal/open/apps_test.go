@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ const (
 )
 
 type env struct {
+	mu     sync.Mutex // 只有 https 用
 	conn   *sql.DB
 	svc    *Service
 	h      http.Handler

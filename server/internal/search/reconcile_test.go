@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -155,9 +156,10 @@ func TestReconcilePurgesLeft(t *testing.T) {
 // 搜索服务连得上但不回应：很快记为没做成，不一直占着定时任务队列；模板建没建好都一样。
 func TestReconcileNoReply(t *testing.T) {
 	t.Parallel()
-	stop, quiet := make(chan struct{}), false
+	stop := make(chan struct{})
+	var quiet atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if quiet {
+		if quiet.Load() {
 			<-stop
 		}
 		if r.Method == http.MethodGet {
@@ -168,12 +170,12 @@ func TestReconcileNoReply(t *testing.T) {
 	defer close(stop)
 	for _, ready := range []bool{false, true} {
 		x := NewIndex(es.New(srv.URL, "", ""), "")
-		if quiet = false; ready {
+		if quiet.Store(false); ready {
 			if err := x.ensureTemplates(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}
-		quiet = true
+		quiet.Store(true)
 		s := NewIndexer(nil, x, nil, nil, nil)
 		s.probeMax = 100 * time.Millisecond
 		start := time.Now()
