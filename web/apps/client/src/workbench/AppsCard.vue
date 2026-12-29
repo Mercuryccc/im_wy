@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 我的应用：本系统自带的功能和本人有权登录的接入系统，内容和顺序都以服务端返回的为准。
- * 不能用的应用不做成按钮，说明文字换成原因；降级模式下接入系统和 AI 助手都不能用（workbench.md、ai.md）。
+ * 不能用的应用不做成按钮，说明文字换成原因；降级模式下都不能用（workbench.md、notices.md、spaces.md、ai.md）。
  */
 import { computed, reactive } from 'vue'
 import { WorkbenchBuiltinAI, WorkbenchBuiltinNotices, WorkbenchBuiltinSpaces, WorkbenchKindSSO, type WorkbenchApp } from '@im/protocol'
@@ -21,8 +21,7 @@ const broken = reactive(new Set<number>())
 
 const tiles = computed(() =>
   apps.value.data.items.map((app) => {
-    const remote = isSystem(app) || app.key === WorkbenchBuiltinAI
-    const reason = !app.available ? app.unavailable_msg || `${app.name}暂不可用` : remote && connection.value === 'degraded' ? '恢复连接后可用' : ''
+    const reason = !app.available ? app.unavailable_msg || `${app.name}暂不可用` : connection.value === 'degraded' ? '恢复连接后可用' : ''
     const busy = isSystem(app) && opening.has(app.app_id ?? 0)
     return {
       app,

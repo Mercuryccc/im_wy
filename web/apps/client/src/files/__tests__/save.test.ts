@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 
-const h = vi.hoisted(() => ({ addFile: vi.fn(), toast: vi.fn(), refresh: vi.fn(), go: vi.fn(), desktop: false, invoke: vi.fn() }))
+const h = vi.hoisted(() => ({ addFile: vi.fn(), toast: vi.fn(), refresh: vi.fn(), go: vi.fn(), goNotices: vi.fn(), offline: false, desktop: false, invoke: vi.fn() }))
 
 vi.mock('../../client', () => ({ im: { spaces: { addFile: h.addFile }, rest: { resolveUrl: (p: string) => (/^https?:/.test(p) ? p : `https://im.example${p}`) } } }))
 vi.mock('../../desktop/bridge', () => ({ isDesktop: () => h.desktop, invoke: h.invoke }))
+vi.mock('../../im/direct', () => ({ needsServer: (name: string) => name, blockedOffline: (text: string) => h.offline && !h.toast(text) }))
+vi.mock('../../notices/route', () => ({ go: h.goNotices }))
 vi.mock('../../im/notify', () => ({ toast: h.toast }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
@@ -87,6 +89,16 @@ describe('消息里的网址', () => {
     h.desktop = false
     h.invoke.mockResolvedValue(undefined)
     vi.stubGlobal('location', { href: 'https://im.example/' })
+  })
+
+  it('降级时公告和文件库的地址不跳走，说明原因', () => {
+    h.offline = true
+    for (const path of ['notices/88', 'spaces/3/entries/901']) expect(click(`https://im.example/${path}`)).toHaveBeenCalled()
+    expect(h.toast.mock.calls.flat()).toEqual(['公告', '文件库'])
+    h.offline = false
+    expect([h.go, h.goNotices].flatMap((f) => f.mock.calls)).toEqual([])
+    click('https://im.example/notices/88')
+    expect(h.goNotices).toHaveBeenCalledWith({ at: 'detail', id: 88 })
   })
 
   it('本服务器的文件库地址在应用内打开，其他照常', () => {

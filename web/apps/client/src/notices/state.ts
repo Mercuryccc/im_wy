@@ -195,8 +195,10 @@ async function loadCounts(): Promise<void> {
 /**
  * 现在要弹的重要公告：先弹最新的一条。正在看一条还没点“已阅”的公告全文时先不弹，
  * 全文页里也有“我已阅读”；没点就离开的会再弹出来。
+ * 降级时先收起：点“已阅”要服务器，一直挡着就不能聊天。重新连上后按服务端的列表重取，还没点的再弹。
  */
 export const popup = computed<NoticeSummary | undefined>(() => {
+  if (connection.value === 'degraded') return undefined
   const r = route.value
   if (view.value === 'notices' && r.at === 'detail' && unacked.value.some((n) => n.id === r.id)) return undefined
   return unacked.value[0]

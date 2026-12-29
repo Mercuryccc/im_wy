@@ -10,10 +10,9 @@ import { askFiles } from '../ai/chats'
 import { QUESTION_MAX, warnPasteOver } from '../ai/question'
 import ImIcon from '../components/ImIcon.vue'
 import { fileTime, recentRow } from '../files/rows'
-import { go as goFiles } from '../files/state'
+import { openFiles, openNotices } from '../files/links'
 import { aiProblem, aiStatus, mayUsePublic, pickedOption, PUBLIC_NOTE, useAiStatus } from '../im/ai'
 import { book, bookTick, me, meProfile } from '../im/session'
-import { go as goNotices } from '../notices/route'
 import { composeOptions } from '../notices/state'
 import AppsCard from './AppsCard.vue'
 import { greeting, todayText } from './greeting'
@@ -62,7 +61,7 @@ function submit(): void {
           v-if="composeOptions"
           type="button"
           class="btn"
-          @click="goNotices({ at: 'compose', draftId: 0 })"
+          @click="openNotices({ at: 'compose', draftId: 0 })"
         >
           <ImIcon
             name="notice-horn"
@@ -159,7 +158,7 @@ function submit(): void {
             :sub="notices.status === 'ready' && notices.data.items.length ? (notices.data.unread ? `${notices.data.unread} 条未读` : '都已读') : undefined"
             more="全部公告"
             :status="notices.status"
-            @more="goNotices({ at: 'list', tab: 'all' })"
+            @more="openNotices({ at: 'list', tab: 'all' })"
             @retry="loadNotices"
           >
             <div class="rows">
@@ -168,7 +167,7 @@ function submit(): void {
                 :key="n.id"
                 type="button"
                 class="row"
-                @click="goNotices({ at: 'detail', id: n.id })"
+                @click="openNotices({ at: 'detail', id: n.id })"
               >
                 <span :class="n.important ? 'st s-bad' : 'tg'">{{ n.important ? '重要' : noticeScopeLabel(n.scope_kind) }}</span>
                 <span class="rt"><b class="ell">{{ n.title }}</b><small class="ell num">{{ n.publish_dept.name }} · {{ fileTime(n.published_at) }}</small></span>
@@ -193,7 +192,7 @@ function submit(): void {
             title="文件库"
             more="全部空间"
             :status="files.status"
-            @more="goFiles({ at: 'home' })"
+            @more="openFiles({ at: 'home' })"
             @retry="loadFiles"
           >
             <div class="qts">
@@ -221,7 +220,7 @@ function submit(): void {
                 :key="f.key"
                 type="button"
                 class="row file"
-                @click="goFiles({ at: 'entry', spaceId: f.spaceId, entryId: f.entryId })"
+                @click="openFiles({ at: 'entry', spaceId: f.spaceId, entryId: f.entryId })"
               >
                 <span
                   class="ft"

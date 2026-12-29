@@ -56,6 +56,18 @@ describe('重要公告弹窗', () => {
     expect(h.api.list).toHaveBeenCalledTimes(1)
   })
 
+  it('降级时收起，不挡住聊天；恢复后按服务端的列表再弹', async () => {
+    session.connection.value = 'reconnecting'
+    expect(state.popup.value?.id).toBe(88)
+    session.connection.value = 'degraded'
+    await settle()
+    expect(state.popup.value).toBeUndefined()
+    h.api.list.mockResolvedValue(page([summary(87)]))
+    session.connection.value = 'online'
+    await settle()
+    expect(state.popup.value?.id).toBe(87)
+  })
+
   it('点“已阅”后弹下一条；没提交成功的留着并说明原因', async () => {
     h.api.ack.mockRejectedValueOnce(new TypeError('offline'))
     expect(await state.ack(88)).toContain('网络')
