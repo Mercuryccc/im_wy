@@ -820,8 +820,8 @@ func (s *Server) openUpload(c *gin.Context) {
 	if name == "" {
 		name = fh.Filename
 	}
-	if name == "" || openRunes(name) > 255 {
-		x.fail(openInvalid("文件名不能为空，最多 255 个字符"))
+	if fileNameProblem(name, fileNameMax) != "" {
+		x.fail(openInvalid("文件名不合规：1～255 个字符，不能有特殊字符"))
 		return
 	}
 	x.summary += " · " + name
