@@ -470,7 +470,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | --- | --- |
 | `GET /api/v1/ca/certs`、`/ca`、`/ca/root.crt`、`/ca/root.pem` | 不要求登录，返回真实的根证书和设备 CA 证书。`/ca` 是一个占位页，只有根证书的 SHA-256 指纹和两个下载链接 |
 | `POST /api/v1/ca/device-cert` | 只给 Windows 终端用，其他平台返回 403 `p2p_not_allowed`，`details.platform` 为终端类型。证书请求解析失败、公钥不是 P-256、或自签名无效，返回 400 `invalid_csr`。<br>用设备 CA 签发真实证书：CN=<user_id>/<device_id>，SAN 是 `urn:im:user:…`、`urn:im:device:…`，有效期 7 天，`not_before` 提前 5 分钟，`renew_after` 为 24 小时后，序列号是 32 位十六进制。每个终端每小时 10 次，超过返回 429。签发后用 `p2p.peers` 增量推给其他参与的终端 |
-| `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
+| `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书，只给序列号。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
 | `p2p.peers`、`ca_renew` | Windows 终端都算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；这次没有上报能用的 `lan_addrs` 时不出现在别人的地址表里（地址的取舍和真实服务相同）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
 | `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`、`id_conflict`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送；引用的消息找不到，或者不是签名里 `quote.sender_id` 发的，去掉引用 |
 
@@ -555,7 +555,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST /open/v1/messages/{message_id}/recall` | 只能撤回本应用发的消息，撤回时限内有效（默认 2 分钟），超时 `recall_expired`。消息标记为 `recalled{by_kind: app}`、内容清空，同时追加撤回的系统事件（`actor_kind: app`）并推 `msg.push`；重复撤回返回同样的结果 |
 | `PUT /open/v1/cards/{message_id}`、`card_updated` | 不限时间，整体替换卡片内容。不是卡片返回 `invalid_request`，已撤回返回 `message_recalled`。成功后给会话全部成员的在线终端推 `card_updated` |
 | `GET /open/v1/contacts/departments`、`users`、`users/{user_id}`，`POST /open/v1/contacts/users/resolve` | 只返回可见范围内、启用状态的部门和人员；`dept_id` 不在范围内、人员不存在、已停用或不在范围内都返回 `not_found`；支持 `recursive` 和游标分页。resolve 支持工号、手机号（去掉空格、`-`、开头的 `+86`）和邮箱（按后台录入的，不分大小写），不在范围内的为 null |
-| `POST /open/v1/files` | multipart 的 `file` 字段，可用 `name` 覆盖文件名，最大 100 MB（`file_too_large`），文件为空时 `invalid_request`。按 `purpose: open` 存进文件表，返回 201 |
+| `POST /open/v1/files` | multipart 的 `file` 字段，可用 `name` 覆盖文件名，最大 100 MB（`file_too_large`），文件为空、文件名不符合规则（[http/files.md](http/files.md)）时 `invalid_request`。按 `purpose: open` 存进文件表，返回 201 |
 | `POST /hooks/robot/{key}` | 检查顺序：地址（群已解散也算不存在）→ 停用 → 全局开关与部门 → IP → 签名（钉钉算法，5 分钟窗口）→ 每分钟 20 条 → 请求体。分三种格式解析：格式对不上返回 `robot_format_mismatch`，不支持的类型返回 `robot_msgtype_unsupported`。@ 按手机号和工号找群里启用状态的成员，最多 20 人，`@all` 和 `isAtAll` 忽略。消息以 `sender_kind: robot` 写进群并推 `msg.push`。响应 `{errcode, errmsg, code?, message_id?}`，`errcode` 等于 HTTP 状态；429 带 `Retry-After`。其他方法返回 405 |
 | `GET /.well-known/openid-configuration`、`/oauth2/jwks` | issuer 等于请求的 `scheme://Host`；JWKS 是当前密钥加上保留期内的旧密钥，带 `Cache-Control: max-age=300` |
 | `GET`、`POST /oauth2/authorize` | 按 sso.md 的「处理结果」表实现：`client_id`、`redirect_uri` 不对时跳 `/login?sso_error=…`；其他参数错误跳回 `redirect_uri?error=…&state=…`；支持 `prompt`（none/login）、`max_age`、`login_hint`、PKCE（只支持 S256）；参数的长度、`code_challenge` 的长度照文档检查，带 `request`、`request_uri` 时报不支持。有会话且在范围内时直接签发 5 分钟的授权码；否则暂存登录请求（10 分钟），跳 `/login?sso_req=sr_…` |

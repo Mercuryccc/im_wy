@@ -553,10 +553,11 @@
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |
 | 降级模式 · 补传 | offline.md、stub.md | `sync.offline` 的 `reason` 增加 `id_conflict`：消息 ID 已被别人的消息或别的会话的消息占用，不再当作 `exists`。客户端要保留原文，自己发的换一个消息 ID 重签再补传。接口桩一致 |
 | 降级模式 · 补传 | offline.md | 字段不变。发送者已经离开会话的，只收仍在会话里的成员代交的，本人提交返回 `not_member`；补传的文件一律用签名里的文件名（搜索、下载也是），文件名是文件策略不允许的类型时返回 `file_mismatch`。接口桩一致 |
+| 降级模式 · 吊销列表，开放平台 · 群机器人，文件库 · 登记文件，接口桩 | offline.md、ws.md、hooks.md、http/apps.md、http/spaces.md、stub.md | 吊销列表（`GET /api/v1/ca/crl`、`ca_crl`）的每一项只剩 `serial`，去掉 `user_id`、`device_id`、`revoked_at`、`reason`，终端只按序列号判断。存进文件库时没给名称的，先从原名里去掉改变文字方向的字符。接口桩的应用上传、补传按文件名规则检查。写明机器人推送地址不随添加人失效。待确认：添加人离开要不要提醒（apps.md）、看不见的消息要不要拒绝（ws.md） |
 | 文件 · 预览转换与正文抽取，管理后台 · 运行监控 | http/files.md | 接口不变。同一个人短时间内传得多时，超出的抽取、转换任务进新的慢队列 `file.text_slow`（正文抽取（大批））、`file.preview_slow`（文件预览转换（大批）），`queues` 里多出这两条；抽取 PDF 的子进程占用内存太多时退出，时限由 30 秒改为 10 秒 |
 | AI · 公网敏感词、知识库问答 | http/ai.md | 接口不变。敏感词的两个汉字之间隔着空格、换行、`·`、`-` 等不超过 4 个时也算命中。知识库问答的提示词要求模型不写网址和链接；写明 AI 写的内容里外部地址不能点 |
 | 账号与登录 · 刷新令牌与建连，管理后台 · 远程擦除 | http/auth.md、http/admin.md、ws.md、stub.md | 字段不变。刷新令牌、WebSocket `auth` 时，令牌是被擦除的那台终端的才返回 `device_wiped`、把擦除进度改为已送达；只有设备 ID 对得上的返回 `unauthorized` |
-| 即时通讯 · 会话对象 | http/convs.md | 已退出、被移出、群已解散的群聊，会话对象里的 `name` 是离开时的群名，`owner_id`、`mute_all` 不出现，`member_count` 为 0 |
+| 即时通讯 · 会话对象 | http/convs.md、messages.md | 已退出、被移出、群已解散的群聊，会话对象里的 `name` 是离开时的群名，`owner_id`、`mute_all` 不出现，`member_count` 为 0；转发已离开的群的消息时，聊天记录标题用离开时的群名 |
 | 文件 · 文件名规则 | http/files.md、http/spaces.md、offline.md、stub.md | 文件名、目录名不能含改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），上传、重命名、应用上传返回 `invalid_char`，补传判为 `invalid_content`；U+200D（表情用）不受影响 |
 | 开放平台与统一认证 · 单点退出，管理后台 · 运行监控 | sso.md | 接口不变。退出通知一次请求最多等 5 秒、一条通知最多 30 秒；CAS 的对方返回 5xx 时不再发其余票据，等重试；每个系统最多记 20 张票据；按应用分成 4 条队列，`queues` 里多出 `sso.logout_2` 到 `sso.logout_4` |
 | 即时通讯 · 消息收发 | ws.md | 待确认加一条：普通成员一条消息最多 @ 多少人（建议 20，等负责人定），现在不限 |
