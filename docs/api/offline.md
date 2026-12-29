@@ -159,7 +159,7 @@
 | --- | --- | --- |
 | 禁用账号 | [http/admin.md](http/admin.md) | `account_disabled` |
 | 管理员移除终端 | [http/admin.md](http/admin.md) | `device_removed` |
-| 远程擦除 | [http/admin.md](http/admin.md) | `device_wiped` |
+| 远程擦除；登录、刷新时因为别的账号在这台机器上的终端已被远程擦除而被拒 | [http/admin.md](http/admin.md)、[http/auth.md](http/auth.md) | `device_wiped` |
 | 退出登录 | [http/auth.md](http/auth.md) | `logged_out` |
 | 被强制下线、被同类型终端挤下线、在其他终端改密后被下线 | [http/auth.md](http/auth.md)、[ws.md](ws.md) 的 `kicked` | `kicked` |
 

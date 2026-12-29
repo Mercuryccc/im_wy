@@ -267,7 +267,7 @@ func TestWipedDevice(t *testing.T) {
 			t.Errorf("别人登录算成送达了：%s", at)
 		}
 		if len(audit.got) != 2 || audit.got[0].Action != "auth.login_failed" || audit.got[0].Detail["device_id"] != res.DeviceID || audit.got[1].Action != "auth.device_wiped" ||
-			audit.got[1].Summary != "周敏登录着的电脑收到了对李娜的终端下达的清除指令" {
+			audit.got[1].Summary != "周敏使用的终端收到了对李娜的 Windows 终端下达的清除指令" || audit.got[1].Detail["by_device_id"] != nil {
 			t.Errorf("日志 = %+v", audit.got)
 		}
 		sent := e.clock.Now()
@@ -401,18 +401,25 @@ func TestWipedOtherDeviceEndsSession(t *testing.T) {
 			return e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: no, Password: testPassword,
 				Device: protocol.AuthLoginDevice{Platform: "windows", ID: id, OtherIDs: others}})
 		}
-		logs := func(want ...string) { // “动作 操作人 对象 终端”
+		logs := func(want ...string) { // “动作 操作人 对象 终端”，别人的后面还有收到指令的终端
 			t.Helper()
 			got := []string{}
 			for _, x := range audit.got {
-				got = append(got, fmt.Sprintf("%s %d %s %v", x.Action, x.ActorID, x.Target, x.Detail["device_id"]))
+				line := fmt.Sprintf("%s %d %s %v", x.Action, x.ActorID, x.Target, x.Detail["device_id"])
+				if x.Action == "auth.device_wiped" {
+					line += fmt.Sprintf(" %v %s", x.Detail["by_device_id"], x.TargetLabel)
+				}
+				if got = append(got, line); x.IP != "10.10.3.21" {
+					t.Errorf("%s 的 IP = %q", line, x.IP)
+				}
 			}
 			if audit.got = nil; !slices.Equal(got, want) {
 				t.Errorf("日志 = %q，应为 %q", got, want)
 			}
 		}
-		wiped := func(by, of int64, id string) string {
-			return fmt.Sprintf("auth.device_wiped %d user:%d %s", by, of, id)
+		names := map[int64]string{a: "李娜（IT0002）", b: "周敏（IT0003）"}
+		wiped := func(by, of int64, id, on string) string {
+			return fmt.Sprintf("auth.device_wiped %d user:%d %s %s %s", by, of, id, on, names[of])
 		}
 		e.seed.setWipe(t, first.DeviceID)
 
@@ -423,9 +430,9 @@ func TestWipedOtherDeviceEndsSession(t *testing.T) {
 		if n := e.notes.closes; len(n) != 1 || n[0] != (closeRec{now.DeviceID, protocol.WSCloseUnauthenticated}) {
 			t.Errorf("断开的连接 = %+v", n)
 		}
-		logs(wiped(b, a, first.DeviceID))
+		logs(wiped(b, a, first.DeviceID, now.DeviceID))
 		wantErr(t, refresh(now.RefreshToken, now.DeviceID, first.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped) // 没清干净，再来一次
-		logs(wiped(b, a, first.DeviceID))
+		logs(wiped(b, a, first.DeviceID, now.DeviceID))
 
 		now = e.login("IT0003", "windows", "")
 		audit.got = nil
@@ -433,7 +440,7 @@ func TestWipedOtherDeviceEndsSession(t *testing.T) {
 		if e.me(now.AccessToken) != http.StatusUnauthorized || e.me(phone.AccessToken) != http.StatusOK {
 			t.Error("登录被拒后，应只有这台电脑上的登录失效")
 		}
-		logs(fmt.Sprintf("auth.login_failed %d user:%d %s", b, b, first.DeviceID), wiped(b, a, first.DeviceID))
+		logs(fmt.Sprintf("auth.login_failed %d user:%d %s", b, b, first.DeviceID), wiped(b, a, first.DeviceID, now.DeviceID))
 
 		// 已换发过的刷新令牌照样算重复使用，整个会话吊销。
 		now = e.login("IT0003", "windows", "")
@@ -443,14 +450,14 @@ func TestWipedOtherDeviceEndsSession(t *testing.T) {
 		if e.me(r.AccessToken) != http.StatusUnauthorized {
 			t.Error("旧令牌再次出现，会话应吊销")
 		}
-		logs(fmt.Sprintf("auth.refresh_reused %d user:%d %s", b, b, now.DeviceID), wiped(b, a, first.DeviceID))
+		logs(fmt.Sprintf("auth.refresh_reused %d user:%d %s", b, b, now.DeviceID), wiped(b, a, first.DeviceID, now.DeviceID))
 
 		// 两个账号的都下达了：别人的排在前面，自己的照样记成送达；别人的各写一条。
 		e.seed.setWipe(t, now.DeviceID)
 		if err := wantErr(t, login("IT0004", "", first.DeviceID, now.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped); err.Details["device_id"] != first.DeviceID {
 			t.Errorf("details = %v", err.Details)
 		}
-		logs(fmt.Sprintf("auth.login_failed %d user:%d %s", c, c, first.DeviceID), wiped(c, a, first.DeviceID), wiped(c, b, now.DeviceID))
+		logs(fmt.Sprintf("auth.login_failed %d user:%d %s", c, c, first.DeviceID), wiped(c, a, first.DeviceID, "<nil>"), wiped(c, b, now.DeviceID, "<nil>"))
 		wantErr(t, login("IT0003", "", first.DeviceID, now.DeviceID), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 		_, own := e.seed.wipeDelivered(t, now.DeviceID)
 		if _, other := e.seed.wipeDelivered(t, first.DeviceID); !own || other {
