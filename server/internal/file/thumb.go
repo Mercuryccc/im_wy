@@ -74,11 +74,11 @@ func (s *Service) RegisterTasks(reg *task.Registry) {
 	reg.Handle(KindPreviewSlow, func(ctx context.Context, t *task.Task) error { return s.handleOffice(ctx, t, true) })
 	reg.Handle(KindExtractText, s.handleText)
 	reg.Handle(KindExtractTextSlow, s.handleText)
-	reg.Handle(KindThumbnail, s.handleThumb)
-	reg.Handle(KindThumbnailSlow, s.handleThumb)
+	reg.Handle(KindThumbnail, func(ctx context.Context, t *task.Task) error { return s.handleThumb(ctx, t, false) })
+	reg.Handle(KindThumbnailSlow, func(ctx context.Context, t *task.Task) error { return s.handleThumb(ctx, t, true) })
 }
 
-func (s *Service) handleThumb(ctx context.Context, t *task.Task) error {
+func (s *Service) handleThumb(ctx context.Context, t *task.Task, slow bool) error {
 	var job thumbJob
 	if err := t.Decode(&job); err != nil {
 		return err
@@ -87,7 +87,7 @@ func (s *Service) handleThumb(ctx context.Context, t *task.Task) error {
 	if err != nil || len(id) != len(BlobID{}) {
 		return task.Permanent(fmt.Errorf("file: 缩略图任务的 blob ID 不对：%q", job.Blob))
 	}
-	return s.thumbnail(ctx, BlobID(id), func() (*sql.Tx, error) { return t.Tx(ctx) })
+	return s.thumbnail(ctx, BlobID(id), slow, func() (*sql.Tx, error) { return t.Tx(ctx) })
 }
 
 // queueThumb 在事务 q 里给 blob 安排缩略图：名称是能生成缩略图的图片、blob 还是 none 时改为 pending 并写任务，slow 决定进哪条队列。
@@ -110,17 +110,21 @@ func (s *Service) queueThumb(ctx context.Context, q *db.Queries, blob BlobID, na
 // badImage 是图片本身的问题（读不出、太大、解码太慢），重试也不会好，缩略图记为 failed。
 type badImage struct{ error }
 
-// thumbnail 为 blob 生成缩略图。begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
-func (s *Service) thumbnail(ctx context.Context, id BlobID, begin func() (*sql.Tx, error)) error {
+// errThumbBusy 是占内存多的图没有轮到名额（thumbSlot），改到慢队列里等。
+var errThumbBusy = errors.New("file: 正在解另一张占内存多的图")
+
+// thumbnail 为 blob 生成缩略图，slow 表示在慢队列里。begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
+func (s *Service) thumbnail(ctx context.Context, id BlobID, slow bool, begin func() (*sql.Tx, error)) error {
 	b, err := s.q.GetBlob(ctx, id[:])
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.ThumbStatus != protocol.FileThumbPending) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	jpg, err := s.makeThumb(ctx, id, b.DekWrapped, b.Size)
+	jpg, err := s.makeThumb(ctx, id, b.DekWrapped, b.Size, slow)
+	busy := errors.Is(err, errThumbBusy)
 	var bad badImage
-	if err != nil && !errors.As(err, &bad) {
+	if err != nil && !busy && !errors.As(err, &bad) {
 		return err
 	}
 	tx, txErr := begin()
@@ -130,6 +134,10 @@ func (s *Service) thumbnail(ctx context.Context, id BlobID, begin func() (*sql.T
 	q := s.q.WithTx(tx)
 	if status, err := q.LockThumb(ctx, id[:]); err != nil || status != protocol.FileThumbPending {
 		return err // 期间被别的任务处理了
+	}
+	if busy {
+		_, err := task.EnqueueTo(ctx, q, KindThumbnailSlow, thumbJob{Blob: hex.EncodeToString(id[:])}, s.now())
+		return err
 	}
 	if bad.error != nil {
 		s.log.WarnContext(ctx, "thumbnail failed", "blob", hex.EncodeToString(id[:]), "err", bad.error)
@@ -151,7 +159,7 @@ func (s *Service) thumbnail(ctx context.Context, id BlobID, begin func() (*sql.T
 }
 
 // makeThumb 解密原图并生成 JPEG 缩略图。
-func (s *Service) makeThumb(ctx context.Context, id BlobID, wrapped []byte, size int64) ([]byte, error) {
+func (s *Service) makeThumb(ctx context.Context, id BlobID, wrapped []byte, size int64, slow bool) ([]byte, error) {
 	if size > thumbMaxBytes {
 		return nil, badImage{fmt.Errorf("原图 %d 字节，超过 %d", size, thumbMaxBytes)}
 	}
@@ -165,11 +173,11 @@ func (s *Service) makeThumb(ctx context.Context, id BlobID, wrapped []byte, size
 	if err = errors.Join(err, r.Close()); err != nil {
 		return nil, err
 	}
-	return s.renderThumb(ctx, buf.Bytes())
+	return s.renderThumb(ctx, buf.Bytes(), slow)
 }
 
 // renderThumb 把原图 data 变成 JPEG 缩略图。特制的图能让解码库越界，这时也算图片的问题。
-func (s *Service) renderThumb(ctx context.Context, data []byte) (_ []byte, err error) {
+func (s *Service) renderThumb(ctx context.Context, data []byte, slow bool) (_ []byte, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = badImage{fmt.Errorf("解码出错：%v", p)}
@@ -179,16 +187,12 @@ func (s *Service) renderThumb(ctx context.Context, data []byte) (_ []byte, err e
 	if err != nil {
 		return nil, err
 	}
-	if mem > thumbHeavy { // 等的时候看着 im-worker 是不是要停
-		select {
-		case s.thumbSlot <- struct{}{}:
-			defer func() { <-s.thumbSlot }()
-		case <-task.Stopping(ctx):
-			return nil, task.ErrStopped
-		case <-ctx.Done(): // 等不到，由任务重试
-			return nil, ctx.Err()
+	if mem > thumbHeavy {
+		if err := s.takeThumbSlot(ctx, slow); err != nil {
+			return nil, err
 		}
-		select { // 两个同时有时上面是随便选的
+		defer func() { <-s.thumbSlot }()
+		select { // 要停和有名额同时发生时，takeThumbSlot 是随便选的
 		case <-task.Stopping(ctx):
 			return nil, task.ErrStopped
 		default:
@@ -203,6 +207,26 @@ func (s *Service) renderThumb(ctx context.Context, data []byte) (_ []byte, err e
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// takeThumbSlot 占住 thumbSlot。快队列不等，正占着时返回 errThumbBusy：等的时候也占着队列的位置，排在后面的普通照片轮不到。
+func (s *Service) takeThumbSlot(ctx context.Context, slow bool) error {
+	if !slow {
+		select {
+		case s.thumbSlot <- struct{}{}:
+			return nil
+		default:
+			return errThumbBusy
+		}
+	}
+	select {
+	case s.thumbSlot <- struct{}{}:
+		return nil
+	case <-task.Stopping(ctx): // im-worker 要停
+		return task.ErrStopped
+	case <-ctx.Done(): // 等不到，由任务重试
+		return ctx.Err()
+	}
 }
 
 // checkImage 按图片头判断能不能解，不能的返回 badImage；mem 是解码估计要占的内存。
