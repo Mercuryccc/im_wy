@@ -1,7 +1,9 @@
 /** 降级直连里靠时间先后才碰得到的情况：启动途中连上服务器、发到一半恢复、换过证书、补传只成了一部分等。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { encodeHlc, HlcClock } from '../hlc'
-import type { StoredMessage } from '../store-adapter'
+import { createDesktopSyncStore, type Invoke } from '../desktop-store'
+import { compareMessageOrder, encodeHlc, HlcClock } from '../hlc'
+import { createMemorySyncStore, type StoredMessage } from '../store-adapter'
+import { uuid7 } from '../uuid7'
 import { toStored } from './message'
 import { FakeServer, Terminal } from './test-terminal'
 
@@ -43,6 +45,49 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+/** 桌面端的本地库：每次读写 1 毫秒，退出登录只关库，内容还在。put 是写消息的次数。 */
+function desktopStore() {
+  const db = createMemorySyncStore(compareMessageOrder) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+  const seen = { put: 0 }
+  // Rust 收到的字段是 null 时删掉，内存实现里是 undefined
+  const plain = (v: unknown): unknown => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x ?? undefined])) : (v ?? undefined))
+  const invoke = async (cmd: string, args?: Record<string, unknown>) => {
+    if (args?.op === 'putMessage') seen.put += 1
+    await wait(1)
+    if (cmd !== 'local_db_call') return null
+    return (await db[args!.op as string]!(...Object.values(args!.args as object).map(plain))) ?? null
+  }
+  return { seen, store: createDesktopSyncStore(invoke as Invoke) }
+}
+
+describe('退出登录时编号被占用的正标到一半', () => {
+  it.each([0, 5, 20])('再登录后，换了编号的到了不重复（标了 %i 条以后退出）', async (after) => {
+    const server = newServer()
+    const { seen, store } = desktopStore()
+    const [wang, zhang] = [new Terminal(server, 9), new Terminal(server, 17, undefined, store)]
+    void store.open(17)
+    for (const t of [wang, zhang]) await Promise.all([t.login(), run(100)])
+    for (const t of [wang, zhang]) t.down()
+    for (let i = 0; i < 30; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`第 ${i} 条`))
+    await run(10_000)
+    const sent = await wang.sync.listMessages(DIRECT)
+    server.judge = () => ({ reason: 'id_conflict' })
+    seen.put = 0
+    zhang.back()
+    for (let i = 0; i < 5_000 && seen.put <= after; i++) await run(1)
+    expect(seen.put).toBe(after + 1)
+
+    zhang.set('connecting')
+    await Promise.all([zhang.direct.stop(), zhang.sync.stop(), run(1_000)])
+    void store.open(17)
+    await Promise.all([zhang.login(), run(5_000)])
+    for (const m of sent) server.add({ conv_id: DIRECT, id: uuid7(), sender_kind: 'user', sender_id: 9, kind: 'text', content: m.content, hlc: m.hlc, origin: 'p2p' })
+    await run(5_000)
+    const [texts] = await Promise.all([zhang.texts(DIRECT), run(100)])
+    expect(texts.sort()).toEqual(sent.map((m) => (m.content as { text: string }).text).sort())
+  })
 })
 
 describe('启动时本地数据还没读完就连上服务器', () => {

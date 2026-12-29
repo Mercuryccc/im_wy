@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DownloadSnapshot } from './download'
 import { RestClient } from './rest'
-import { STICKER_BOX, downloadListText, downloadView, fitImage, formatEta, formatSpeed, isImageFile, messageFile, stickerProblem, uploadView } from './media'
+import { STICKER_BOX, downloadListText, downloadView, fitImage, formatEta, formatSpeed, isImageFile, messageFile, stickerProblem, stickerSizeError, uploadView } from './media'
 import { ApiError } from './rest'
 import type { UploadSnapshot } from './upload'
 
@@ -206,6 +206,11 @@ describe('收藏表情', () => {
     expect(stickerProblem('说明.pdf', 2000)).toBe('只能添加 GIF、PNG、JPG 或 WebP 图片')
     expect(stickerProblem('大图.png', 1024 * 1024 + 1)).toBe('表情图片不能超过 1 MB')
     expect(stickerProblem('空.png', 0)).toBe('图片是空的')
+  })
+
+  it('服务端说宽或高太大：写明上限；别的原因不管', () => {
+    for (const field of ['file_id', 'content.file.id']) expect(stickerSizeError({ fields: { [field]: 'too_large_dimensions' } })).toBe('图片太大，宽和高都不能超过 2048 像素')
+    for (const details of [undefined, {}, { fields: { file_id: 'not_image' } }]) expect(stickerSizeError(details)).toBeUndefined()
   })
 
   it('表情消息按原图比例缩进 160 × 160，小图不放大', () => {

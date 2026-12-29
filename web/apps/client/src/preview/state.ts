@@ -8,6 +8,7 @@ import type { AISource, FileRef } from '@im/protocol'
 import { im } from '../client'
 import { isDesktop } from '../desktop/bridge'
 import { serverUrl } from '../desktop/external'
+import { mainImage } from '../im/image-bytes'
 import { activeConvId, filesPath, meId, noticesPath, view } from '../im/session'
 import { ScriptMissing } from './script'
 
@@ -152,9 +153,10 @@ async function load(mine: number): Promise<void> {
     }
     const blob = await im.files.previewContent(id)
     const text = p.kind === 'text' ? await blob.text() : ''
+    const shown = p.kind === 'image' ? await mainImage(blob) : blob
     if (mine !== token) return
     if (p.kind === 'text') show({ at: 'text', text, truncated: !!p.truncated })
-    else if (p.kind === 'image') show({ at: 'image', url: URL.createObjectURL(blob) })
+    else if (p.kind === 'image') show({ at: 'image', url: URL.createObjectURL(shown) })
     else show({ at: 'none', reason: reasonText(undefined) })
   } catch (e) {
     if (mine === token) onError(e, mine)

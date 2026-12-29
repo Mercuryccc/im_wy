@@ -286,14 +286,15 @@ func TestSummarizeSlow(t *testing.T) {
 	e.idle(t)
 }
 
-// 拆成十几段：一段比平均的慢也做得完，各段写到要求的字数，合并时最后一个要点都在。
+// 拆成十几段：每段等首选的时间都比平均的长，各段写到要求的字数，合并时最后一个要点都在。
 func TestSummarizeMany(t *testing.T) {
 	e := newSummaryEnv(t)
 	e.bulk(t, 2000, func(i int) string { return fmt.Sprintf("第%d条", i) })
-	e.svc.longest = 4 * time.Second
+	limits := watchLimits(e.env)
 	words := regexp.MustCompile(`不超过 (\d+) 字`)
 	var model *fakeModel
 	parts, joined := 0, ""
+	var early []time.Duration // 各段等首选最多等多久
 	model = newModel(t, func(w http.ResponseWriter, r *http.Request) {
 		m := (<-model.got).Messages
 		x := words.FindStringSubmatch(m[0].Content)
@@ -305,9 +306,7 @@ func TestSummarizeMany(t *testing.T) {
 			says("好")(w, r)
 			return
 		}
-		if parts++; parts == 1 {
-			time.Sleep(time.Second)
-		}
+		parts, early = parts+1, append(early, limits.last()/2)
 		n, _ := strconv.Atoi(x[1])
 		last := fmt.Sprintf("\n要点%d。", parts)
 		says(strings.Repeat("长", n-len([]rune(last)))+last)(w, r)
@@ -318,6 +317,9 @@ func TestSummarizeMany(t *testing.T) {
 		t.Fatalf("分了 %d 段，%q", parts, got)
 	}
 	e.idle(t)
+	if least := slices.Min(early); least <= e.svc.longest/17 { // 16 段加上合并
+		t.Errorf("有一段只等首选 %v", least)
+	}
 	for i := range parts {
 		if !strings.Contains(joined, fmt.Sprintf("要点%d。", i+1)) {
 			t.Errorf("第 %d 段的最后一个要点没有了", i+1)

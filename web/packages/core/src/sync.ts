@@ -19,6 +19,7 @@ import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
 import { decodeRaw, localContent } from './p2p/message'
+import { stickerSizeError } from './media'
 import { answersMe } from './present'
 import { ApiError } from './rest'
 import { WsRequestError } from './ws'
@@ -219,6 +220,11 @@ function wordsOf(kind: string, content: unknown): string {
   const c = (content ?? {}) as { text?: string; file?: { name: string; size: number } }
   return JSON.stringify([kind, c.text, c.file?.name, c.file?.size])
 }
+/** 直连收到的 msg 和本机同一个编号的是不是同一条：发送者、内容都一样。撤回了的没有内容可比，只看发送者。 */
+export function sameDirect(known: StoredMessage, msg: Pick<StoredMessage, 'sender_id' | 'kind' | 'content'>): boolean {
+  if ((known.sender_kind ?? 'user') !== 'user' || known.sender_id !== msg.sender_id) return false
+  return (!!known.recalled && !known.p2p?.raw) || receivedKey(known).words === wordsOf(msg.kind, msg.content)
+}
 /** 发送者签的时间：收到时晚于本机时钟的，本机存的 hlc 改早过（displayHlc），服务端存的是原来的。 */
 const sentHlc = (m: StoredMessage): string => decodeRaw(m.p2p?.raw)?.hlc ?? m.hlc
 function receivedKey(m: StoredMessage): ReceivedKey {
@@ -395,6 +401,8 @@ export class SyncEngine {
     if (this.started) return
     this.started = true
     this.myId = this.client.user?.id ?? 0
+    // 退出时没做完的可能在关了的库上又读过一遍，读到的是空的
+    this.received = this.renumbered = undefined
     this.offs.push(this.client.onPush((frame) => this.handlePush(frame)))
     let up = isConnected(this.client.state)
     this.offs.push(
@@ -1652,13 +1660,13 @@ export class SyncEngine {
     this.events.emit('conversations', undefined)
   }
 
-  /** 直连消息入库（自己发的和收到的）：更新会话的最后一条，收到的加未读；已经有的不动，返回 false。 */
+  /** 直连消息入库（自己发的和收到的）：更新会话的最后一条，收到的加未读；这个编号已经有的不动，返回 false。 */
   async insertDirect(msg: StoredMessage): Promise<boolean> {
     let added = false
     const mine = msg.sender_id === this.myId
     await this.exclusive(async () => {
       const known = await this.store.getMessage(msg.conv_id, msg.id)
-      if (known && !known.local) return
+      if (known && (!known.local || known.sender_id !== msg.sender_id)) return
       added = true
       // 原来排在发送队列里的：去掉“发送中”
       if (msg.p2p?.received_at) await this.noteReceived(msg.conv_id, msg.id, msg)
@@ -1867,7 +1875,7 @@ export class SyncEngine {
             retryLater(wait, false)
             return
           }
-          finish('failed', e.message) // 服务端明确拒绝或出错了：不自动重发，不挡着后面的（ws.md「发送」）
+          finish('failed', stickerSizeError(e.details) ?? e.message) // 服务端明确拒绝或出错了：不自动重发，不挡着后面的（ws.md「发送」）
           return
         }
         // 超时/连接中断：5 秒后同 id 重发；从第一次发出算满 2 分钟仍没成功标失败

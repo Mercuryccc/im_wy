@@ -9,15 +9,15 @@
  */
 import { reactive } from 'vue'
 import { ApiError } from '@im/core'
+import { StickerMaxEdge } from '@im/protocol'
 import { im } from '../client'
+import { JPEG, blank, mainImage, matchAt } from './image-bytes'
 
 export interface ImageSize {
   width: number
   height: number
 }
 
-/** 表情的边长上限（stickers.md）。 */
-const STICKER_MAX_EDGE = 2048
 /** 直连收到的图片：和服务端做缩略图的上限一样，约 6700 万像素。 */
 const LOCAL_MAX_PIXELS = 64 << 20
 
@@ -85,36 +85,25 @@ function measure(url: string): Promise<ImageSize | undefined> {
 
 /** 认得的格式开头几个字节：PNG、JPEG、GIF、WebP、BMP。别的（例如 AVIF）浏览器量出的不一定是画面的大小。 */
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
-const JPEG = [0xff, 0xd8, 0xff]
 const TEXT_MAGIC = /^(GIF8[79]a|RIFF[^]{4}WEBP|BM)/
 /** 只比前 5 个字节：浏览器不看第 6 个。 */
 const EXIF = [0x45, 0x78, 0x69, 0x66, 0]
-/** 写着后面还有别的图（例如 HDR 增益图）在文件里什么位置，在 APP2 段的开头：前面是 ff e2 和两个字节的长度。 */
-const MPF = [0x4d, 0x50, 0x46, 0]
-const APP2 = [0xff, 0xe2]
-const matchAt = (bytes: Uint8Array, want: number[], at = 0): boolean => want.every((b, k) => bytes[at + k] === b)
-
-/** 把标记的第一个字节改成 0，浏览器就不认了；长度不变。 */
-function blank(bytes: Uint8Array, mark: number[], segment: number[] = []): void {
-  for (let i = bytes.indexOf(mark[0]!); i >= 0; i = bytes.indexOf(mark[0]!, i + 1)) if (matchAt(bytes, mark, i) && matchAt(bytes, segment, i - 4)) bytes[i] = 0
-}
 
 /**
- * 别人发来的原图：显示用的地址和宽高。不认识的格式算读不出宽高。JPEG 换成处理过的副本，下载、转发的仍是原文件：
- * - 显示的不带附加的图：浏览器会按它自己的大小一起解出来，量到的只是主图；
- * - 量的再去掉 EXIF：写了分辨率时浏览器给的是换算过的宽高。显示的要留着，靠它转正。
+ * 别人发来的原图：显示用的地址和宽高。不认识的格式算读不出宽高。JPEG 显示的只有主图（image-bytes.ts），量的再去掉 EXIF：
+ * 写了分辨率时浏览器给的是换算过的宽高。显示的要留着，靠它转正。
  */
 async function prepare(blob: Blob): Promise<{ url: string; size?: ImageSize }> {
   const measured = (url: string): Promise<ImageSize | undefined> => imageFetchers.measure(url).catch(() => undefined)
   const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+  const shown = await mainImage(blob)
   if (!matchAt(head, JPEG)) {
-    const url = URL.createObjectURL(blob)
+    const url = URL.createObjectURL(shown)
     return { url, size: matchAt(head, PNG) || TEXT_MAGIC.test(String.fromCharCode(...head)) ? await measured(url) : undefined }
   }
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  blank(bytes, MPF, APP2) // 画面数据里碰巧一样的不能动
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
+  const bytes = new Uint8Array(await shown.arrayBuffer())
   blank(bytes, EXIF)
+  const url = URL.createObjectURL(shown)
   const copy = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
   const size = await measured(copy)
   URL.revokeObjectURL(copy)
@@ -128,7 +117,7 @@ export function imageEntry(kind: Kind, fileId: number): ImageEntry | undefined {
 
 /** 取回的表情原图边长超过上限（或读不出宽高）：先不放进页面，点了才显示。不看消息里的宽高，那是发送的人填的。 */
 export function stickerTooLarge(entry: ImageEntry): boolean {
-  return !entry.local && (!entry.size || Math.max(entry.size.width, entry.size.height) > STICKER_MAX_EDGE)
+  return !entry.local && (!entry.size || Math.max(entry.size.width, entry.size.height) > StickerMaxEdge)
 }
 
 /** 直连收到的图片用原文件当缩略图：太大的也不直接显示。 */
