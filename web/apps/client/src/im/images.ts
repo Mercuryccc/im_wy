@@ -87,24 +87,38 @@ function measure(url: string): Promise<ImageSize | undefined> {
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const JPEG = [0xff, 0xd8, 0xff]
 const TEXT_MAGIC = /^(GIF8[79]a|RIFF[^]{4}WEBP|BM)/
+/** 只比前 5 个字节：浏览器不看第 6 个。 */
 const EXIF = [0x45, 0x78, 0x69, 0x66, 0]
+/** 写着后面还有别的图（例如 HDR 增益图）在文件里什么位置，在 APP2 段的开头：前面是 ff e2 和两个字节的长度。 */
+const MPF = [0x4d, 0x50, 0x46, 0]
+const APP2 = [0xff, 0xe2]
 const matchAt = (bytes: Uint8Array, want: number[], at = 0): boolean => want.every((b, k) => bytes[at + k] === b)
 
+/** 把标记的第一个字节改成 0，浏览器就不认了；长度不变。 */
+function blank(bytes: Uint8Array, mark: number[], segment: number[] = []): void {
+  for (let i = bytes.indexOf(mark[0]!); i >= 0; i = bytes.indexOf(mark[0]!, i + 1)) if (matchAt(bytes, mark, i) && matchAt(bytes, segment, i - 4)) bytes[i] = 0
+}
+
 /**
- * 量取回的图片；不认识的格式算读不出。JPEG 里写了 EXIF 分辨率时浏览器给的是换算过的宽高，
- * 所以去掉 EXIF 的标记再量，显示的仍是原文件。只比前 5 个字节：浏览器不看第 6 个。
+ * 别人发来的原图：显示用的地址和宽高。不认识的格式算读不出宽高。JPEG 换成处理过的副本，下载、转发的仍是原文件：
+ * - 显示的不带附加的图：浏览器会按它自己的大小一起解出来，量到的只是主图；
+ * - 量的再去掉 EXIF：写了分辨率时浏览器给的是换算过的宽高。显示的要留着，靠它转正。
  */
-async function sizeOf(blob: Blob, url: string): Promise<ImageSize | undefined> {
+async function prepare(blob: Blob): Promise<{ url: string; size?: ImageSize }> {
+  const measured = (url: string): Promise<ImageSize | undefined> => imageFetchers.measure(url).catch(() => undefined)
   const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
-  if (!matchAt(head, JPEG)) return matchAt(head, PNG) || TEXT_MAGIC.test(String.fromCharCode(...head)) ? imageFetchers.measure(url) : undefined
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  for (let i = bytes.indexOf(EXIF[0]!); i >= 0; i = bytes.indexOf(EXIF[0]!, i + 1)) if (matchAt(bytes, EXIF, i)) bytes[i] = 0
-  const copy = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
-  try {
-    return await imageFetchers.measure(copy)
-  } finally {
-    URL.revokeObjectURL(copy)
+  if (!matchAt(head, JPEG)) {
+    const url = URL.createObjectURL(blob)
+    return { url, size: matchAt(head, PNG) || TEXT_MAGIC.test(String.fromCharCode(...head)) ? await measured(url) : undefined }
   }
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  blank(bytes, MPF, APP2) // 画面数据里碰巧一样的不能动
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
+  blank(bytes, EXIF)
+  const copy = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
+  const size = await measured(copy)
+  URL.revokeObjectURL(copy)
+  return { url, size }
 }
 
 /** 缓存里的状态（响应式）；没取过为 undefined。 */
@@ -184,8 +198,7 @@ async function fetchOne(kind: Kind, fileId: number, key: string): Promise<void> 
   try {
     const blob = await (fileId < 0 ? readLocal(fileId) : imageFetchers[kind](fileId))
     if (gen !== generation) return
-    const url = URL.createObjectURL(blob)
-    const size = kind === 'original' || fileId < 0 ? await sizeOf(blob, url).catch(() => undefined) : undefined
+    const { url, size } = kind === 'original' || fileId < 0 ? await prepare(blob) : { url: URL.createObjectURL(blob), size: undefined }
     if (gen !== generation) return URL.revokeObjectURL(url)
     tries.delete(key)
     drop(kind, fileId)

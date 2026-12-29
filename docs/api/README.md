@@ -558,11 +558,13 @@
 | 降级模式 · 吊销列表，开放平台 · 群机器人，文件库 · 登记文件，接口桩 | offline.md、ws.md、hooks.md、http/apps.md、http/spaces.md、stub.md | 吊销列表（`GET /api/v1/ca/crl`、`ca_crl`）的每一项只剩 `serial`，去掉 `user_id`、`device_id`、`revoked_at`、`reason`，终端只按序列号判断。存进文件库时没给名称的，先从原名里去掉改变文字方向的字符。接口桩的应用上传、补传按文件名规则检查。写明机器人推送地址不随添加人失效。待确认：添加人离开要不要提醒（apps.md）、看不见的消息要不要拒绝（ws.md） |
 | 文件 · 预览转换与正文抽取，管理后台 · 运行监控 | http/files.md | 接口不变。同一个人短时间内传得多时，超出的抽取、转换任务进新的慢队列 `file.text_slow`（正文抽取（大批））、`file.preview_slow`（文件预览转换（大批）），`queues` 里多出这两条；抽取 PDF 的子进程占用内存太多时退出，时限由 30 秒改为 10 秒 |
 | AI · 公网敏感词、知识库问答 | http/ai.md | 接口不变。敏感词的两个汉字之间隔着空格、换行、`·`、`-` 等不超过 4 个时也算命中。知识库问答的提示词要求模型不写网址和链接；写明 AI 写的内容里外部地址不能点 |
+| 账号与登录，管理后台 · 远程擦除、重置密码，文件 · 下载票据 | http/auth.md、http/admin.md、http/files.md、stub.md | 字段不变。带着已被远程擦除的设备 ID 登录仍返回 `device_wiped`，但只有这台终端所属的账号登录才把进度改为已送达；登录失败的日志加 `device_id`。重置密码、再次下达擦除时，登录已失效、长连接还在的终端也断开。下载票据在签发时的那次登录结束或账号停用后作废（`download_ticket_invalid`） |
 | 账号与登录 · 刷新令牌与建连，管理后台 · 远程擦除 | http/auth.md、http/admin.md、ws.md、stub.md | 字段不变。刷新令牌、WebSocket `auth` 时，令牌是被擦除的那台终端的才返回 `device_wiped`、把擦除进度改为已送达；只有设备 ID 对得上的返回 `unauthorized` |
 | 即时通讯 · 会话对象 | http/convs.md、messages.md | 已退出、被移出、群已解散的群聊，会话对象里的 `name` 是离开时的群名，`owner_id`、`mute_all` 不出现，`member_count` 为 0；转发已离开的群的消息时，聊天记录标题用离开时的群名 |
 | 文件 · 文件名规则 | http/files.md、http/spaces.md、offline.md、stub.md | 文件名、目录名不能含改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），上传、重命名、应用上传返回 `invalid_char`，补传判为 `invalid_content`；U+200D（表情用）不受影响 |
 | 开放平台与统一认证 · 单点退出，管理后台 · 运行监控 | sso.md | 接口不变。退出通知一次请求最多等 5 秒、一条通知最多 30 秒；CAS 的对方返回 5xx 时不再发其余票据，等重试；每个系统最多记 20 张票据；按应用分成 4 条队列，`queues` 里多出 `sso.logout_2` 到 `sso.logout_4` |
 | 即时通讯 · 消息收发 | ws.md | 待确认加一条：普通成员一条消息最多 @ 多少人（建议 20，等负责人定），现在不限 |
+| 收藏表情，即时通讯 · 消息内容，公告 · 正文 | http/stickers.md、messages.md、http/notices.md、stub.md | 表情图片的宽、高最大 2048 像素，加收藏、发送时超过返回 `invalid_request`（`too_large_dimensions`）；表情消息的 `width`、`height` 由服务端按图片改写。公告正文里一张表格算上跨列、跨行后超过 100 列的，去掉这张表的全部跨列、跨行 |
 | 降级模式 · 补传 | offline.md、http/files.md | 字段不变。补传的文件改成签名里的名称以后，按新的扩展名补排缩略图、预览转换和正文抽取；图片消息上传时和签名里的文件名都要是图片，接口桩改成一致 |
 | 降级模式 · 签名格式 | offline.md、stub.md | 签名原文的 `content.quote` 加可选的 `sender_id`（`v` 仍是 1），客户端一律要带，补传时和查到的消息不是同一个发送者就去掉引用。写明 `cert_serial` 最长 32、`mime` 最长 127 个字符、`quote.msg_id` 是 UUIDv7；原文用紧凑写法，直连接收方不收超过 2 倍长的；`rate_limited` 没有给 `retry_after` 时等 1 秒 |
 | 即时通讯 · 消息内容 | messages.md | 接口不变。写明 AI 写的内容里只有本服务器的文件库和公告地址能点（和 http/ai.md 一致） |

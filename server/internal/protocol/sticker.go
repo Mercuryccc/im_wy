@@ -9,6 +9,7 @@ import "time"
 const (
 	StickerMaxCount = 300     // 每人最多收藏 300 个表情
 	StickerMaxBytes = 1048576 // 单个表情图片最大 1 MB
+	StickerMaxEdge  = 2048    // 表情图片的宽、高最大 2048 像素：打开会话就按原图显示，几 KB 的文件也能解出很大的画面
 )
 
 // 收藏表情的错误码，HTTP 状态见 docs/api/http/stickers.md。

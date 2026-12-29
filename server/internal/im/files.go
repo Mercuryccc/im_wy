@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"im/server/internal/db"
+	"im/server/internal/file"
 	"im/server/internal/protocol"
 )
 
 // Files 是消息里的文件，由文件模块（server/internal/file）实现，见 docs/api/http/files.md「在消息里使用文件」。
 type Files interface {
 	// Use 校验 userID 能在会话 convID 的 kind 消息里使用文件 id，返回补全的引用和能否直接绑定。
-	Use(ctx context.Context, userID, convID int64, kind string, id int64) (protocol.FileRef, bool, error)
+	Use(ctx context.Context, userID, convID int64, kind string, id int64) (file.Used, error)
 	// Attach 在写消息的事务 q 里把文件放进消息：能绑定的绑定，否则为会话新建文件记录；返回消息里要写的文件 ID。
 	Attach(ctx context.Context, q *db.Queries, userID, convID int64, msgID []byte, id int64, bind bool, now time.Time) (int64, error)
 	// UseUploaded 校验文件 id 是 userID 为会话 convID 上传的聊天文件，和文件描述一致，能以描述里的文件名用在 kind 消息里；返回能否直接绑定。
@@ -78,10 +79,11 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 	if s.files == nil {
 		return nil, "", nil, fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在或你无权使用", nil)
 	}
-	ref, bind, err := s.files.Use(ctx, me.UserID, conv.ID, req.Kind, in.File.ID)
+	used, err := s.files.Use(ctx, me.UserID, conv.ID, req.Kind, in.File.ID)
 	if err != nil {
 		return nil, "", nil, moduleErr(err)
 	}
+	ref := used.Ref
 	var v any
 	var at *protocol.FileRef // v 里的文件引用，写库前改成入库用的 ID
 	text := ref.Name
@@ -93,12 +95,12 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 		c := &protocol.FileContent{File: ref, Quote: quote}
 		v, at = c, &c.File
 	default:
-		c := &protocol.StickerContent{File: ref, Width: in.Width, Height: in.Height}
+		c := &protocol.StickerContent{File: ref, Width: used.Width, Height: used.Height} // 打开会话就按原图显示，宽高不用发送端填的
 		v, at, text = c, &c.File, ""
 	}
 	content, err := json.Marshal(v)
 	prepare := func(ctx context.Context, q *db.Queries, m *Message) error {
-		id, err := s.files.Attach(ctx, q, me.UserID, conv.ID, m.ID[:], ref.ID, bind, m.CreatedAt)
+		id, err := s.files.Attach(ctx, q, me.UserID, conv.ID, m.ID[:], ref.ID, used.Bind, m.CreatedAt)
 		if err != nil {
 			return moduleErr(err)
 		}
@@ -183,7 +185,7 @@ func (s *Service) forwardFilesOK(ctx context.Context, userID, convID int64, m Me
 			ok = false
 			return nil
 		}
-		_, _, err := s.files.Use(ctx, userID, convID, kind, ref.ID)
+		_, err := s.files.Use(ctx, userID, convID, kind, ref.ID)
 		var fe interface{ ProtocolError() protocol.Error }
 		if errors.As(err, &fe) { // 业务错误：不能用
 			ok = false

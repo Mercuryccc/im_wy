@@ -697,8 +697,8 @@ func TestConvMsgSendFiles(t *testing.T) {
 	if ic := decode[protocol.ImageContent](t, r.Content); ic.File.ID == 5202 || ic.File.Name != "机房照片.png" {
 		t.Fatalf("image in another conv = %+v", ic)
 	}
-	r = ok[protocol.MsgSendResponse](t, send(wq, 3, 1024, protocol.MsgKindSticker, protocol.StickerContent{File: protocol.FileRef{ID: 5300}, Width: 120, Height: 120}))
-	if sc := decode[protocol.StickerContent](t, r.Content); sc.File.ID == 5300 || sc.File.Name != "收到.gif" {
+	r = ok[protocol.MsgSendResponse](t, send(wq, 3, 1024, protocol.MsgKindSticker, protocol.StickerContent{File: protocol.FileRef{ID: 5300}, Width: 1, Height: 9}))
+	if sc := decode[protocol.StickerContent](t, r.Content); sc.File.ID == 5300 || sc.File.Name != "收到.gif" || sc.Width != 120 || sc.Height != 120 {
 		t.Fatalf("sticker = %+v", sc)
 	}
 	r = ok[protocol.MsgSendResponse](t, send(wq, 4, 1101, protocol.MsgKindFile, protocol.FileContent{File: protocol.FileRef{ID: 5204},
