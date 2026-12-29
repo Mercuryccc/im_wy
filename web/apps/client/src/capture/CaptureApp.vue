@@ -744,7 +744,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
 }
-.tbt:hover:not(:disabled) {
+.tbt:not([aria-pressed='true'], :disabled):hover {
   background: var(--hv);
 }
 .tbt[aria-pressed='true'] {

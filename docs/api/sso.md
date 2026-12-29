@@ -407,7 +407,8 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 ### 发往哪里
 
 - 只发往应用登记的**单点退出地址**（`logout_url`，必须是 `https://`）；没登记的接入系统不发，停用的应用照样发（员工在那边可能还登录着）。服务端不连接任何其他地址，不跟随重定向（技术设计「安全与审计」）。
-- 校验对方证书（信任内网根证书和操作系统证书库）；连接超时 5 秒，一次请求最多 15 秒。
+- 校验对方证书（信任内网根证书和操作系统证书库）；连接超时 5 秒，一次请求最多 5 秒，一条通知的全部请求（CAS 每张票据一个）最多 30 秒，超过按失败算。
+- 按应用分在 4 条队列里（`sso.logout`、`sso.logout_2` 到 `sso.logout_4`），每条同时发 2 条通知：某个系统响应很慢时，只影响和它同一条队列的。
 - 会话在哪一刻结束，就按那一刻的设置和登记决定发给谁；发送时地址已改的，发到新地址，已去掉的不再发。
 - 按员工登录时用的协议发：登录以后应用改了协议，或者去掉了 `sso:login`，照样通知。
 - 对方返回 2xx 算成功；否则按 10 秒、1 分钟、5 分钟、30 分钟重试，仍失败进入死信队列，后台“调用记录”显示失败，可手动“立即重发”（[http/apps.md](http/apps.md)）。
@@ -434,7 +435,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 ### CAS 退出请求
 
-`POST <logout_url>`，`Content-Type: application/x-www-form-urlencoded`，参数 `logoutRequest` 为 SAML 格式（CAS 标准）；会话里记录的每张票据各发一次（每个系统最多记最近的 100 张，免得接入系统出错来回跳转时越积越多）。从最新的一张发起；对方对某一张返回的不是 2xx 时接着发其余的，这次按失败算，重试时全部重发：
+`POST <logout_url>`，`Content-Type: application/x-www-form-urlencoded`，参数 `logoutRequest` 为 SAML 格式（CAS 标准）；会话里记录的每张票据各发一次（每个系统最多记最近的 20 张，免得接入系统出错来回跳转时越积越多）。从最新的一张发起；对方对某一张返回 3xx、4xx 时接着发其余的，连不上、超时或返回 5xx 时不再发其余的；这次都按失败算，重试时全部重发：
 
 ```xml
 <samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"

@@ -9,15 +9,19 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/file"
 	"im/server/internal/gateway"
+	"im/server/internal/kv"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 	"im/server/internal/settings"
 )
 
@@ -49,6 +53,10 @@ type Config struct {
 	// OnChange 在名称、位置、当前版本、进出回收站或彻底删除影响到搜索结果的事务里调用，用来安排建搜索索引；可空。
 	// entries 是有变化的目录项，是目录时含它的全部下级。
 	OnChange func(ctx context.Context, q *db.Queries, entries []int64) error
+	// OnMoveDir 在移动目录 dir 的事务里调用，下面的文件只换了位置；不设时调 OnChange。
+	OnMoveDir func(ctx context.Context, q *db.Queries, dir int64) error
+	// Limiter 限制移动、删除、恢复目录的频率；不设时不限。
+	Limiter ratelimit.Buckets
 	// Settings 是后台的消息与文件设置：新空间的默认容量、回收站天数；不设时用默认值。
 	Settings settings.Messages
 	Now      func() time.Time
@@ -57,23 +65,25 @@ type Config struct {
 
 // Service 是文件库的业务逻辑。
 type Service struct {
-	db       *sql.DB
-	q        *db.Queries
-	org      Org
-	files    Files
-	changes  *changeBatch
-	pusher   Pusher
-	auditor  auth.Auditor
-	onChange func(ctx context.Context, q *db.Queries, entries []int64) error
-	settings settings.Messages
-	clock    func() time.Time
-	log      *slog.Logger
+	db        *sql.DB
+	q         *db.Queries
+	org       Org
+	files     Files
+	changes   *changeBatch
+	pusher    Pusher
+	auditor   auth.Auditor
+	onChange  func(ctx context.Context, q *db.Queries, entries []int64) error
+	onMoveDir func(ctx context.Context, q *db.Queries, dir int64) error
+	limiter   ratelimit.Buckets
+	settings  settings.Messages
+	clock     func() time.Time
+	log       *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, pusher: cfg.Pusher, auditor: cfg.Auditor,
-		onChange: cfg.OnChange, settings: cfg.Settings, clock: cfg.Now, log: cfg.Log}
+		onChange: cfg.OnChange, onMoveDir: cfg.OnMoveDir, limiter: cfg.Limiter, settings: cfg.Settings, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
@@ -85,6 +95,9 @@ func New(cfg Config) *Service {
 	}
 	if s.onChange == nil {
 		s.onChange = func(context.Context, *db.Queries, []int64) error { return nil }
+	}
+	if s.onMoveDir == nil {
+		s.onMoveDir = func(ctx context.Context, q *db.Queries, dir int64) error { return s.onChange(ctx, q, []int64{dir}) }
 	}
 	if s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())
@@ -118,6 +131,25 @@ func errNotFound() error {
 
 func errForbidden(msg string) error {
 	return fail(http.StatusForbidden, protocol.CodeForbidden, msg, nil)
+}
+
+// limitDirs 是每人移动、删除、恢复目录的次数：每次都要更新下面全部文件的搜索索引。
+var limitDirs = kv.Limit{Count: 30, Per: time.Minute}
+
+// limitDir 在移动、删除、恢复目录项 e 以前检查频率，不是目录时不限；Redis 出错时放行。
+func (s *Service) limitDir(ctx context.Context, userID int64, e *db.SpaceEntry) error {
+	if s.limiter == nil || !e.IsDir {
+		return nil
+	}
+	ok, wait, err := s.limiter.Allow(ctx, "space.dirs", strconv.FormatInt(userID, 10), limitDirs, s.now())
+	if err != nil {
+		s.log.WarnContext(ctx, "限频出错，放行", "name", "space.dirs", "err", err)
+		return nil
+	} else if ok {
+		return nil
+	}
+	return fail(http.StatusTooManyRequests, protocol.CodeRateLimited, "移动、删除文件夹太频繁，请稍后再试",
+		map[string]any{"retry_after": max(1, int(math.Ceil(wait.Seconds())))})
 }
 
 // inTx 在一个事务里执行 fn；fn 返回错误时回滚。

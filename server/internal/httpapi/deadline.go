@@ -26,8 +26,14 @@ const (
 
 // NewServer 返回带时限的 http.Server，地址和 TLS 由调用方填。`OPTIONS *` 也交给 h：net/http 自带的处理不经过我们的中间件，
 // 只发一半请求体时会一直等。
-func NewServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: headerMax, DisableGeneralOptionsHandler: true}
+func NewServer(h http.Handler) *http.Server { return newServer(h, jsonTimeout) }
+
+// newServer 的 stall 是 HTTP/2 连接上有内容要发、对方却一个字节都不收时，最多等多久断开整条连接。HTTP/2 的写期限只管一个请求，
+// 到时间要通知对方，这时通知也发不出去，处理函数一直不返回，所以只靠 jsonWithin 不够。
+// 它对 HTTP/2 上的下载也有效：电脑休眠等原因超过 1 分钟什么都收不了时，下载会断开，客户端按断点续传；收得慢的不会断。
+func newServer(h http.Handler, stall time.Duration) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: headerMax, DisableGeneralOptionsHandler: true,
+		HTTP2: &http.HTTP2Config{WriteByteTimeout: stall}}
 }
 
 // BodyWithin 让请求体要在 limit 之内收完，到时间断开；用在路由上可以改掉默认的 bodyTimeout。

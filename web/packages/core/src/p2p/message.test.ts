@@ -41,6 +41,10 @@ describe('签名对象', () => {
       const name = `工资表${String.fromCodePoint(code)}xcod.exe`
       expect([code, decodeRaw(enc({ ...ok, kind: 'file', content: { file: { ...file, name } } }))]).toEqual([code, undefined])
     }
+    // 用不到的长度不收：这些原文都要存在本机
+    const long = 'a'.repeat(60_000)
+    for (const v of [{ cert_serial: long }, { content: { text: 'a', quote: { msg_id: long } } }, { kind: 'file', content: { file: { ...file, mime: long } } }]) expect(decodeRaw(enc({ ...ok, ...v }))).toBeUndefined()
+    expect(decodeRaw(enc({ ...ok, cert_serial: 'f'.repeat(32), kind: 'file', content: { file: { ...file, mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }, quote: { msg_id: base.id } } }))).toBeDefined()
     for (const name of [file.name, '全家👨\u200d👩\u200d👧.png']) expect(decodeRaw(enc({ ...ok, kind: 'file', content: { file: { ...file, name } } }))).toBeDefined()
   })
 
@@ -48,6 +52,10 @@ describe('签名对象', () => {
     const json = JSON.stringify({ v: 1, ...base })
     const enc = (t: string) => decodeRaw(toBase64(new TextEncoder().encode(t)))
     expect(enc(json)).toBeDefined()
+    // 垫空白超过一倍的不收；另一种写法多出一点的照收
+    const plain = JSON.stringify({ v: 1, ...base })
+    expect(enc(plain.replace('{', `{${' '.repeat(plain.length * 2)}`))).toBeUndefined()
+    expect(enc(plain.replace(/,/g, ', ').replace(/(?<="text":")./, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`))).toEqual({ v: 1, ...base })
     // 正文里像键、像数字的内容不算
     expect(decodeRaw(encodeRaw({ ...base, content: { text: '{"content": 1.5e3, "id": "\\"}', quote: { msg_id: base.id } } })!)).toBeDefined()
     for (const bad of [

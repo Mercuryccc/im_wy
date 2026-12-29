@@ -8,6 +8,7 @@ import type { IconName } from '../components/icons'
 import type { Notice } from './notice'
 
 withDefaults(defineProps<{ notice: Notice; icon?: IconName }>(), { icon: 'search' })
+const emit = defineEmits<{ retry: [] }>()
 </script>
 
 <template>
@@ -34,7 +35,7 @@ withDefaults(defineProps<{ notice: Notice; icon?: IconName }>(), { icon: 'search
   <div
     v-else
     class="note"
-    :class="`s-${notice.kind}`"
+    :class="[`s-${notice.kind}`, { again: notice.retry }]"
     role="status"
   >
     <ImIcon
@@ -42,6 +43,14 @@ withDefaults(defineProps<{ notice: Notice; icon?: IconName }>(), { icon: 'search
       :size="16"
     />
     <span><b>{{ notice.title }}</b><template v-if="notice.text">。{{ notice.text }}</template></span>
+    <button
+      v-if="notice.retry"
+      type="button"
+      class="btn btn-sm"
+      @click="emit('retry')"
+    >
+      重试
+    </button>
   </div>
 </template>
 
@@ -56,6 +65,16 @@ withDefaults(defineProps<{ notice: Notice; icon?: IconName }>(), { icon: 'search
   font-size: 12px;
   line-height: 18px;
   color: var(--ink3);
+}
+.note.again {
+  align-items: center;
+}
+.note.again > svg {
+  margin-top: 0;
+}
+.note.again > span {
+  flex: 1;
+  min-width: 0;
 }
 .note b {
   font-weight: 500;
