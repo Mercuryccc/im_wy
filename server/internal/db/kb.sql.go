@@ -52,6 +52,90 @@ func (q *Queries) DeleteIndexJobs(ctx context.Context, ids []int64) error {
 	return err
 }
 
+const entriesUnindexed = `-- name: EntriesUnindexed :many
+SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
+       b.id AS blob_id, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM space_entries e
+LEFT JOIN ai_index_jobs j ON j.entry_id = e.id AND j.file_id = e.file_id
+LEFT JOIN files f ON f.id = e.file_id
+LEFT JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE e.space_id = ? AND e.path LIKE ? AND e.is_dir = FALSE AND e.id > ?
+  AND j.entry_id IS NULL AND e.trash_id IS NULL
+ORDER BY e.id
+LIMIT ?
+`
+
+type EntriesUnindexedParams struct {
+	SpaceID int64
+	Under   string
+	AfterID int64
+	Limit   int32
+}
+
+type EntriesUnindexedRow struct {
+	ID            int64
+	IsDir         bool
+	SpaceID       int64
+	Path          string
+	Name          string
+	FileID        sql.NullInt64
+	UpdatedAt     time.Time
+	TrashID       sql.NullInt64
+	Rev           int64
+	BlobID        sql.NullString
+	TextStatus    sql.NullString
+	PreviewStatus sql.NullString
+	TextID        sql.NullString
+	TextDek       sql.NullString
+	TextSize      sql.NullInt64
+}
+
+// 目录下各级没有知识库状态的文件，回收站里的不算：移动目录时补上恢复目录还没做到的。列和 EntriesUnder 相同，按 ID 升序，从 after_id 之后取 n 条。
+func (q *Queries) EntriesUnindexed(ctx context.Context, arg EntriesUnindexedParams) ([]EntriesUnindexedRow, error) {
+	rows, err := q.db.QueryContext(ctx, entriesUnindexed,
+		arg.SpaceID,
+		arg.Under,
+		arg.AfterID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EntriesUnindexedRow
+	for rows.Next() {
+		var i EntriesUnindexedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsDir,
+			&i.SpaceID,
+			&i.Path,
+			&i.Name,
+			&i.FileID,
+			&i.UpdatedAt,
+			&i.TrashID,
+			&i.Rev,
+			&i.BlobID,
+			&i.TextStatus,
+			&i.PreviewStatus,
+			&i.TextID,
+			&i.TextDek,
+			&i.TextSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const failedIndexJobs = `-- name: FailedIndexJobs :many
 SELECT j.entry_id, j.file_id FROM ai_index_jobs j
 JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id

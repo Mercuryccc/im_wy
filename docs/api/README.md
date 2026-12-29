@@ -549,7 +549,9 @@
 | 搜索 · 消息搜索 | http/search.md | 字段不变。会话内搜索退回 MySQL 时：每人同时 1 次、合计 4 次，等 2 秒轮不到返回 `rate_limited`；5 秒没扫完返回 `search_too_broad`。退回 MySQL 时的游标在搜索服务恢复以后返回 `invalid_request`，要从首页重新搜 |
 | 公告与文件库 · 文件库 | http/spaces.md | 接口不变。写接口合计每人每分钟 600 次，移动、删除、恢复文件夹合计每人每分钟 30 次，超过返回 `rate_limited` |
 | 搜索 · 索引写入 | http/search.md、http/ai.md | 接口不变。写明建索引的任务合并、分段的办法，和写不完时怎么重试 |
+| AI · 知识库、管理后台 · 对账 | http/ai.md、http/monitor.md | 接口不变。从回收站恢复大目录时把里面的子目录移走，里面的文件照样进知识库；对账开始前也等 im-worker 正在处理的任务 |
 | 降级模式 · 补传 | offline.md、ws.md、stub.md | `sync.offline` 新入库的消息按签名里的发送者限频：持续每秒 20 条，突发 1000 条，超出时整帧返回 `rate_limited` 和 `retry_after`。客户端按 `retry_after` 等，不计入失败次数；`details.sender_id` 是超出的那个发送者，别人的消息先交，不用等他 |
+| 搜索 · 建索引、管理后台 · 运行概览 | http/search.md、http/monitor.md | 接口不变。文件的正文改在单独的队列 `im.search.index_text` 里写，积压时不耽误新消息、新公告和文件名；文件改名、移动后，正文要等重新写进索引才搜得到。`lag_seconds` 算上这个队列 |
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |
 | 降级模式 · 补传 | offline.md、stub.md | `sync.offline` 的 `reason` 增加 `id_conflict`：消息 ID 已被别人的消息或别的会话的消息占用，不再当作 `exists`。客户端要保留原文，自己发的换一个消息 ID 重签再补传。接口桩一致 |
 | 降级模式 · 补传 | offline.md | 字段不变。发送者已经离开会话的，只收仍在会话里的成员代交的，本人提交返回 `not_member`；补传的文件一律用签名里的文件名（搜索、下载也是），文件名是文件策略不允许的类型时返回 `file_mismatch`。接口桩一致 |
@@ -564,4 +566,6 @@
 | 降级模式 · 补传 | offline.md、http/files.md | 字段不变。补传的文件改成签名里的名称以后，按新的扩展名补排缩略图、预览转换和正文抽取；图片消息上传时和签名里的文件名都要是图片，接口桩改成一致 |
 | 降级模式 · 签名格式 | offline.md、stub.md | 签名原文的 `content.quote` 加可选的 `sender_id`（`v` 仍是 1），客户端一律要带，补传时和查到的消息不是同一个发送者就去掉引用。写明 `cert_serial` 最长 32、`mime` 最长 127 个字符、`quote.msg_id` 是 UUIDv7；原文用紧凑写法，直连接收方不收超过 2 倍长的；`rate_limited` 没有给 `retry_after` 时等 1 秒 |
 | 即时通讯 · 消息内容 | messages.md | 接口不变。写明 AI 写的内容里只有本服务器的文件库和公告地址能点（和 http/ai.md 一致） |
+| 搜索 · 消息 | http/search.md | 字段不变。结果里的 `message` 除文字外只带摘要（聊天记录、卡片、链接只有标题，Markdown 只有前 200 字，没有引用），不能当作消息存下来；接口桩一样 |
+| 搜索 · 建索引 | http/search.md | 接口不变。批量写入按编码后的大小分批，太大时拆开重写，一份写不进去不影响其他的；正文里的控制字符换成空格再写 |
 | 即时通讯 · 服务端搜索 | http/search.md | 字段不变。按字数截的命中片段（退回 MySQL、没有高亮时），前面、后面截掉了的加“…”，片段比 100 字最多长 2 个字；Elasticsearch 给的不变。接口桩一致 |

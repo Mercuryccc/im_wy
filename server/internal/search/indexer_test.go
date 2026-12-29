@@ -141,13 +141,24 @@ func (e *env) handle(t *testing.T, tasks []*task.Task) {
 	}
 }
 
-// index 处理全部待建索引的任务，并刷新让它们可搜。
+// index 处理全部待建索引的任务，再补上文件的正文，并刷新让它们可搜。
 func (e *env) index(t *testing.T) {
 	t.Helper()
-	e.handle(t, e.tasks(t))
+	e.handle(t, e.take(t, QueueIndex))
+	if err := e.fillTexts(t); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "DELETE FROM outbox")
 	for _, f := range families {
 		e.x.refresh(t, f)
 	}
+}
+
+// fillTexts 处理一批补正文的任务，返回各任务的错误。
+func (e *env) fillTexts(t *testing.T) error {
+	t.Helper()
+	errs, err := e.in.handleTexts(context.Background(), e.take(t, QueueText))
+	return errors.Join(append(errs, err)...)
 }
 
 func (e *env) source(t *testing.T, f *family, id string) map[string]any {

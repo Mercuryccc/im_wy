@@ -1648,7 +1648,9 @@ func (q *Queries) SearchScope(ctx context.Context, userID int64) ([]SearchScopeR
 }
 
 const searchableMessages = `-- name: SearchableMessages :many
-SELECT STRAIGHT_JOIN m.conv_id, m.seq, m.id, m.sender_kind, m.sender_id, m.sender_device_id, m.kind, m.content, m.content_text, m.hlc, m.created_at, m.origin, m.recalled_at, m.recalled_by, m.recalled_by_kind, m.ai
+SELECT STRAIGHT_JOIN m.conv_id, m.seq, m.id, m.sender_kind, m.sender_id, m.sender_device_id, m.kind,
+       CAST(IF(m.kind = 'chat_record', JSON_OBJECT('title', JSON_EXTRACT(m.content, '$.title')), m.content) AS JSON) AS content,
+       m.content_text, m.hlc, m.created_at, m.origin, m.recalled_at, m.recalled_by, m.recalled_by_kind, m.ai
 FROM messages m
 JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = ?
 WHERE m.id IN (/*SLICE:ids*/?) AND cm.status = 'active' AND m.seq > cm.joined_seq
@@ -1661,12 +1663,28 @@ type SearchableMessagesParams struct {
 }
 
 type SearchableMessagesRow struct {
-	Message Message
+	ConvID         int64
+	Seq            int64
+	ID             []byte
+	SenderKind     string
+	SenderID       int64
+	SenderDeviceID sql.NullString
+	Kind           string
+	Content        json.RawMessage
+	ContentText    string
+	Hlc            int64
+	CreatedAt      time.Time
+	Origin         string
+	RecalledAt     sql.NullTime
+	RecalledBy     sql.NullInt64
+	RecalledByKind sql.NullString
+	Ai             sql.NullString
 }
 
 // 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
 // STRAIGHT_JOIN 固定先按 ID 取消息：MySQL 抽样估出的“每个会话有几条消息”常常少几十倍，会改成从本人的会话出发，
 // 把这些会话的消息整段扫一遍，消息越多越慢。
+// 聊天记录只取标题：搜索结果用不到里面的各条，它们可以有几百 KB。
 func (q *Queries) SearchableMessages(ctx context.Context, arg SearchableMessagesParams) ([]SearchableMessagesRow, error) {
 	query := searchableMessages
 	var queryParams []interface{}
@@ -1688,22 +1706,22 @@ func (q *Queries) SearchableMessages(ctx context.Context, arg SearchableMessages
 	for rows.Next() {
 		var i SearchableMessagesRow
 		if err := rows.Scan(
-			&i.Message.ConvID,
-			&i.Message.Seq,
-			&i.Message.ID,
-			&i.Message.SenderKind,
-			&i.Message.SenderID,
-			&i.Message.SenderDeviceID,
-			&i.Message.Kind,
-			&i.Message.Content,
-			&i.Message.ContentText,
-			&i.Message.Hlc,
-			&i.Message.CreatedAt,
-			&i.Message.Origin,
-			&i.Message.RecalledAt,
-			&i.Message.RecalledBy,
-			&i.Message.RecalledByKind,
-			&i.Message.Ai,
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.SenderDeviceID,
+			&i.Kind,
+			&i.Content,
+			&i.ContentText,
+			&i.Hlc,
+			&i.CreatedAt,
+			&i.Origin,
+			&i.RecalledAt,
+			&i.RecalledBy,
+			&i.RecalledByKind,
+			&i.Ai,
 		); err != nil {
 			return nil, err
 		}

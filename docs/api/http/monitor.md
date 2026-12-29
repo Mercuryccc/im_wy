@@ -81,7 +81,7 @@
 | `host` | object | 主节点：`name`、`cpu_percent`、`cpu_cores`、`mem_used_bytes`、`mem_total_bytes`、`disks`（`[{mount, used_bytes, total_bytes, used_percent}]`，至少有 `/data`） |
 | `mysql` | object | `status`（`ok`、`degraded`、`down`）、`used_bytes`（数据和索引总大小） |
 | `redis` | object | `status`、`used_bytes`（used\_memory）、`max_bytes`（maxmemory，2 GB） |
-| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数，没投递的、排队的和正在写的都算，不算写失败等着重试的） |
+| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数，搜索索引、文件正文索引两个队列里较久的，没投递的、排队的和正在写的都算，不算写失败等着重试的） |
 | `outbox` | object | `pending`（未投递到 RabbitMQ 的事件数）、`oldest_seconds` |
 | `queues` | object[] | 各任务队列：`name`、`label`、`ready`、`unacked`、`retrying`、`consumers`、`oldest_seconds`、`dead`（本队列待处理的死信数） |
 | `last_backup` | object \| null | 最近一次已结束的备份（备份对象，见「备份」） |
@@ -388,7 +388,7 @@
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |
 
 - 没有配置 Elasticsearch 时 `search.health` 是 `unavailable`，`indices` 为 `[]`。索引还没有统计数字时 `doc_count`、`bytes` 为 0。AI 知识库的 `doc_count` 是文件数，不是片段数；一时数不出来（如这个索引的主分片不可用）时也是 0，其他索引照常。
-- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；比库里最早一条消息还早的不管多少都先删掉（保留期清理留下的），计入 `extra` 和 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；AI 知识库先核对一遍各文件的状态再比较，没有状态、状态是旧版本的、排队的任务丢了的不管多少都按现在的情况补上，改好的计入 `repaired`，补完还差的才算进下面的 100 条和 1%；只比 10 分钟以前的内容，并且先等搜索索引、AI 知识库索引两个队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`；搜索服务连得上但不回应时，开始前等 1 分钟、删旧文档等 30 分钟、之后每一步等 5 分钟就算没做成，不让后面的定时任务一直等。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
+- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；比库里最早一条消息还早的不管多少都先删掉（保留期清理留下的），计入 `extra` 和 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；AI 知识库先核对一遍各文件的状态再比较，没有状态、状态是旧版本的、排队的任务丢了的不管多少都按现在的情况补上，改好的计入 `repaired`，补完还差的才算进下面的 100 条和 1%；只比 10 分钟以前的内容，并且先等搜索索引、文件正文索引、AI 知识库索引三个队列里的任务做完（im-worker 正在处理的、大目录分段做还剩下的也算没做完），还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`；搜索服务连得上但不回应时，开始前等 1 分钟、删旧文档等 30 分钟、之后每一步等 5 分钟就算没做成，不让后面的定时任务一直等。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
 - 重建只能在服务器上执行（`imctl search reindex`：建新索引、全量重建后切换别名），后台只显示进度；重建期间搜索仍用旧索引。写不进新索引的超过 1% 时不切换，记为 `failed`；不超过时照常切换，记为 `partial`。
 
 ## 集群

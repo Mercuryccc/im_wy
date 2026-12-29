@@ -160,6 +160,17 @@ LEFT JOIN blobs t ON t.id = b.text_blob_id
 WHERE m.id IN (sqlc.slice(msg_ids)) AND m.kind IN ('image', 'file')
 ORDER BY f.id;
 
+-- name: FilesToIndex :many
+-- 这些文件记录里已经发出的聊天文件，补正文用。
+SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
+       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE f.id IN (sqlc.slice(ids)) AND f.purpose = 'chat'
+ORDER BY f.id;
+
 -- name: FilesToIndexByBlob :many
 -- 引用这个 blob、已经发出的聊天文件：正文抽取好以后更新索引。按 ID 升序，从 after 之后取 n 条。
 SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,

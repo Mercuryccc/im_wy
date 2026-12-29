@@ -137,6 +137,56 @@ func TestSearchRecalledQuote(t *testing.T) {
 	noSummary(t, res.Items[0])
 }
 
+// 一页都是很大的聊天记录时，结果里只有标题；文字照样给全文。退回 MySQL 时一样。
+func TestSearchBrief(t *testing.T) {
+	conn := mysqltest.New(t)
+	e := &env{conn: conn, store: im.NewStore(conn)}
+	a := e.group(t, 1)
+	long := "评审" + strings.Repeat("长", 4990)
+	text := e.send(t, a, 1, protocol.MsgKindText, long)
+	e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at)
+		WITH RECURSIVE n (i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
+		SELECT ?, i, UUID_TO_BIN(CONCAT('0193f2c4-0000-7000-8000-', LPAD(HEX(i), 12, '0'))), 'user', 1, IF(i = 2, 'markdown', 'chat_record'),
+			JSON_OBJECT('title', '评审', 'text', IF(i = 2, REPEAT('长', 5000), ''), 'items', JSON_ARRAY(REPEAT('x', 250000))), '评审', i, ? FROM n`, a, t0)
+	rows, err := conn.Query("SELECT BIN_TO_UUID(id) FROM messages ORDER BY seq DESC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close() //nolint:errcheck // 测试
+	var hits []obj
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		hits = append(hits, obj{"_id": id, "sort": []int{1}})
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(obj{"hits": obj{"total": obj{"value": len(hits), "relation": "eq"}, "hits": hits}})
+	}))
+	defer srv.Close()
+	for name, x := range map[string]*Index{"Elasticsearch": NewIndex(es.New(srv.URL, "", ""), ""), "退回 MySQL": nil} {
+		e.x = x
+		res, fail := e.search(t, 1, "q=评审&limit=50&conv_id="+strconv.FormatInt(a, 10))
+		if fail != "" || len(res.Items) != 50 || res.Degraded != (x == nil) {
+			t.Fatalf("%s：%d 条，%s", name, len(res.Items), fail)
+		}
+		if b, _ := json.Marshal(res); len(b) > 1<<20 || string(res.Items[0].Message.Content) != `{"title":"评审"}` {
+			t.Errorf("%s：一页 %d 字节，第一条 %.100s", name, len(b), res.Items[0].Message.Content)
+		}
+		if m := res.Items[48].Message; m.Kind != protocol.MsgKindMarkdown || strings.Count(string(m.Content), "长") != 200 {
+			t.Errorf("%s：Markdown = %.100s", name, m.Content)
+		}
+		if m := res.Items[49].Message; m.ID != text.ID.String() || !strings.Contains(string(m.Content), long) {
+			t.Errorf("%s：文字 = %.100s", name, m.Content)
+		}
+	}
+}
+
 func cursorOf(r request, after ...string) string {
 	c := cursor{Digest: r.digest()}
 	for _, a := range after {
@@ -300,10 +350,10 @@ func TestScanSkipsContent(t *testing.T) {
 	}
 	before := sent()
 	res, fail := e.search(t, 1, "q=评审&conv_id="+strconv.FormatInt(a, 10))
-	if fail != "" || res.Scanned != 300 || len(res.Items) != 1 || res.Items[0].Message.Seq != 7 || len(res.Items[0].Message.Content) < 100000 {
+	if fail != "" || res.Scanned != 300 || len(res.Items) != 1 || res.Items[0].Message.Seq != 7 || string(res.Items[0].Message.Content) != `{"title":"评审"}` {
 		t.Fatalf("搜到 %.300s，%s", fmt.Sprintf("%+v", res), fail)
 	}
-	if n := sent() - before; n > 300_000 {
+	if n := sent() - before; n > 90_000 {
 		t.Errorf("扫描读了 %d 字节", n)
 	}
 }

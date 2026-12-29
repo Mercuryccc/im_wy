@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -111,7 +112,8 @@ func (e *env) tasksFor(t *testing.T, m im.Message) []*task.Task {
 
 // 一份正文读不出来时只有它的任务失败，同一批里别的照写。
 func TestIndexFileTextError(t *testing.T) {
-	e := newEnv(t)
+	e := newKBEnv(t)
+	e.store = im.NewStore(e.conn)
 	conv := e.group(t, 1)
 	pdf := e.blob(t, "PDF 原文")
 	e.setText(t, pdf, "正文")
@@ -122,24 +124,51 @@ func TestIndexFileTextError(t *testing.T) {
 	if err := e.disk.RemoveBlob(file.BlobID(text)); err != nil {
 		t.Fatal(err)
 	}
-	e.tasks(t) // 发出之前的正文任务，没有文件可更新
-	bad, _ := e.sendFile(t, conv, 1, protocol.MsgKindFile, "坏的.pdf", pdf)
-	good := e.send(t, conv, 1, protocol.MsgKindText, "照常")
-	errs, err := e.in.handle(context.Background(), append(e.tasksFor(t, bad), e.tasksFor(t, good)...))
+	fine := e.blob(t, "另一份")
+	e.setText(t, fine, "照常")
+	bad, badID := e.sendFile(t, conv, 1, protocol.MsgKindFile, "坏的.pdf", pdf)
+	good, goodID := e.sendFile(t, conv, 1, protocol.MsgKindFile, "好的.pdf", fine)
+	errs, err := e.in.handleTexts(context.Background(), e.take(t, QueueText))
 	if err != nil || errs[0] == nil || errs[1] != nil {
-		t.Errorf("结果 = %v，%v；应只有第一个失败", errs, err)
+		t.Errorf("按内容补正文 = %v，%v；应只有第一个失败", errs, err)
+	}
+	// 随消息写的不带正文，都写得进去；补正文的任务合成一个，读不出来的自己再排一个
+	e.handle(t, append(e.tasksFor(t, bad), e.tasksFor(t, good)...))
+	one := e.take(t, QueueText)
+	if len(one) != 1 || KindFile.Summary(one[0].Payload) != "2 个文件" {
+		t.Fatalf("补正文的任务 = %d 个", len(one))
+	}
+	if errs, err := e.in.handleTexts(context.Background(), one); err != nil || errs[0] != nil {
+		t.Errorf("一起补 = %v，%v", errs, err)
+	}
+	again := e.take(t, QueueText)
+	if len(again) != 1 || KindFile.Summary(again[0].Payload) != fmt.Sprint("文件 ", badID) {
+		t.Fatalf("读不出来的再排 %d 个", len(again))
+	}
+	if errs, err := e.in.handleTexts(context.Background(), again); err != nil || errs[0] == nil || len(e.take(t, QueueText)) != 0 {
+		t.Errorf("只剩它自己时 = %v，%v；应按失败重试", errs, err)
+	}
+	docs := e.es.live("im-file")
+	if s := docs[strconv.FormatInt(goodID, 10)]; !strings.Contains(s, "照常") {
+		t.Errorf("好的 = %s", s)
+	}
+	if s := docs[strconv.FormatInt(badID, 10)]; !strings.Contains(s, "坏的.pdf") {
+		t.Errorf("坏的 = %s，文件名应当搜得到", s)
 	}
 }
 
 func TestFileTaskPayload(t *testing.T) {
 	s := &Indexer{}
-	b := &batch{tasks: []*task.Task{{Kind: KindFile.Name, Payload: json.RawMessage(`{"blob":"xyz"}`)}}, errs: make([]error, 1)}
-	if err := s.loadFiles(context.Background(), b, nil, nil); err != nil || b.errs[0] == nil {
-		t.Errorf("blob ID 不对时 = %v，%v；应记为失败", err, b.errs)
+	for _, p := range []string{`{"blob":"xyz"}`, `{"blob":"0a"}`, `{}`, `[]`} {
+		if errs, err := s.handleTexts(context.Background(), []*task.Task{{Kind: KindFile.Name, Payload: json.RawMessage(p)}}); err != nil || errs[0] == nil {
+			t.Errorf("%s = %v，%v；应记为失败", p, errs, err)
+		}
 	}
 	id := strings.Repeat("0a", 16)
-	if got := KindFile.Summary([]byte(`{"blob":"` + id + `"}`)); got != "blob "+id {
-		t.Errorf("任务说明 = %q", got)
+	for p, want := range map[string]string{`{"blob":"` + id + `"}`: "blob " + id, `{"entries":[5]}`: "目录项 5", `{"files":[5],"entries":[5]}`: "2 个文件"} {
+		if got := KindFile.Summary([]byte(p)); got != want {
+			t.Errorf("任务说明 = %q，应为 %q", got, want)
+		}
 	}
 	if _, err := hex.DecodeString(id); err != nil {
 		t.Fatal(err)

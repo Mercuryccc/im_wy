@@ -197,6 +197,8 @@ type Querier interface {
 	EntriesToReindex(ctx context.Context, arg EntriesToReindexParams) ([]EntriesToReindexRow, error)
 	// 目录下各级的文件，路径符合 under。按 ID 升序，从 after_id 之后取 n 条。
 	EntriesUnder(ctx context.Context, arg EntriesUnderParams) ([]EntriesUnderRow, error)
+	// 目录下各级没有知识库状态的文件，回收站里的不算：移动目录时补上恢复目录还没做到的。列和 EntriesUnder 相同，按 ID 升序，从 after_id 之后取 n 条。
+	EntriesUnindexed(ctx context.Context, arg EntriesUnindexedParams) ([]EntriesUnindexedRow, error)
 	// 对账：每天（UTC，按最后修改时间）应当进搜索索引的文件数，其中在回收站里的、有正文的各几个。
 	EntryDays(ctx context.Context, toTime time.Time) ([]EntryDaysRow, error)
 	// 文件库里的文件和历史版本（server/internal/space）。
@@ -223,6 +225,8 @@ type Querier interface {
 	FileMessages(ctx context.Context, arg FileMessagesParams) ([]FileMessagesRow, error)
 	// 对账：这段时间里应当进搜索索引的聊天文件、所在消息，以及有没有撤回、有没有正文。
 	FileStates(ctx context.Context, arg FileStatesParams) ([]FileStatesRow, error)
+	// 这些文件记录里已经发出的聊天文件，补正文用。
+	FilesToIndex(ctx context.Context, ids []int64) ([]FilesToIndexRow, error)
 	// 引用这个 blob、已经发出的聊天文件：正文抽取好以后更新索引。按 ID 升序，从 after 之后取 n 条。
 	FilesToIndexByBlob(ctx context.Context, arg FilesToIndexByBlobParams) ([]FilesToIndexByBlobRow, error)
 	// 这些消息里的聊天文件，写进搜索索引用；聊天记录条目里的文件和表情不进文件搜索。
@@ -661,6 +665,7 @@ type Querier interface {
 	// 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
 	// STRAIGHT_JOIN 固定先按 ID 取消息：MySQL 抽样估出的“每个会话有几条消息”常常少几十倍，会改成从本人的会话出发，
 	// 把这些会话的消息整段扫一遍，消息越多越慢。
+	// 聊天记录只取标题：搜索结果用不到里面的各条，它们可以有几百 KB。
 	SearchableMessages(ctx context.Context, arg SearchableMessagesParams) ([]SearchableMessagesRow, error)
 	// 复核公告搜索的结果：这些 ID 里本人收到的或本人发布的、没撤回的公告。
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)

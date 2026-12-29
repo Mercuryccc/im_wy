@@ -614,17 +614,17 @@ func worker(ctx context.Context, cfg config.Config) error {
 	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
 		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, signOn, indexer)
 	topo := topology
-	if indexer != nil {
-		indexer.Backlog = func(ctx context.Context) (int64, error) {
-			return task.Backlog(ctx, mqc, db, topo, search.QueueIndex, search.QueueKB)
-		}
-	}
 	pub := task.NewPublisher(db, mqc, topo, log)
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
 	sched.AddCleanup("forward_requests", cleaner.Cleanup)
 	sched.AddCleanup("alerts", monitor.CleanupAlerts(db))
 	sched.AddCleanup("monitor_events", monitor.CleanupEvents(db))
 	w := task.NewWorker(db, mqc, topo, reg, log)
+	if indexer != nil {
+		indexer.Backlog = func(ctx context.Context) (int64, error) {
+			return w.Backlog(ctx, search.QueueIndex, search.QueueText, search.QueueKB)
+		}
+	}
 
 	slog.Info("im-worker started", "version", version.Version, "queues", len(reg.Queues()), "jobs", len(reg.Jobs()))
 	var wg sync.WaitGroup

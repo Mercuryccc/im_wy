@@ -100,6 +100,19 @@ func (p *progress) done(hs ...*hand) {
 	}
 }
 
+// inHand 是这些队列一共有几个任务在手上。
+func (w *Worker) inHand(queues ...string) (n int64) {
+	p := &w.progress
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, name := range queues {
+		if q := p.queues[w.topo.Queue(name)]; q != nil {
+			n += int64(len(q.hands))
+		}
+	}
+	return n
+}
+
 // reports 是各队列现在的记录。
 func (p *progress) reports(now time.Time) map[string]report {
 	p.mu.Lock()

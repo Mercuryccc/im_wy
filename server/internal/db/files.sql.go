@@ -352,6 +352,79 @@ func (q *Queries) FileStates(ctx context.Context, arg FileStatesParams) ([]FileS
 	return items, nil
 }
 
+const filesToIndex = `-- name: FilesToIndex :many
+SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
+       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE f.id IN (/*SLICE:ids*/?) AND f.purpose = 'chat'
+ORDER BY f.id
+`
+
+type FilesToIndexRow struct {
+	ID         int64
+	Name       string
+	ConvID     sql.NullInt64
+	MsgID      []byte
+	Seq        int64
+	SenderKind string
+	SenderID   int64
+	CreatedAt  time.Time
+	RecalledAt sql.NullTime
+	TextID     sql.NullString
+	TextDek    sql.NullString
+	TextSize   sql.NullInt64
+}
+
+// 这些文件记录里已经发出的聊天文件，补正文用。
+func (q *Queries) FilesToIndex(ctx context.Context, ids []int64) ([]FilesToIndexRow, error) {
+	query := filesToIndex
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FilesToIndexRow
+	for rows.Next() {
+		var i FilesToIndexRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ConvID,
+			&i.MsgID,
+			&i.Seq,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.CreatedAt,
+			&i.RecalledAt,
+			&i.TextID,
+			&i.TextDek,
+			&i.TextSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const filesToIndexByBlob = `-- name: FilesToIndexByBlob :many
 SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
        t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size

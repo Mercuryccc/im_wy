@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,7 +70,7 @@ func (s *Service) fallback(ctx context.Context, userID, convID, joined, senderID
 	defer leave()
 	limited, cancel := context.WithTimeout(ctx, s.scanTime)
 	defer cancel()
-	resp, err := s.scan(limited, convID, joined, senderID, before, c, digest)
+	resp, err := s.scan(limited, userID, convID, joined, senderID, before, c, digest)
 	if err != nil && limited.Err() != nil && ctx.Err() == nil {
 		return nil, tooBroad(suggest)
 	}
@@ -79,7 +78,7 @@ func (s *Service) fallback(ctx context.Context, userID, convID, joined, senderID
 }
 
 // scan 在会话最近 1 万条、序号大于 joined 的消息里按字面找，只按时间倒序。before 不为 0 时从这个序号之前接着翻。
-func (s *Service) scan(ctx context.Context, convID, joined, senderID, before int64, c condition, digest string) (*protocol.SearchMessagesResponse, error) {
+func (s *Service) scan(ctx context.Context, userID, convID, joined, senderID, before int64, c condition, digest string) (*protocol.SearchMessagesResponse, error) {
 	resp := &protocol.SearchMessagesResponse{Items: []protocol.SearchMessageHit{}, Degraded: true}
 	words := strings.Fields(strings.ToLower(c.q))
 	match := func(m db.ScanMessagesRow) bool {
@@ -126,14 +125,16 @@ func (s *Service) scan(ctx context.Context, convID, joined, senderID, before int
 	if more {
 		resp.NextCursor = cursor{Digest: digest, Seq: last}.encode()
 	}
-	found, err := s.store.MessagesByIDs(ctx, convID, ids)
+	msgs, err := s.store.SearchableMessages(ctx, userID, ids)
 	if err != nil {
 		return nil, err
 	}
-	found = slices.DeleteFunc(found, func(m im.Message) bool { return m.RecalledAt != nil }) // 刚撤回的
-	slices.Reverse(found)
-	for _, m := range found {
-		resp.Items = append(resp.Items, protocol.SearchMessageHit{Highlight: marks[m.ID]})
+	var found []im.Message
+	for _, id := range ids {
+		if m, ok := msgs[id]; ok { // 没有的是刚撤回的
+			found = append(found, m)
+			resp.Items = append(resp.Items, protocol.SearchMessageHit{Highlight: marks[id]})
+		}
 	}
 	return resp, s.show(ctx, resp.Items, found)
 }

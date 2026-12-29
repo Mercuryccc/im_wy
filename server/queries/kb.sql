@@ -45,6 +45,20 @@ WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND e.updated_at < sqlc.arg(before
 ORDER BY e.id
 LIMIT ?;
 
+-- name: EntriesUnindexed :many
+-- 目录下各级没有知识库状态的文件，回收站里的不算：移动目录时补上恢复目录还没做到的。列和 EntriesUnder 相同，按 ID 升序，从 after_id 之后取 n 条。
+SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
+       b.id AS blob_id, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM space_entries e
+LEFT JOIN ai_index_jobs j ON j.entry_id = e.id AND j.file_id = e.file_id
+LEFT JOIN files f ON f.id = e.file_id
+LEFT JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE e.space_id = ? AND e.path LIKE sqlc.arg(under) AND e.is_dir = FALSE AND e.id > sqlc.arg(after_id)
+  AND j.entry_id IS NULL AND e.trash_id IS NULL
+ORDER BY e.id
+LIMIT ?;
+
 -- name: BlobInSpaces :one
 -- 这个 blob 是不是文件库里的文件（聊天文件不进知识库）。
 SELECT EXISTS (SELECT 1 FROM files WHERE files.blob_id = ? AND files.purpose = 'space') AS found;
