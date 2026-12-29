@@ -512,6 +512,57 @@ describe('消息编号被占用', () => {
     expect(await wang.sync.listMessages(DIRECT)).toMatchObject([{ id, seq: 1, p2p: { state: 'archived' } }])
   })
 
+  /** 降级时 9 发一条，17 和 9 各引用它回复；随后编号被 21 占在 at 里。 */
+  async function replied(at: number) {
+    const all = await office()
+    const { server, wang, zhang, chen } = all
+    for (const t of [wang, zhang, chen]) t.down()
+    const id = await wang.sync.sendMessage(GROUP, 'text', text('周五前交付'))
+    await run(300)
+    for (const [t, words] of [[zhang, '张同意'], [wang, '王补一句']] as const) {
+      await t.sync.sendMessage(GROUP, 'text', { text: words, quote: { msg_id: id } })
+      await run(300)
+    }
+    occupy(server, id, at)
+    /** 存档里各条引用的是谁的哪一条。 */
+    const quotes = () => {
+      const list = server.list(GROUP)
+      return Object.fromEntries(list.map((m) => {
+        const { text: words, quote } = m.content as { text: string; quote?: { msg_id: string; sender_id: number } }
+        return [words, quote ? [quote.sender_id, (list.find((x) => x.id === quote.msg_id)?.content as { text: string }).text] : '没有引用']
+      }).filter(([words]) => words !== '占编号的'))
+    }
+    return { ...all, id, quotes }
+  }
+
+  it.each([[DIRECT, 'wang'], [DIRECT, 'zhang'], [DIRECT, '一起'], [GROUP, 'wang'], [GROUP, 'zhang'], [GROUP, '一起']])('引用了它的回复和它一起补传：引用跟着指到新的编号，不指到占编号的那条（占在会话 %i，先恢复的 %s）', async (at, first) => {
+    const { wang, zhang, quotes, server } = await replied(at)
+    if (first !== 'zhang') wang.back()
+    if (first !== 'wang') zhang.back()
+    await run(2_000)
+    if (first === 'zhang') expect(quotes()).toEqual({}) // 等王恢复
+    if (first === 'wang') zhang.back()
+    else if (first === 'zhang') wang.back()
+    await run(5_000)
+    expect(quotes()).toEqual({ 周五前交付: '没有引用', 张同意: [9, '周五前交付'], 王补一句: [9, '周五前交付'] })
+    await run(60_000)
+    for (const t of [wang, zhang]) {
+      expect(await t.store.listPending()).toEqual([])
+      expect((await t.texts(GROUP)).sort()).toEqual(server.list(GROUP).map((m) => (m.content as { text: string }).text).sort())
+    }
+  })
+
+  it.each([DIRECT, GROUP])('发送者一直没有恢复：等 30 秒，回复不带引用存档（占在会话 %i）', async (at) => {
+    const { zhang, quotes } = await replied(at)
+    zhang.back()
+    await run(25_000)
+    expect(zhang.state).toBe('online')
+    expect(quotes()).toEqual({})
+    await run(10_000)
+    expect(quotes()).toEqual({ 张同意: '没有引用', 王补一句: '没有引用' })
+    expect(await zhang.store.listPending()).toEqual([])
+  })
+
   it('重新签名的原文：只换编号和引用，签名对得上新的原文', async () => {
     const { server, wang, zhang, chen } = await office()
     for (const t of [wang, zhang, chen]) t.down()
@@ -526,7 +577,7 @@ describe('消息编号被占用', () => {
     wang.back()
     await run(2_000)
     const own = (await wang.sync.listMessages(GROUP)).find((m) => m.p2p?.was === id)!
-    expect(items.map((i) => decodeRaw(i.raw))).toEqual([{ ...old.get(id)!, id: own.id }, { ...old.get(reply)!, content: { text: '回复', quote: { msg_id: own.id } } }])
+    expect(items.map((i) => decodeRaw(i.raw))).toEqual([{ ...old.get(id)!, id: own.id }, { ...old.get(reply)!, content: { text: '回复', quote: { msg_id: own.id, sender_id: 9 } } }])
     for (const i of items) expect(i.sig).toBe(await wang.link.sign(i.raw))
   })
 

@@ -1,7 +1,8 @@
 /** 测试用的一套终端和服务端：FakeServer 按 docs/api 处理用到的几种请求，terminal() 组装出一台桌面端。 */
-import type { ConvMember, Frame, OfflineSyncItem, OfflineSyncResult } from '@im/protocol'
+import type { ConvMember, Frame, MsgQuote, OfflineSyncItem, OfflineSyncResult } from '@im/protocol'
 import type { ImClient, ImState } from '../client'
 import { compareMessageOrder, encodeHlc, HlcClock, parseHlc } from '../hlc'
+import { messageSummary } from '../present'
 import { createMemorySyncStore, type StoredConversation, type StoredMessage, type SyncStore } from '../store-adapter'
 import { SyncEngine } from '../sync'
 import { uuid7 } from '../uuid7'
@@ -112,7 +113,11 @@ export class FakeServer {
       const m = decodeRaw(item.raw)!
       const taken = [...this.msgs.values()].flat().find((x) => x.id === m.id)
       const known = taken?.conv_id === m.conv_id && taken.sender_id === m.sender_id ? taken : undefined
-      const content = structuredClone(m.content) as { file?: Record<string, unknown> }
+      const content = structuredClone(m.content) as { file?: Record<string, unknown>; quote?: MsgQuote }
+      // 同服务端：找不到、或者不是签名里写的那个人发的，去掉引用
+      const quoted = this.list(m.conv_id).find((x) => x.id === content.quote?.msg_id && (content.quote?.sender_id ?? x.sender_id) === x.sender_id)
+      if (quoted) content.quote = { msg_id: quoted.id, seq: quoted.seq, sender_kind: quoted.sender_kind, sender_id: quoted.sender_id, kind: quoted.kind, summary: messageSummary(quoted) }
+      else delete content.quote
       // 同服务端的 FileRef：没有 sha256
       if (content.file) content.file = { id: item.file_id ?? 0, name: content.file.name, size: content.file.size, mime: content.file.mime }
       const special = this.judge?.(item, m.id)

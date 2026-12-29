@@ -30,7 +30,7 @@ describe('签名对象', () => {
       undefined, 12, '不是 base64', enc('{'), enc('[]'), enc('null'), toBase64(new Uint8Array([0xff, 0xfe])),
       enc({ ...ok, v: 2 }), enc({ ...ok, id: 'x' }), enc({ ...ok, conv_id: '2048' }), enc({ ...ok, conv_id: -1 }), enc({ ...ok, sender_id: 1.5 }),
       enc({ ...ok, hlc: '-5' }), enc({ ...ok, hlc: '1e9' }), enc({ ...ok, hlc: '9223372036854775808' }),
-      enc({ ...ok, kind: 'sticker' }), enc({ ...ok, content: { text: '' } }), enc({ ...ok, content: { text: 'a', mentions: ['9'] } }), enc({ ...ok, content: { text: 'a', mentions: [9, 9] } }), enc({ ...ok, content: { text: 'a', quote: 'x' } }),
+      enc({ ...ok, kind: 'sticker' }), enc({ ...ok, content: { text: '' } }), enc({ ...ok, content: { text: 'a', mentions: ['9'] } }), enc({ ...ok, content: { text: 'a', mentions: [9, 9] } }), enc({ ...ok, content: { text: 'a', quote: 'x' } }), enc({ ...ok, content: { text: 'a', quote: { msg_id: base.id, sender_id: '9' } } }), enc({ ...ok, content: { text: 'a', quote: { msg_id: base.id, sender_id: 9, seq: 3 } } }),
       enc({ ...ok, kind: 'image', content: { file } }), enc({ ...ok, kind: 'file', content: { file: { ...file, sha256: 'xx' } } }),
       // 文件名会用来存盘：带路径、带盘符的不收
       ...['..\\a.exe', '../a', 'C:a.txt', ''].map((name) => enc({ ...ok, kind: 'file', content: { file: { ...file, name } } })),
@@ -73,9 +73,9 @@ describe('签名对象', () => {
     expect(enc(fileJson.replace('"file":', '"text":"x","file":'))).toBeUndefined()
   })
 
-  it('要签名的内容：引用只留 msg_id，文件只留描述；没有校验值的（已上传到服务器的文件）不能直连发', () => {
-    const quote = { msg_id: base.id, seq: 3, summary: '好的' }
-    expect(signedContent('text', { text: 'a', mentions: [], mention_all: false, quote })).toEqual({ text: 'a', quote: { msg_id: base.id } })
+  it('要签名的内容：引用只留 msg_id 和发送者，文件只留描述；没有校验值的（已上传到服务器的文件）不能直连发', () => {
+    const quote = { msg_id: base.id, sender_id: 9, seq: 3, summary: '好的' }
+    expect(signedContent('text', { text: 'a', mentions: [], mention_all: false, quote })).toEqual({ text: 'a', quote: { msg_id: base.id, sender_id: 9 } })
     expect(signedContent('text', { text: 'a', mentions: [9, 21, 9] })).toEqual({ text: 'a', mentions: [9, 21] })
     expect(signedContent('image', { file: { id: 0, ...file }, width: 4, height: 3 })).toEqual({ file, width: 4, height: 3 })
     expect(signedContent('file', { file: { id: 88, name: 'a.zip', size: 1, mime: '' } })).toBeUndefined()
@@ -159,5 +159,8 @@ describe('转成本地消息', () => {
     const msg = { v: 1, ...base, kind: 'file', content: { file, quote: { msg_id: base.id } } }
     expect(toStored(msg, env, { now: NOW, quoted }).content).toEqual({ file: { id: 0, ...file }, quote: { msg_id: base.id, seq: 7, sender_kind: 'user', sender_id: 9, kind: 'text', summary: '评审几点' } })
     expect(toStored(msg, env, { now: NOW }).content).toEqual({ file: { id: 0, ...file } })
+    // 带了发送者的：对得上才显示
+    const by = (sender_id: number) => toStored({ ...msg, content: { file, quote: { msg_id: base.id, sender_id } } }, env, { now: NOW, received: true, quoted }).content
+    expect([by(9), by(17)]).toEqual([{ file: { id: 0, ...file }, quote: expect.objectContaining({ summary: '评审几点' }) }, { file: { id: 0, ...file } }])
   })
 })
