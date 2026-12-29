@@ -259,9 +259,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 		auditH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		imH.SetLimiter(rl)
-		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string) {
+		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string, []byte) {
 			p := auth.CurrentPrincipal(c)
-			return p.UserID, p.DeviceID
+			return p.UserID, p.DeviceID, p.SessionID
 		})
 		fileH.SetLimiter(rl)
 		if cfg.DictAddr != "" {
@@ -287,6 +287,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
 			}, authority.Address)
+		noticeH.SetLimiter(rl)
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}

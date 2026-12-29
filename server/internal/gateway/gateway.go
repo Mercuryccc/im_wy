@@ -283,12 +283,17 @@ func (s *Server) authenticate(ctx context.Context, drop context.CancelFunc, ws *
 		return nil
 	}
 	s.log.InfoContext(ctx, "WebSocket 已认证", "user_id", id.UserID, "device_id", id.DeviceID, "ip", peer.IP)
-	if s.presence != nil {
+	if s.presence != nil && !c.leaving() { // 再查的时候已经被替换或断开的不记：之后没有人会替它记下线
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authCheckLimit)
+		defer cancel()
 		if err := s.presence.Connected(pctx, id, req, peer); err != nil {
 			s.log.WarnContext(ctx, "记录终端上线失败", "device_id", id.DeviceID, "err", err)
 		}
-		cancel()
+		if !s.Online(id.DeviceID) { // 记上线的时候被替换，而替换它的连接也已经断开、记过下线了：补记一次
+			if err := s.presence.Disconnected(pctx, id); err != nil {
+				s.log.WarnContext(ctx, "记录终端下线失败", "device_id", id.DeviceID, "err", err)
+			}
+		}
 	}
 	return c
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -32,6 +33,8 @@ type Handler struct {
 
 // limitRobot 是群主、群管理员添加、修改机器人的频率限制，几个接口共用一个计数。
 var limitRobot = ratelimit.PerMinute("robot.manage", 30)
+
+const robotConcurrency = 6 // 每人同时改机器人的请求：每个占一条数据库连接，同一个群的还要排队
 
 // SetLimiter 接上频率限制；不接时不限频。
 func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
@@ -143,7 +146,8 @@ func (h *Handler) registerRobots(r *gin.Engine) {
 	r.GET("/api/v1/convs/:conv_id/robots", h.requireLogin, h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
 		return h.svc.Robots(c.Request.Context(), a, paramID(c, "conv_id"))
 	}))
-	g = r.Group("/api/v1/convs/:conv_id/robots", h.requireLogin, func(c *gin.Context) { h.rl.Check(c, limitRobot, strconv.FormatInt(h.user(c), 10)) })
+	byUser := func(c *gin.Context) string { return strconv.FormatInt(h.user(c), 10) }
+	g = r.Group("/api/v1/convs/:conv_id/robots", h.requireLogin, h.rl.By(limitRobot, byUser), h.rl.ConcurrentBy("robot.manage", robotConcurrency, time.Minute, byUser))
 	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
 		var req protocol.RobotCreateRequest
 		if err := bindJSON(c, &req); err != nil {

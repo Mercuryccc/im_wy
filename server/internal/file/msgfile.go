@@ -19,33 +19,43 @@ import (
 func (e *Error) HTTPStatus() int               { return e.Status }
 func (e *Error) ProtocolError() protocol.Error { return e.Body }
 
-// Use 校验 userID 能在会话 convID 的 kind 消息（image、file、sticker）里使用文件 id（messages.md「文件引用」），
-// 返回补全了文件名、大小和类型的引用。bind 报告它是这个会话里还没被消息引用的聊天文件，写消息时可以直接绑定；
-// 否则写消息时为这个会话新建一条文件记录。表情一律新建。
-func (s *Service) Use(ctx context.Context, userID, convID int64, kind string, id int64) (ref protocol.FileRef, bind bool, err error) {
+// Used 是消息里要用的文件：Ref 补全了文件名、大小和类型；Bind 报告它是这个会话里还没被消息引用的聊天文件，写消息时可以
+// 直接绑定，否则写消息时为这个会话新建一条文件记录，表情一律新建；Width、Height 是从表情图片里读出来的，别的为 0。
+type Used struct {
+	Ref           protocol.FileRef
+	Bind          bool
+	Width, Height int
+}
+
+// Use 校验 userID 能在会话 convID 的 kind 消息（image、file、sticker）里使用文件 id（messages.md「文件引用」）。
+func (s *Service) Use(ctx context.Context, userID, convID int64, kind string, id int64) (u Used, err error) {
 	f, err := s.access(ctx, userID, id)
 	var e *Error
 	if errors.As(err, &e) { // 已撤回的也一样不能用
-		return ref, false, fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在或你无权使用", nil)
+		return u, fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在或你无权使用", nil)
 	} else if err != nil {
-		return ref, false, err
+		return u, err
 	}
 	ext := Ext(f.Name)
 	switch {
 	case kind == protocol.MsgKindImage && !imageExts[ext], kind == protocol.MsgKindSticker && !stickerExt(ext):
-		return ref, false, invalid("content.file.id", "not_image")
+		return u, invalid("content.file.id", "not_image")
 	case kind == protocol.MsgKindSticker && f.Size > protocol.StickerMaxBytes:
-		return ref, false, invalid("content.file.id", "too_large")
+		return u, invalid("content.file.id", "too_large")
+	case kind == protocol.MsgKindSticker:
+		if u.Width, u.Height, err = s.stickerSize(f, "content.file.id"); err != nil {
+			return u, err
+		}
 	}
-	ref = protocol.FileRef{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime}
-	bind = kind != protocol.MsgKindSticker && f.Purpose == protocol.FilePurposeChat && f.ConvID.Int64 == convID && !f.MsgID.Valid
-	return ref, bind, nil
+	u.Ref = protocol.FileRef{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime}
+	u.Bind = kind != protocol.MsgKindSticker && f.Purpose == protocol.FilePurposeChat && f.ConvID.Int64 == convID && !f.MsgID.Valid
+	return u, nil
 }
 
 // UseUploaded 校验补传降级消息时带的文件：必须是 userID 为会话 convID 上传的聊天文件，SHA-256 和大小与签名里的描述 d 一致，
-// 能用在 kind 消息里；以后用的是签名里的文件名，所以它也要符合现在的文件策略。返回的 bind 同 Use。
+// 能用在 kind 消息里；以后用的是签名里的文件名，所以它也要符合现在的文件策略。返回值同 Used.Bind。
 func (s *Service) UseUploaded(ctx context.Context, userID, convID int64, kind string, id int64, d protocol.OfflineFileDesc) (bool, error) {
-	_, bind, err := s.Use(ctx, userID, convID, kind, id)
+	u, err := s.Use(ctx, userID, convID, kind, id)
 	if err != nil {
 		return false, err
 	}
@@ -66,7 +76,7 @@ func (s *Service) UseUploaded(ctx context.Context, userID, convID int64, kind st
 	if ext := Ext(d.Name); !p.Allows(ext) || kind == protocol.MsgKindImage && !imageExts[ext] {
 		return false, errFileNotFound()
 	}
-	return bind, nil
+	return u.Bind, nil
 }
 
 // Rename 在写消息的事务 q 里把消息 msgID 的文件 id 改名（类型跟着文件名定），搜索和下载用的就是这个名称；
