@@ -352,7 +352,7 @@ describe('退出登录', () => {
     server.mode = 'down'
     await client.logout()
     expect(client.state).toBe('anonymous')
-    expect([...data.keys()]).toEqual(['im.device_id'])
+    expect([...data.keys()]).toEqual(['im.device_id', 'im.devices'])
     await expect(createClient({ clientVersion: '0.1.0', socketFactory, runtime }).loadSession()).resolves.toBe('anonymous')
     server.mode = 'up'
     await vi.advanceTimersByTimeAsync(30_000)

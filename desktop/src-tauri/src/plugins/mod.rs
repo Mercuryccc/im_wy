@@ -14,9 +14,11 @@
 //! server（连接哪台服务器）、instance（只运行一个程序）是「安装包、自动更新与下载页」的正式实现。
 //! external（用系统默认浏览器打开网址）是「工作台 · 工作台页」的正式实现。
 //! idle（电脑空闲多久、有没有锁屏）给在线状态的“离开”用。
+//! device（计算机名）给终端列表用。
 
 pub mod autostart;
 pub mod capture;
+pub mod device;
 pub mod download;
 pub mod external;
 pub mod files;

@@ -17,7 +17,7 @@
  *   删除本机全部本地数据（options.onWipe）和设备 ID，回登录页，不再重连。
  */
 import type { AuthLoginResponse, AuthMeResponse, AuthRole, AuthUser, AuthPasswordPolicy, AuthRefreshResponse, Frame, WSAuthResponse } from '@im/protocol'
-import { CodeRecallExpired, EventMsgSettings } from '@im/protocol'
+import { AuthOtherDevicesMax, CodeRecallExpired, EventMsgSettings } from '@im/protocol'
 import { AuthApi, type FetchLike } from './api'
 import { AiApi } from './ai-api'
 import { ConvApi } from './conv-api'
@@ -61,9 +61,15 @@ const REFRESH_AHEAD_SEC = 300
 const REFRESH_RETRY_SEC = 30
 /** device_wiped、device_wipe 没带文案时的提示（auth.md 草拟）。 */
 const WIPED_TEXT = '本设备的数据已被管理员清除，请重新登录'
+/** 远程擦除时本机数据没有删干净（文件被别的程序占着、磁盘满）：见 WIPE_PENDING_KEY。只点关闭是藏到托盘，不算重新打开。 */
+const WIPE_FAILED_TEXT = '本机数据没有清干净。请再登录一次，或者右键右下角的托盘图标、点“退出”后重新打开程序，会接着清除'
 /** 退出时等服务端吊销的最长时间。 */
 const REVOKE_TIMEOUT_MS = 5_000
 const DEVICE_ID_KEY = 'im.device_id'
+/** 桌面端：本机登录过的账号各自的设备 ID（KnownDevice[]），最近登录的在前。 */
+const KNOWN_DEVICES_KEY = 'im.devices'
+/** 桌面端：远程擦除开始了、还没删干净的记号。再登录或重新打开程序时，先接着删。 */
+const WIPE_PENDING_KEY = 'im.wipe_pending'
 /** 同一浏览器的标签页之间传新换到的访问令牌。 */
 const TABS_CHANNEL = 'im-session'
 const TABS_WAIT_MS = 50
@@ -103,8 +109,10 @@ export interface CreateClientOptions {
    * 刷新被拒就清会话并通知 onSessionExpired。
    */
   realtime?: boolean
-  /** 远程擦除时删除本机的本地数据（桌面端：本地库、库密钥、令牌、上传记录、WebView 缓存）；设备 ID 由连接层自己删。 */
+  /** 远程擦除时删除本机的本地数据（桌面端：本地库、库密钥、令牌、上传记录、WebView 缓存）；没删干净时要抛错，设备 ID 由连接层在删干净以后删。 */
   onWipe?: () => Promise<void>
+  /** 这台终端的名称（桌面端：计算机名），登录和建连时上报，供本人和管理员在终端列表里识别。 */
+  deviceName?: () => Promise<string>
 }
 
 /** auth 帧里上报的直连地址（ws.md「auth」）；参与降级的终端才有。 */
@@ -116,6 +124,12 @@ export interface LanInfo {
 interface StoredUser {
   user: AuthUser
   roles: AuthMeResponse['roles']
+}
+
+interface KnownDevice {
+  id: string
+  /** 用它登录的工号（小写）；升级前留下的还不知道是谁的，为空。 */
+  usernames: string[]
 }
 
 interface StoredRefresh {
@@ -220,6 +234,13 @@ export function createClient(options: CreateClientOptions): ImClient {
   let mustChange = false
   let accessToken: string | undefined
   let deviceId: string | undefined
+  /** 桌面端：本机登录过的各个设备 ID，见 KNOWN_DEVICES_KEY。 */
+  let known: KnownDevice[] | undefined
+  let deviceName: string | undefined
+  const deviceNameReady = options.deviceName?.().then(
+    (name) => void (deviceName = name),
+    () => {}, // 取不到名称不影响登录
+  )
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let refreshing: Promise<void> | undefined
   /** 最近一次刷新没问到服务器（断网、5xx、限流），不是被拒绝。 */
@@ -260,8 +281,10 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   function persistDeviceId(id: string, usernames: string[]): void {
     deviceId = id
-    if (runtime.kind === 'tauri') void runtime.store.set(DEVICE_ID_KEY, id)
-    else for (const key of [DEVICE_ID_KEY, ...usernames.map(deviceKeyOf)]) localStorage.setItem(key, id)
+    if (runtime.kind === 'tauri') {
+      void runtime.store.set(DEVICE_ID_KEY, id)
+      rememberDevice(id, usernames)
+    } else for (const key of [DEVICE_ID_KEY, ...usernames.map(deviceKeyOf)]) localStorage.setItem(key, id)
   }
 
   /** 浏览器端：各标签页共用设备 ID，别的页登录后可能换了，每次都先看本机存储：先找这个账号的，再找最近登录的，都没有才用内存里的。 */
@@ -283,7 +306,29 @@ export function createClient(options: CreateClientOptions): ImClient {
   async function loadDeviceId(username?: string): Promise<string | undefined> {
     if (runtime.kind === 'browser') return sharedDeviceId(username)
     deviceId ??= (await runtime.store.get(DEVICE_ID_KEY)) as string | undefined
-    return deviceId
+    if (!known) {
+      const saved = await runtime.store.get(KNOWN_DEVICES_KEY)
+      known = Array.isArray(saved) ? (saved as KnownDevice[]) : []
+      if (deviceId && !known.some((d) => d.id === deviceId)) known.unshift({ id: deviceId, usernames: [] }) // 升级前只存了最后一个
+    }
+    const own = username?.trim().toLowerCase()
+    return known.find((d) => own && d.usernames.includes(own))?.id ?? deviceId
+  }
+
+  /** 桌面端：记下这个设备 ID 是谁的。换账号登录时各用各的，不再每换一次多出一个终端。 */
+  function rememberDevice(id: string, usernames: string[]): void {
+    const names = [...new Set(usernames.map((n) => n.trim().toLowerCase()))]
+    const before = JSON.stringify(known)
+    // 工号换了人用的，以后算新的这个；原来那个设备 ID 仍要留着，它可能被远程擦除
+    const others = (known ?? []).filter((d) => d.id !== id).map((d) => ({ ...d, usernames: d.usernames.filter((n) => !names.includes(n)) }))
+    known = [{ id, usernames: names }, ...others].slice(0, AuthOtherDevicesMax + 1)
+    if (JSON.stringify(known) !== before) void runtime.store.set(KNOWN_DEVICES_KEY, known)
+  }
+
+  /** 桌面端：本机存着的别的账号的设备 ID。其中有一个被远程擦除，谁来登录、刷新都要先清数据，所以都报给服务端。 */
+  function otherDeviceIds(id: string | undefined): string[] | undefined {
+    const ids = (known ?? []).filter((d) => d.id !== id).map((d) => d.id)
+    return ids.length ? ids.slice(0, AuthOtherDevicesMax) : undefined
   }
 
   async function persistRefreshToken(token: string | undefined): Promise<void> {
@@ -338,30 +383,41 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   let wiping: Promise<void> | undefined
 
-  /** 删除本机的本地数据和设备 ID（设备 ID 已作废，下次登录由服务端发新的）。删除失败也继续回登录页。 */
-  async function eraseLocal(): Promise<void> {
+  /**
+   * 删除本机的本地数据，删干净了再删设备 ID（已作废，下次登录由服务端发新的）；返回有没有删干净。
+   * 没删干净时设备 ID 留着，再登录还会收到 device_wiped，再删一次；桌面端另留记号，不靠服务端也会接着删。
+   */
+  async function eraseLocal(): Promise<boolean> {
     transport.stop()
-    const wiped = deviceId
-    deviceId = undefined
+    const mark = async () => {
+      if (runtime.kind === 'tauri') await runtime.store.set(WIPE_PENDING_KEY, true).catch(() => undefined)
+    }
+    await mark() // 先记下：删到一半程序被关掉，断着网重新打开也不能凭缓存进去
     try {
-      if (runtime.kind === 'tauri') await runtime.store.set(DEVICE_ID_KEY, undefined)
+      await options.onWipe?.()
+      const wiped = deviceId
+      deviceId = undefined
+      known = []
+      if (runtime.kind === 'tauri') for (const k of [DEVICE_ID_KEY, KNOWN_DEVICES_KEY, REFRESH_STORE_KEY, USER_STORE_KEY, WIPE_PENDING_KEY]) await runtime.store.set(k, undefined)
       else {
         // 共用的和账号自己的都要删，留下一份就会一直带着作废的登录；别的账号的终端没有被擦除，不动
         const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
         for (const k of keys) if ((k === DEVICE_ID_KEY || k.startsWith(`${DEVICE_ID_KEY}.`)) && localStorage.getItem(k) === wiped) localStorage.removeItem(k)
       }
-      await options.onWipe?.()
+      return true
     } catch (e) {
       console.error('远程擦除时删除本地数据失败', e)
+      await mark() // 磁盘满时开头那次写不进去，删掉一些以后再写一次
+      return false
     }
   }
 
   /** 远程擦除：删本地数据 → 清会话回登录页 → 通知界面提示。 */
   function wipeDevice(msg: string | undefined): Promise<void> {
     wiping ??= (async () => {
-      await eraseLocal()
+      const clean = await eraseLocal()
       clearSession()
-      onWipedEvent.emit(msg || WIPED_TEXT)
+      onWipedEvent.emit(clean ? msg || WIPED_TEXT : WIPE_FAILED_TEXT)
     })().finally(() => (wiping = undefined))
     return wiping
   }
@@ -491,7 +547,7 @@ export function createClient(options: CreateClientOptions): ImClient {
             }
           }
           if (!token && revokeRefresh) {
-            token = revokeToken = (await api.refresh(revokeRefresh, abort.signal)).access_token
+            token = revokeToken = (await api.refresh({ ...revokeRefresh, other_device_ids: otherDeviceIds(revokeRefresh.device_id) }, abort.signal)).access_token
             revokeRefresh = undefined // 换过一次就作废了
           }
           if (token) await api.logout(token, abort.signal)
@@ -500,6 +556,10 @@ export function createClient(options: CreateClientOptions): ImClient {
         })
         endLogout()
       } catch (e) {
+        if (isWiped(e)) {
+          await wipeDevice(e.msg)
+          return endLogout()
+        }
         if (refreshRejected(e)) return endLogout() // 会话早就没了
         revokeTimer = setTimeout(retryRevoke, REFRESH_RETRY_SEC * 1000)
         globalThis.addEventListener?.('online', retryRevoke)
@@ -565,7 +625,7 @@ export function createClient(options: CreateClientOptions): ImClient {
             setTokens(res, at)
             return shareTokens(me.id, res, at)
           }
-          const res = await api.refresh({ refresh_token: stored?.refresh_token, device_id: stored?.device_id }, abort.signal)
+          const res = await api.refresh({ refresh_token: stored?.refresh_token, device_id: stored?.device_id, other_device_ids: otherDeviceIds(stored?.device_id) }, abort.signal)
           if (current === session) setTokens(res)
           else if (revokeToken) revokeToken = res.access_token // 刷新途中退出了：要吊销的是新令牌
         })
@@ -629,6 +689,7 @@ export function createClient(options: CreateClientOptions): ImClient {
         token: accessToken,
         device_id: deviceId,
         client_version: options.clientVersion,
+        ...(deviceName ? { device_name: deviceName } : {}),
         ...lan,
       }
       return { t: 'auth', d }
@@ -755,19 +816,25 @@ export function createClient(options: CreateClientOptions): ImClient {
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
       if (logoutPending()) await revokeSession() // 上次退出还没吊销：先补上，免得之后把这次登录的 Cookie 清掉
+      await deviceNameReady
+      if (wiping) await wiping
+      // 上次没删干净的先删完：登录进去以后再删，删掉的就是新数据了
+      if (runtime.kind === 'tauri' && (await runtime.store.get(WIPE_PENDING_KEY)) && !(await eraseLocal())) throw new ApiError(403, 'device_wiped', WIPE_FAILED_TEXT, {})
       let res!: AuthLoginResponse
       try {
         await withLock(async () => {
           const id = await loadDeviceId(username) // 在锁内读和存：别的标签页刚登录过就沿用它得到的设备 ID，不再多出一个终端
-          res = await api.login({ username, password, device: { platform, ...(id ? { id } : {}) } })
+          const others = otherDeviceIds(id)
+          const device = { platform, ...(id ? { id } : {}), ...(deviceName ? { name: deviceName } : {}), ...(others ? { other_ids: others } : {}) }
+          res = await api.login({ username, password, device })
           persistDeviceId(res.device_id, [username, res.user.username])
           void revokeHeld().catch(() => {}) // 登录前没补上的：上一个人的会话还在，提示一去掉就没人管了。不等它，免得拖慢登录
           endLogout()
           shareTokens(res.user.id, res, Date.now())
         })
       } catch (e) {
-        // 带着已被擦除的设备 ID 登录：先删本地数据和设备 ID，再把错误交给登录页显示；再点登录就拿新设备 ID
-        if (isWiped(e)) await eraseLocal()
+        // 带着已被擦除的设备 ID 登录：先删本地数据和设备 ID，再把错误交给登录页显示；再点登录就拿新设备 ID，没删干净的再删一次
+        if (isWiped(e) && !(await eraseLocal())) throw new ApiError(e.status, e.code, WIPE_FAILED_TEXT, e.details)
         throw e
       }
       applyLogin(res)
@@ -787,8 +854,13 @@ export function createClient(options: CreateClientOptions): ImClient {
         await revokeSession()
         return 'anonymous'
       }
+      if (desktop && (await runtime.store.get(WIPE_PENDING_KEY))) {
+        await wipeDevice(undefined)
+        return 'anonymous'
+      }
       // 连接 auth 帧要带登录时拿到的设备 ID（ws.md：须与令牌绑定的设备一致），页面刷新后从本机取回
       await loadDeviceId()
+      await deviceNameReady
       const stored = desktop ? ((await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined) : undefined
       if (!desktop && accessToken) return outcome()
       if (desktop && !stored) return 'anonymous'
@@ -804,6 +876,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       else {
         // 连不上（不是被拒绝）或迟迟没有回应：先用本机缓存进入，之后照常重连，恢复后先刷新令牌再认证
         await Promise.race([restored.catch(() => undefined), new Promise((r) => setTimeout(r, OFFLINE_START_MS))])
+        if (wiping) await wiping // 正在远程擦除，不能凭缓存进去
         if (current === session && !user) {
           offlineStart = true
           user = cached.user
@@ -862,6 +935,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     user = { id: me.id, username: me.username, display_name: me.display_name }
     mustChange = me.must_change_password
     roles.splice(0, roles.length, ...me.roles)
+    if (runtime.kind === 'tauri' && deviceId) rememberDevice(deviceId, [me.username]) // 升级前就登录着、登录期间改了工号的
     if (mustChange) return // 改密以前不能用本机缓存直接进主界面
     if (runtime.kind === 'tauri') void runtime.store.set(USER_STORE_KEY, { user, roles: me.roles } satisfies StoredUser)
   }

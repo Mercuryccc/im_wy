@@ -144,6 +144,7 @@ pub fn run() {
             plugins::partial::download_discard,
             plugins::external::open_external,
             plugins::idle::system_idle,
+            plugins::device::device_name,
             plugins::p2p::commands::p2p_bind,
             plugins::p2p::commands::p2p_open,
             plugins::p2p::commands::p2p_close,

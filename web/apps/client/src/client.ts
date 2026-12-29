@@ -25,4 +25,5 @@ export const im = createClient({
   // 桌面端：设备 ID 和刷新令牌经 DPAPI 加密后存本机；远程擦除时删掉本地库等全部本地数据
   runtime: isDesktop() ? { ...createRuntime(), store: createSecretStore(invoke) } : undefined,
   onWipe: localStore && (() => localStore.wipe()),
+  deviceName: isDesktop() ? () => invoke<string>('device_name') : undefined,
 })
