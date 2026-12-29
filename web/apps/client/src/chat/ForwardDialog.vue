@@ -336,6 +336,9 @@ function dropBad(): void {
   gap: 8px;
   color: var(--ink);
 }
+.chosen li.help {
+  color: var(--ink3);
+}
 .brief {
   margin: 0;
   padding: 8px 12px;

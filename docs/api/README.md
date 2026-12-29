@@ -544,8 +544,11 @@
 | 实时通信 · 连接、同步，即时通讯 · 历史 | ws.md、http/convs.md、stub.md | 字段不变。`sync.msgs` 和历史消息一页编码后最多约 1 MB，条数可能不到 `limit`，以 `has_more` 为准；`sync.msgs`、`sync.convs` 按人限频，超出返回 `rate_limited`；每条连接排着的帧超过 16 MB 也以 1011 断开；被下线、被替换的连接丢掉还没写出的帧，收到的请求不再处理，最多 5 秒断开 |
 | 即时通讯 · 转发、历史，实时通信 · 同步，AI 助手 | messages.md、ws.md、http/convs.md、http/ai.md、stub.md | 字段不变。会话的 `last_msg` 只带摘要（文字前 200 字，聊天记录、卡片、链接只有标题，没有引用），不能当作消息存下来。合并成的一条超过 256 KB、逐条转发合计超过 1 MB 时返回 `invalid_request`，`fields.msg_ids` 为 `too_large`。按 ID 取消息也按约 1 MB 截断，`has_more` 可能为 true，要用剩下的 ID 接着取。历史消息每人每分钟 600 次，超出返回 `rate_limited`。AI 一次最多生成 30000 字 |
 | 全部接口 | README.md | 接口不变。JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 不受影响 |
+| 全部接口、文件 · 下载 | http/files.md | 接口不变。HTTP/2 连接上有内容要发、对方超过 1 分钟一个字节都不收时断开整条连接，下载按 `Range` 续传 |
 | 公告与文件库 · 文件库，即时通讯 · 群管理，运行监控 | http/spaces.md、http/convs.md、http/monitor.md | 字段不变。文件库的写接口、改群的接口每人同时最多 6 个，超过返回 429 `rate_limited`。`/readyz` 查 MySQL 用单独的一条连接 |
 | 搜索 · 消息搜索 | http/search.md | 字段不变。会话内搜索退回 MySQL 时：每人同时 1 次、合计 4 次，等 2 秒轮不到返回 `rate_limited`；5 秒没扫完返回 `search_too_broad`。退回 MySQL 时的游标在搜索服务恢复以后返回 `invalid_request`，要从首页重新搜 |
+| 公告与文件库 · 文件库 | http/spaces.md | 接口不变。写接口合计每人每分钟 600 次，移动、删除、恢复文件夹合计每人每分钟 30 次，超过返回 `rate_limited` |
+| 搜索 · 索引写入 | http/search.md、http/ai.md | 接口不变。写明建索引的任务合并、分段的办法，和写不完时怎么重试 |
 | 降级模式 · 补传 | offline.md、ws.md、stub.md | `sync.offline` 新入库的消息按签名里的发送者限频：持续每秒 20 条，突发 1000 条，超出时整帧返回 `rate_limited` 和 `retry_after`。客户端按 `retry_after` 等，不计入失败次数；`details.sender_id` 是超出的那个发送者，别人的消息先交，不用等他 |
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |
 | 降级模式 · 补传 | offline.md、stub.md | `sync.offline` 的 `reason` 增加 `id_conflict`：消息 ID 已被别人的消息或别的会话的消息占用，不再当作 `exists`。客户端要保留原文，自己发的换一个消息 ID 重签再补传。接口桩一致 |
@@ -557,7 +560,10 @@
 | 文件 · 预览转换 | http/files.md | 接口不变。同一个人 20 分钟里 Office 转换用时合计超过 5 分钟以后，还没转的进慢队列 |
 | 文件 · 正文抽取，AI · 公网敏感词 | http/files.md、http/ai.md | 接口不变。PDF 解析超时的在慢队列里再试一次，给 30 秒；部首编码的字换成正常汉字再存，判断敏感词时也算一样；群消息材料里每行开头的竖线不算进汉字之间的间隔 |
 | 文件 · 文件名规则 | http/files.md、http/spaces.md、offline.md、stub.md | 文件名、目录名不能含改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），上传、重命名、应用上传返回 `invalid_char`，补传判为 `invalid_content`；U+200D（表情用）不受影响 |
+| 开放平台与统一认证 · 单点退出，管理后台 · 运行监控 | sso.md | 接口不变。退出通知一次请求最多等 5 秒、一条通知最多 30 秒；CAS 的对方返回 5xx 时不再发其余票据，等重试；每个系统最多记 20 张票据；按应用分成 4 条队列，`queues` 里多出 `sso.logout_2` 到 `sso.logout_4` |
 | 即时通讯 · 消息收发 | ws.md | 待确认加一条：普通成员一条消息最多 @ 多少人（建议 20，等负责人定），现在不限 |
 | 文件 · 缩略图与正文抽取，开放平台 · 应用管理，管理后台 · 运行监控 | http/files.md、http/apps.md、offline.md | 接口不变。有分量重复扫描的普通 JPEG、各次扫描的分量数合计 × 像素太多的渐进式 JPEG、帧和画布大小不同的带透明 WebP 的缩略图记为 `failed`；同一个人 10 分钟里超过 60 张的缩略图进新的慢队列 `file.thumbnail_slow`（缩略图（大批）），`queues` 里多出这一条；应用图标扫描超过 100 次返回 `invalid_image`；名称是文本、内容是 PDF 或 Office 文件的，不再按文本抽取；占内存多的图一次只解一张；im-worker 加内存软上限 `IM_WORKER_MEMORY_MB`，默认 4096 |
 | 降级模式 · 补传 | offline.md、http/files.md | 字段不变。补传的文件改成签名里的名称以后，按新的扩展名补排缩略图、预览转换和正文抽取；图片消息上传时和签名里的文件名都要是图片，接口桩改成一致 |
+| 降级模式 · 签名格式 | offline.md、stub.md | 签名原文的 `content.quote` 加可选的 `sender_id`（`v` 仍是 1），客户端一律要带，补传时和查到的消息不是同一个发送者就去掉引用。写明 `cert_serial` 最长 32、`mime` 最长 127 个字符、`quote.msg_id` 是 UUIDv7；原文用紧凑写法，直连接收方不收超过 2 倍长的；`rate_limited` 没有给 `retry_after` 时等 1 秒 |
 | 即时通讯 · 消息内容 | messages.md | 接口不变。写明 AI 写的内容里只有本服务器的文件库和公告地址能点（和 http/ai.md 一致） |
+| 即时通讯 · 服务端搜索 | http/search.md | 字段不变。按字数截的命中片段（退回 MySQL、没有高亮时），前面、后面截掉了的加“…”，片段比 100 字最多长 2 个字；Elasticsearch 给的不变。接口桩一致 |

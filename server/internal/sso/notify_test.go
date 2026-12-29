@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,10 +35,11 @@ func (e *sessionEnv) notices(t *testing.T) []*task.Task {
 		if err := rows.Scan(&id, &v.Kind, &queue, &payload); err != nil {
 			t.Fatal(err)
 		}
-		if v.Kind != "sso.logout_notify" || queue != "sso.logout" {
-			t.Errorf("任务 = %s %s", v.Kind, queue)
-		}
 		v.ID, v.Payload = task.ID(id), payload
+		var n notice
+		if err := v.Decode(&n); err != nil || NoticeKind(n.AppID).Name != v.Kind || NoticeKind(n.AppID).Queue != queue {
+			t.Errorf("任务 = %s %s，%v", v.Kind, queue, err)
+		}
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
@@ -50,9 +52,17 @@ func (e *sessionEnv) notices(t *testing.T) []*task.Task {
 // system 是接入系统的后端，记下收到的表单；退出请求里有 stale 这张票据时返回 404。
 type system struct {
 	*httptest.Server
+	mu     sync.Mutex // 发送方等不及先走时，处理函数还在执行
 	status int
 	stale  string
+	slow   time.Duration // 过这么久才回
 	got    []url.Values
+}
+
+func (s *system) lock(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn()
 }
 
 func (e *sessionEnv) system(t *testing.T) *system {
@@ -62,13 +72,17 @@ func (e *sessionEnv) system(t *testing.T) *system {
 		if r.Method != "POST" || r.URL.RawQuery != "" || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
 			t.Errorf("请求 = %s %s %v", r.Method, r.URL, r.Header)
 		}
-		s.got = append(s.got, r.PostForm)
+		var status int
+		var slow time.Duration
+		s.lock(func() {
+			s.got = append(s.got, r.PostForm)
+			if status, slow = s.status, s.slow; s.stale != "" && strings.Contains(r.PostForm.Get("logoutRequest"), s.stale) {
+				status = http.StatusNotFound
+			}
+		})
+		time.Sleep(slow)
 		w.Header().Set("Location", "/elsewhere")
-		if s.stale != "" && strings.Contains(r.PostForm.Get("logoutRequest"), s.stale) {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		w.WriteHeader(s.status)
+		w.WriteHeader(status)
 	}))
 	t.Cleanup(s.Close)
 	e.svc.Notices = NoticeClient(s.Certificate())
@@ -112,7 +126,7 @@ func TestNotify(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("应有 2 个通知：%d", len(list))
 	}
-	if v := string(list[1].Payload); strings.Contains(v, "ST-") || KindNotify.Summary(list[1].Payload) != fmt.Sprintf("应用 %d，单点登录会话 %s", cas, sess.sid()) {
+	if v := string(list[1].Payload); strings.Contains(v, "ST-") || NoticeKind(cas).Summary(list[1].Payload) != fmt.Sprintf("应用 %d，单点登录会话 %s", cas, sess.sid()) {
 		t.Errorf("任务内容 = %s", v)
 	}
 	for _, v := range list {
@@ -210,6 +224,24 @@ func TestNotifyRetry(t *testing.T) {
 		t.Errorf("每张票据都要发：%v", s.got)
 	}
 
+	// 对方出故障：不再发其余的，等重试。
+	s.got, s.stale, s.status = nil, "", 503
+	if send(list[1], "对方返回 503", false); len(s.got) != 1 {
+		t.Errorf("对方返回 503 以后又发了 %d 个", len(s.got)-1)
+	}
+	// 对方很慢：到时间就停，等重试。
+	s.lock(func() { s.got, s.status, s.slow = nil, 404, 60*time.Millisecond })
+	e.svc.noticeTotal = 200 * time.Millisecond
+	e.exec(t, "UPDATE sso_sessions SET apps = JSON_SET(apps, '$[1].tickets', JSON_ARRAY('ST-1', 'ST-2', 'ST-3', 'ST-4', 'ST-5', 'ST-6', 'ST-7', 'ST-8', 'ST-9'))")
+	send(list[1], "连不上：", false)
+	s.lock(func() {
+		if len(s.got) > 5 {
+			t.Errorf("0.2 秒里发了 %d 个", len(s.got))
+		}
+		s.slow = 0
+	})
+	e.svc.noticeTotal = 0
+
 	// 证书不受信任、连不上：要重试，原因里不带地址。
 	e.svc.Notices = NoticeClient(nil)
 	send(list[0], "连不上：", false)
@@ -227,6 +259,30 @@ func TestNotifyRetry(t *testing.T) {
 	var n int
 	if err := e.conn.QueryRow("SELECT COUNT(*) FROM audit_log WHERE detail LIKE '%ST-%' OR summary LIKE '%/logout%'").Scan(&n); err != nil || n != 0 {
 		t.Errorf("日志里有票据或地址：%d %v", n, err)
+	}
+}
+
+// 挨着登记的应用在不同的队列里，每条都有处理函数、同时只发 2 个：一个系统很慢时占不满别人的名额。
+func TestNoticeQueues(t *testing.T) {
+	reg := task.NewRegistry()
+	(&Service{}).RegisterTasks(reg)
+	queues := map[string]bool{}
+	for id := int64(1001); id < 1001+noticeQueues; id++ {
+		k := NoticeKind(id)
+		if queues[k.Queue] = true; NoticeKind(id+noticeQueues).Name != k.Name {
+			t.Errorf("应用 %d 换了队列", id)
+		}
+	}
+	for _, q := range reg.Queues() {
+		if strings.HasPrefix(q.Name, "sso.logout") {
+			if !queues[q.Name] || q.Concurrency != 2 || q.Timeout <= noticeTotal {
+				t.Errorf("队列 = %+v", q)
+			}
+			delete(queues, q.Name)
+		}
+	}
+	if len(queues) != 0 {
+		t.Errorf("没有登记的队列 %v", queues)
 	}
 }
 

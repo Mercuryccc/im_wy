@@ -33,8 +33,8 @@ export type PreviewState =
   | { at: 'text'; text: string; truncated: boolean }
   /** PDF 原文件，或 Office 转换后的 PDF。 */
   | { at: 'pdf'; src: PdfSource; converted: boolean }
-  /** 不能预览，只能下载。 */
-  | { at: 'none'; reason: string }
+  /** 不能预览，只能下载；tip 是说明，没有时写“请下载查看”。 */
+  | { at: 'none'; reason: string; tip?: string }
   /** 没有取到，可以重试。 */
   | { at: 'failed'; reason: string }
   | { at: 'gone'; reason: string }
@@ -62,6 +62,7 @@ export const state = shallowRef<PreviewState>({ at: 'loading' })
 export const jump = shallowRef<{ page: number }>()
 
 const BROKEN = '文件是空的或已损坏，打不开'
+const BROKEN_TIP = '可以下载后用其他软件试试，或请上传的人重新上传'
 
 let token = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -105,7 +106,7 @@ function onError(e: unknown, mine: number): void {
     // 状态和内容之间又变了：继续等
     timer = setTimeout(() => void load(mine), POLL_MS)
   } else if (code === 'preview_unavailable') show({ at: 'none', reason: reasonText(String((e as ApiError).details.reason ?? '')) })
-  else if (code === 'range_not_satisfiable') show({ at: 'none', reason: BROKEN })
+  else if (code === 'range_not_satisfiable') show({ at: 'none', reason: BROKEN, tip: BROKEN_TIP })
   else if (code === 'file_gone') show({ at: 'gone', reason: '文件已过保留期，不能再查看' })
   else if (code === 'not_found') show({ at: 'gone', reason: '无权访问，或文件已删除' })
   else show({ at: 'failed', reason: '网络连接失败，没有取到文件' })
@@ -128,7 +129,7 @@ export function pdfFailed(problem: PdfProblem, error?: unknown): void {
   const now = state.value
   if (now.at !== 'pdf') return
   if (problem === 'password') show({ at: 'none', reason: '这份 PDF 加了密码，不能在线预览' })
-  else if (problem === 'broken') show({ at: 'none', reason: now.converted ? reasonText('convert_failed') : BROKEN })
+  else if (problem === 'broken') show(now.converted ? { at: 'none', reason: reasonText('convert_failed') } : { at: 'none', reason: BROKEN, tip: BROKEN_TIP })
   else onError(error, token)
 }
 

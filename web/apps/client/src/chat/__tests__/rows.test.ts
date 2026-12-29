@@ -121,6 +121,9 @@ describe('消息行的显示数据', () => {
     const [quotingRow, ownQuoteRow] = take(messages([gone, quoting, own]), 2)
     expect(quotingRow.quote).toEqual({ who: '李娜', text: '该消息已撤回', seq: 1, msgId: 'm1' })
     expect(ownQuoteRow.quote).toMatchObject({ who: '我', text: '收到', msgId: 'm2' })
+    // 文件名里改变显示方向的控制符不显示
+    const file = msg('m4', 4, 0, { content: { text: '看下', quote: { msg_id: 'm0', sender_kind: 'user', sender_id: 9, kind: 'file', summary: '[文件] 工资表\u202excod.exe', seq: 1 } } })
+    expect(messages([file])[0]!.quote?.text).toBe('[文件] 工资表xcod.exe')
   })
 
   it('撤回：自己 2 分钟内可撤回并带时限；群主和群管理员撤回他人的消息没有时限', () => {
@@ -247,6 +250,15 @@ describe('直连消息', () => {
     expect(status('direct', { state: 'rejected', reason: 'not_member' }, true)).toBe('未能存档：你已不在这个会话里')
     expect(status('direct', { state: 'rejected', reason: 'id_conflict' }, true)).toBe('未能存档：消息编号被占用')
     expect(status('direct', { state: 'archived', acks: [ack(21)] })).toBeUndefined()
+  })
+
+  it('别人发来的：只有没能存档时写出原因', () => {
+    const theirs = (p2p: Parameters<typeof own>[0]) =>
+      take(messages([own({ raw: 'x', received_at: '', ...p2p }, { sender_id: 21 })], { direct: { convType: 'group', connected: true, on: false, since: 0 } }), 1)[0].direct
+    expect([theirs({}), theirs({ state: 'archived' })]).toEqual([undefined, undefined])
+    expect(theirs({ state: 'rejected', reason: 'id_conflict' })).toEqual({ text: '未能存档：消息编号被占用', tone: 'bad' })
+    expect(theirs({ state: 'rejected', reason: 'not_member' })?.text).toBe('未能存档：对方已不在这个会话里')
+    expect(theirs({ state: 'rejected', reason: 'cert_revoked' })?.text).toBe('未能存档：对方的直连证书已被吊销')
   })
 
   it('本机自己不能直连时：没送达的等服务器恢复，不说等对方上线', () => {

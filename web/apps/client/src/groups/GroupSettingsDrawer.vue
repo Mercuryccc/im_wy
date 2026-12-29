@@ -750,7 +750,7 @@ async function confirmDissolve(): Promise<void> {
     <ImDialog
       v-if="removing"
       title="移出成员"
-      :body="`确定把 ${removing.user.display_name} 移出群聊？`"
+      :body="`把“${removing.user.display_name}”移出群聊后，对方不能再在群里发消息，也看不到之后的消息；以后重新加入，也不能再从服务器取回移出前的聊天记录。`"
       confirm-text="移出"
       danger
       @confirm="confirmRemove"

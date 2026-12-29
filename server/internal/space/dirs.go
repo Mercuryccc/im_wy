@@ -96,6 +96,9 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 		if err := c.nameFree(ctx, req.ParentID, e.Name, e.IsDir, e.ID); err != nil {
 			return err
 		}
+		if err := s.limitDir(ctx, a.UserID, e); err != nil {
+			return err
+		}
 		if err := c.q.MoveSpaceEntry(ctx, db.MoveSpaceEntryParams{ParentID: req.ParentID, Path: to, UpdatedBy: a.UserID,
 			UpdatedAt: c.now, ID: id}); err != nil {
 			return err
@@ -105,8 +108,11 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 				Under: from + "%"}); err != nil {
 				return err
 			}
+			err = s.onMoveDir(ctx, c.q, id)
+		} else {
+			err = s.onChange(ctx, c.q, []int64{id})
 		}
-		if err := s.onChange(ctx, c.q, []int64{id}); err != nil {
+		if err != nil {
 			return err
 		}
 		c.record("space.move", id, "移动“"+e.Name+"”", map[string]any{"entry_id": id, "name": e.Name, "from_parent_id": e.ParentID, "parent_id": req.ParentID})
@@ -126,6 +132,9 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 func (s *Service) Delete(ctx context.Context, a Actor, spaceID, id int64) error {
 	return s.write(ctx, a, spaceID, func(c *change) error {
 		e, err := c.writableEntry(ctx, id, "不能删除共享给你的文件夹本身")
+		if err == nil {
+			err = s.limitDir(ctx, a.UserID, e)
+		}
 		if err != nil {
 			return err
 		}
