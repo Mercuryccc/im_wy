@@ -2,7 +2,8 @@
 //
 // 同一份原文，客户端（JS）和服务端（Go）必须读出一样的内容，否则签名有效的一条消息，直连收到的人和
 // 存档里看到的会不同：Go 的 json 不分大小写、重复的键后一个算数，也不管多余的键。所以这里只收没有歧义的写法，
-// 规则和客户端的 web/packages/core/src/p2p/message.ts 一致。
+// 规则和客户端的 web/packages/core/src/p2p/message.ts 一致。只有长度不同：直连接收方另外不收超过紧凑写法 2 倍长的，
+// 这里不查，两端读出来的内容一样，只是直连不收、恢复后照样存档。
 package signedmsg
 
 import (
@@ -27,7 +28,7 @@ var (
 		protocol.MsgKindFile:  {"file", "quote"},
 	}
 	fileKeys  = []string{"name", "size", "mime", "sha256"}
-	quoteKeys = []string{"msg_id"}
+	quoteKeys = []string{"msg_id", "sender_id"}
 )
 
 // Parse 解析原文。长度、编码、JSON 或写法不合规时 ok 为 false；各字段的值由调用方检查。

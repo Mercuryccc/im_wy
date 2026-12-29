@@ -253,7 +253,10 @@ onBeforeUnmount(() => clearInterval(timer))
             {{ stats.read_count ? `按阅读时间排序，共 ${stats.read_count} 人` : '还没有人读过' }}
           </p>
         </template>
-        <p class="ain">
+        <p
+          v-if="!notice.recalled_at"
+          class="ain"
+        >
           <ImIcon
             name="info"
             :size="14"

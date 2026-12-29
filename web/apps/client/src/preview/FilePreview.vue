@@ -307,7 +307,7 @@ function download(): void {
           <b v-else-if="state.at === 'gone'">{{ state.reason }}</b>
           <template v-else>
             <b>{{ state.at === 'none' ? state.reason : '暂不支持预览' }}</b>
-            <p>请下载查看</p>
+            <p>{{ (state.at === 'none' && state.tip) || '请下载查看' }}</p>
             <button
               type="button"
               class="btn btn-p"

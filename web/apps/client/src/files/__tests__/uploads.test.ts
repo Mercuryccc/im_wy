@@ -60,6 +60,16 @@ describe('上传到空间', () => {
     expect(h.toast).toHaveBeenCalledWith('巡检表.xlsx 已更新为第 4 版', 'ok')
   })
 
+  it('名称里的方向控制符：提示里去掉', async () => {
+    h.check.mockResolvedValueOnce('不能上传 exe 文件').mockResolvedValueOnce(undefined)
+    await uploadTo(3, 880, [new File([], 'a\u202e.exe'), new File(['1'], 'b.txt')])
+    expect(h.toast).toHaveBeenLastCalledWith('a.exe：不能上传 exe 文件', 'warn', 4000)
+    h.addFile.mockResolvedValue({ name: '巡检表\u202e.xlsx', version: 1 })
+    finish('u9')
+    await settle()
+    expect(h.toast).toHaveBeenLastCalledWith('巡检表.xlsx 已上传', 'ok')
+  })
+
   it('有同名文件夹时用建议的名称再试；容量不够时说明原因，可以去掉', async () => {
     h.addFile.mockRejectedValueOnce(new ApiError(409, 'space_name_exists', '', { suggested_name: '巡检表 (1).xlsx' }))
     finish('u3')
@@ -73,6 +83,64 @@ describe('上传到空间', () => {
     discardUpload('u3')
     expect(spaceUploads.value).toHaveLength(0)
     expect(h.cancel).not.toHaveBeenCalled()
+  })
+
+  it('很多文件几乎同时传完：同时只登记 2 个，其余排队，重试的也排', async () => {
+    const done: Array<(v: unknown) => void> = []
+    h.addFile.mockImplementation(() => new Promise((resolve) => done.push(resolve)))
+    for (let i = 0; i < 20; i++) finish(`q${i}`)
+    await settle()
+    expect([h.addFile.mock.calls.length, spaceUploads.value.length]).toEqual([2, 20])
+    expect(spaceUploads.value.every((u) => !u.problem)).toBe(true)
+    done.shift()!({ name: 'a.txt' })
+    await settle()
+    expect([h.addFile.mock.calls.length, spaceUploads.value.length]).toEqual([3, 19])
+    // 退出登录：排着的不再发
+    list.value = []
+    for (const next of done.splice(0)) next({ name: 'a.txt' })
+    await settle()
+    expect(h.addFile).toHaveBeenCalledTimes(3)
+    expect(h.toast).toHaveBeenCalledTimes(1)
+    // 名额都还回来了
+    finish('q20')
+    finish('q21')
+    expect(h.addFile).toHaveBeenCalledTimes(5)
+    for (const next of done.splice(0)) next({ name: 'a.txt' })
+    await settle()
+  })
+
+  it('被限制：隔 1 秒再试，不显示失败；一直不行才算失败；等的时候取消了就不再试', async () => {
+    vi.useFakeTimers()
+    try {
+      const limited = new ApiError(429, 'rate_limited', '')
+      h.addFile.mockRejectedValueOnce(limited).mockRejectedValueOnce(limited)
+      finish('r1')
+      for (let i = 0; i < 2; i++) {
+        await vi.advanceTimersByTimeAsync(999)
+        expect(spaceUploads.value).toMatchObject([{ problem: '' }])
+        expect(h.addFile).toHaveBeenCalledTimes(i + 1)
+        await vi.advanceTimersByTimeAsync(1)
+      }
+      expect([h.addFile.mock.calls.length, spaceUploads.value.length]).toEqual([3, 0])
+
+      h.addFile.mockReset().mockRejectedValue(limited)
+      finish('r2')
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(spaceUploads.value).toMatchObject([{ problem: '' }])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.addFile).toHaveBeenCalledTimes(31)
+      expect(spaceUploads.value[0]!.problem).not.toBe('')
+
+      void fileUpload('r2')
+      await vi.advanceTimersByTimeAsync(1500)
+      h.get.mockReturnValue({ snapshot: list.value[1] })
+      discardUpload('r2')
+      const before = h.addFile.mock.calls.length
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect([h.addFile.mock.calls.length, spaceUploads.value.length]).toEqual([before, 0])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('聊天里的上传不归这里管', async () => {

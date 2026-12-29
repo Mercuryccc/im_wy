@@ -121,7 +121,7 @@ async function addById(fileId: number): Promise<void> {
   }
   // 新加入的排在最前；随后的 stickers_changed 再以服务端为准
   if (stickersLoaded.value) stickers.value = [added, ...stickers.value.filter((s) => s.id !== added.id)]
-  toast('已添加到表情', 'ok')
+  toast('已添加，在表情面板的“收藏”里', 'ok')
 }
 
 /** 收到的图片或表情消息“添加到表情”。 */

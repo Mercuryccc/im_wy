@@ -4,7 +4,7 @@
  * 有没有写权限以目录列表返回的 my_perm 为准：没有时不显示任何修改入口。
  */
 import { computed, ref } from 'vue'
-import { countText, formatTotal, spaceCaps, spaceNote, spaceTitle, previewKind } from '@im/core'
+import { countText, formatTotal, plainName, spaceCaps, spaceNote, spaceTitle, previewKind } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import type { IconName } from '../components/icons'
 import { meId, names } from '../im/session'
@@ -58,7 +58,7 @@ const head = computed<{ title: string; note: string }>(() => {
   if (currentSpace.value) return { title: rootName.value, note: spaceNote(currentSpace.value) }
   const share = currentShare.value
   if (share) {
-    return { title: share.entry.name, note: `${share.owner.display_name} 共享给你 · ${share.perm === 'edit' ? '可以上传和编辑' : '只能浏览和下载'}` }
+    return { title: plainName(share.entry.name), note: `${share.owner.display_name} 共享给你 · ${share.perm === 'edit' ? '可以上传和编辑' : '只能浏览和下载'}` }
   }
   return { title: '文件库', note: '' }
 })
@@ -76,7 +76,7 @@ function onPicked(): void {
   if (files.length) void uploadTo(spaceId.value, dirId.value, files)
 }
 
-const trail = computed(() => crumbs(listing.value.path))
+const trail = computed(() => crumbs(listing.value.path?.map((p) => ({ ...p, name: plainName(p.name) }))))
 
 /** 搜索结果里只有空间的编号，名称从列表里找；没有的是别人共享的。 */
 function listedName(id: number): string | undefined {
