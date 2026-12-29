@@ -225,6 +225,10 @@ export class DirectEngine implements DirectSender {
     this.files.moved(from, msg)
   }
 
+  stored(): void {
+    this.resync.joined()
+  }
+
   merged(old: StoredMessage, msg: StoredMessage): void {
     this.files.merged(old, msg)
     this.resync.joined()

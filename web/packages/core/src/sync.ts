@@ -101,6 +101,8 @@ export interface DirectSender {
   moved?(from: string, msg: StoredMessage): void
   /** 收到过的一条直连消息由发送者换了编号存档：old 已经去掉，以后是 msg。 */
   merged?(old: StoredMessage, msg: StoredMessage): void
+  /** 服务端来的一条直连消息，本机第一次有了序号。 */
+  stored?(): void
 }
 
 /** 本地数据变了以后往外发的两种通知。 */
@@ -945,7 +947,8 @@ export class SyncEngine {
   private async dropTwin(old: StoredMessage, msg: StoredMessage, out: Notify): Promise<void> {
     const gen = this.gen
     this.adopted.add(`${msg.conv_id}:${msg.id}`)
-    for (const id of [old.id, old.p2p?.was]) if (id) this.replaced.set(`${old.conv_id}:${id}`, msg.id)
+    // 撤回了的没有内容可比：时间也不完全一样的可能是另一条，引用不能跟过去
+    if (!msg.recalled || sentHlc(old) === msg.hlc) for (const id of [old.id, old.p2p?.was]) if (id) this.replaced.set(`${old.conv_id}:${id}`, msg.id)
     await this.store.removeMessage(old.conv_id, old.id)
     await this.noteReceived(old.conv_id, old.id)
     if (gen !== this.gen) return
@@ -1385,6 +1388,7 @@ export class SyncEngine {
     msg = this.merged(known, msg)
     await this.store.putMessage(msg)
     if (msg.seq !== undefined && known?.id === msg.id && (known.p2p?.saving || known.p2p?.stale)) this.direct?.archived?.(known)
+    if (msg.seq !== undefined && msg.origin === 'p2p' && known?.seq === undefined) this.direct?.stored?.()
     this.hlc.observe(msg.hlc)
     await this.setMissing(msg.id, lacksFile(msg) ? { convId: msg.conv_id, seq: msg.seq! } : undefined)
     if (msg.seq !== undefined) {
