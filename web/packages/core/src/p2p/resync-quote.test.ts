@@ -427,3 +427,203 @@ it('等到时候了、服务端一直不收：隔一阵再试，不空转', asyn
   await run(90_000)
   expect([tries >= 1, tries <= 3]).toEqual([true, true])
 })
+
+// ---- 断线发现得晚、对时、换编号，和重试的间隔 ----
+
+/** 21 自己有一个文件要传；ok 改成 true 以前都传不上去。 */
+async function failing() {
+  const { server, chen } = await office()
+  const state = { ok: false }
+  const upload = vi.fn(async () => (state.ok ? 88 : Promise.reject(new Error('503'))))
+  uploads(chen, upload)
+  await sendFile(chen, '方案.pdf')
+  await run(300)
+  return { server, chen, state, upload, names: () => server.list(GROUP).map(wordsOf) }
+}
+
+it('断线过了 28 秒才发现：重新连上后还等一会，引用还在', async () => {
+  const { server, wang, zhang } = await office()
+  const id = await say(wang, '周五前交付')
+  await say(zhang, '张同意', id)
+  occupy(server, id, DIRECT)
+  zhang.back()
+  await run(2_000)
+  server.answers = false
+  await run(28_000)
+  zhang.down()
+  await run(40_000)
+  server.answers = true
+  zhang.back()
+  await run(3_000)
+  wang.back()
+  await run(5_000)
+  expect(quotes(server)).toEqual({ 周五前交付: undefined, 张同意: '周五前交付' })
+})
+
+it('自己等过的回复，被它引用的那条后来才到、也要等：等的时候不反复读待补传的', async () => {
+  const { server, chen } = await office()
+  const id = uuid7()
+  await put(chen, uuid7(), 2, id)
+  uploads(chen, () => later(300))
+  await sendFile(chen, '大文件.zip')
+  await run(300)
+  const list = chen.store.listPending
+  const read = vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    return list()
+  })
+  chen.store.listPending = read
+  chen.back()
+  await run(8_000)
+  await put(chen, id, 1, uuid7())
+  await run(24_000)
+  read.mockClear()
+  await run(26_000)
+  expect(read.mock.calls.length).toBeLessThanOrEqual(3)
+  await run(5_000)
+  expect(quotes(server)).toEqual({ '第 1 条': undefined, '第 2 条': '第 1 条' })
+})
+
+it.each([600, 30 * 86_400])('补传后系统时间往回拨 %i 秒：没传上去的文件照原来的间隔重试，不空转', async (secs) => {
+  const { server, chen, state, upload, names } = await failing()
+  const handle = vi.spyOn(server, 'handle')
+  chen.back()
+  await run(10_000)
+  vi.setSystemTime(Date.now() - secs * 1000)
+  await run(30_000)
+  state.ok = true
+  await run(60_000)
+  expect(names()).toEqual(['方案.pdf'])
+  expect(upload).toHaveBeenCalledTimes(3)
+  expect(handle.mock.calls.filter(([, t]) => t === 'sync.convs').length).toBeLessThanOrEqual(3)
+})
+
+it('在等的时候系统时间往回拨 2 小时、又断开过：还是连着 30 秒就交', async () => {
+  const { server, chen } = await held()
+  chen.back()
+  await run(5_000)
+  vi.setSystemTime(Date.now() - 7_200_000)
+  await run(5_000)
+  chen.down()
+  await run(40_000)
+  chen.back()
+  await run(17_000)
+  expect(quotes(server)).toEqual({})
+  await run(5_000)
+  expect(quotes(server)).toEqual({ '第 0 条': undefined, 收到: '第 0 条' })
+})
+
+it('在等的不算已经交了：补传的进度只增不减', async () => {
+  const { server, chen } = await office()
+  const ids = Array.from({ length: 5 }, () => uuid7())
+  for (let i = 0; i < 5; i++) await put(chen, uuid7(), i)
+  for (let i = 0; i < 5; i++) await put(chen, uuid7(), 10 + i, ids[i])
+  uploads(chen, () => later(60))
+  await sendFile(chen, '大文件.zip')
+  await run(300)
+  const resync = chen.direct.resync as unknown as { progress?: { done: number }; opts: { onChange: () => void } }
+  const change = resync.opts.onChange
+  const seen: number[] = []
+  resync.opts.onChange = () => {
+    change()
+    if (resync.progress) seen.push(resync.progress.done)
+  }
+  chen.back()
+  await run(2_000)
+  expect(seen.at(-1)).toBe(5)
+  for (const id of ids) {
+    archive(server, id)
+    await run(3_000)
+  }
+  expect(seen.at(-1)).toBe(10)
+  await run(60_000)
+  expect(seen).toEqual([...seen].sort((a, b) => a - b))
+})
+
+it('正在传的文件消息编号被占用、又被叫醒：换了编号接着传，不重传', async () => {
+  const { server, chen, id, start, since } = await held()
+  const upload = vi.fn(() => later(300))
+  uploads(chen, upload)
+  const file = await sendFile(chen, '大文件.zip')
+  await run(300)
+  start()
+  await run(2_000)
+  occupy(server, file!, GROUP, 17)
+  await run(1_000)
+  archive(server, id, '第 0 条')
+  await run(400_000)
+  expect(since()).toEqual({ 占编号的: 2, '第 0 条': 3, 收到: 3, '大文件.zip': 300 })
+  expect(upload).toHaveBeenCalledTimes(1)
+})
+
+it('重试隔得很久了，断开再连上：从 30 秒重新算', async () => {
+  const { chen, state, names } = await failing()
+  chen.back()
+  await run(500_000)
+  chen.down()
+  await run(1_000)
+  chen.back()
+  await run(5_000)
+  state.ok = true
+  await run(27_000)
+  expect(names()).toEqual(['方案.pdf'])
+})
+
+it('重试隔得很久了，后来全部交完：下一条没交成的从 30 秒重新算', async () => {
+  const { server, chen, state, names } = await failing()
+  chen.back()
+  await run(500_000)
+  state.ok = true
+  await put(chen, uuid7(), 1)
+  chen.direct.resync.soon()
+  await run(3_000)
+  expect(names()).toContain('方案.pdf')
+  const handle = server.handle.bind(server)
+  let refuse = true
+  server.handle = async (u, t, d) => {
+    if (t !== 'sync.offline' || !refuse) return handle(u, t, d)
+    refuse = false
+    throw new WsRequestError('invalid_request', '')
+  }
+  await put(chen, uuid7(), 2)
+  chen.direct.resync.soon()
+  await run(3_000)
+  expect(names()).not.toContain('第 2 条')
+  await run(30_000)
+  expect(names()).toContain('第 2 条')
+})
+
+it('上一次连着时的上传晚结束：这一次在等的照样叫得醒', async () => {
+  const { server, chen, id, start, since } = await held()
+  const secs = [20, 300]
+  uploads(chen, () => later(secs.shift()!))
+  await sendFile(chen, '大文件.zip')
+  await run(300)
+  start()
+  await run(5_000)
+  chen.down()
+  await run(5_000)
+  chen.back()
+  await run(12_000)
+  archive(server, id, '第 0 条')
+  await run(5_000)
+  expect(since()).toEqual({ '第 0 条': 22, 收到: 22 })
+})
+
+it('还在逐条查引用的时候等到了：马上交，不等文件传完', async () => {
+  const { server, chen, id, start, since } = await held()
+  for (let i = 1; i <= 30; i++) await put(chen, uuid7(), i, uuid7())
+  uploads(chen, () => later(300))
+  await sendFile(chen, '大文件.zip')
+  await run(300)
+  const get = chen.store.getMessage
+  chen.store.getMessage = async (...a) => {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return get(...a)
+  }
+  start()
+  await run(80)
+  archive(server, id, '第 0 条')
+  await run(5_000)
+  expect(since()).toMatchObject({ '第 0 条': 0, 收到: 0 })
+})
