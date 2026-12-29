@@ -95,7 +95,7 @@ const active = computed(() => view.value === 'workbench' && meId.value > 0)
 watch(
   [active, connection],
   ([on, conn], [was]) => {
-    // 正在连接时先等一等；连不上时也去取一次，让页面给出“没有取到”，不一直停在读取中
+    // 正在连接时先等一等；连不上时也去取一次，让页面给出“没有取到”，不一直停在读取中；恢复以后再取一次
     if (!on || conn === 'connecting') return
     if (conn === 'online' || !was || apps.value.status !== 'ready') loadAll()
   },

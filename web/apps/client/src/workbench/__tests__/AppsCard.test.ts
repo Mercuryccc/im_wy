@@ -100,5 +100,8 @@ describe('我的应用', () => {
     expect(w.text()).toContain('我的应用没有取到')
     await w.get('button').trigger('click')
     expect(h.loadApps).toHaveBeenCalledTimes(1)
+    connection.value = 'degraded'
+    await w.vm.$nextTick()
+    expect([w.get('[role=status]').text(), w.find('button').exists()]).toEqual(['恢复连接后可用', false])
   })
 })

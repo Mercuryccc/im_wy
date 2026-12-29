@@ -1,6 +1,7 @@
 <script setup lang="ts">
-/** 工作台上的一块（原型 .card.lst）：标题、说明、右侧“全部”；读取中和取不到时显示状态，取不到可以重试。 */
+/** 工作台上的一块（原型 .card.lst）：标题、说明、右侧“全部”；读取中和取不到时显示状态，取不到可以重试；降级时重试也取不到，只写恢复后可用。 */
 import ImIcon from '../components/ImIcon.vue'
+import { connection } from '../im/session'
 import type { Card } from './state'
 
 defineProps<{
@@ -38,7 +39,14 @@ defineEmits<{ more: []; retry: [] }>()
       </button>
     </div>
     <p
-      v-if="status === 'loading'"
+      v-if="status !== 'ready' && connection === 'degraded'"
+      class="hint"
+      role="status"
+    >
+      恢复连接后可用
+    </p>
+    <p
+      v-else-if="status === 'loading'"
       class="hint"
       role="status"
     >

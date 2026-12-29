@@ -21,6 +21,7 @@ vi.mock('../state', async () => {
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
   return {
+    connection: ref('online'),
     me: ref({ id: 9, display_name: '王强' }),
     meProfile: ref({ id: 9, depts: [{ dept_id: 3, primary: true }] }),
     bookTick: ref(0),
@@ -30,6 +31,7 @@ vi.mock('../../im/session', async () => {
 
 type Ref<T> = { value: T }
 const { composeOptions } = (await import('../../notices/state')) as unknown as { composeOptions: Ref<unknown> }
+const { connection } = (await import('../../im/session')) as unknown as { connection: Ref<string> }
 const state = (await import('../state')) as unknown as { notices: Ref<unknown>; files: Ref<unknown> }
 const ai = (await import('../../im/ai')) as unknown as { problem: Ref<string | undefined>; isPublic: Ref<boolean>; picked: Ref<unknown>; aiStatus: Ref<unknown> }
 const { greeting, todayText } = await import('../greeting')
@@ -46,6 +48,7 @@ beforeEach(() => {
   h.offline = false
   composeOptions.value = ai.problem.value = ai.picked.value = undefined
   ai.isPublic.value = false
+  connection.value = 'online'
   ai.aiStatus.value = { features: [{ feature: 'kb', available: true, model: { name: 'qwen', provider: '单位大模型平台', is_public: false } }] }
   state.notices.value = { status: 'ready', data: { items: [notice(88, { important: true, read_at: null }), notice(87)], unread: 1 } }
   state.files.value = {
@@ -136,6 +139,23 @@ describe('工作台页', () => {
     expect(w.text()).toContain('文件库没有取到')
     await w.get('section[aria-label="文件库"] .btn').trigger('click')
     expect(h.loadFiles).toHaveBeenCalledTimes(1)
+  })
+
+  it('降级时没有取到过的写恢复后可用，不放重试；取到过的照常显示', async () => {
+    connection.value = 'degraded'
+    state.notices.value = { status: 'loading', data: { items: [], unread: 0 } }
+    state.files.value = { status: 'failed', data: { spaces: [], recent: [] } }
+    const w = mount(WorkbenchView)
+    const card = (title: string) => w.get(`section[aria-label="${title}"]`)
+    const hint = (title: string) => [card(title).get('[role=status]').text(), card(title).find('.btn').exists()]
+    expect([hint('公告'), hint('文件库')]).toEqual([['恢复连接后可用', false], ['恢复连接后可用', false]])
+    connection.value = 'online'
+    await w.vm.$nextTick()
+    expect(hint('文件库')[1]).toBe(true)
+    connection.value = 'degraded'
+    state.notices.value = { status: 'ready', data: { items: [notice(87)], unread: 0 } }
+    await w.vm.$nextTick()
+    expect(card('公告').text()).toContain('公告87')
   })
 
   it('能发布公告的人才有“发布公告”', async () => {
