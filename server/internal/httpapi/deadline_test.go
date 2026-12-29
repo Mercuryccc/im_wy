@@ -173,8 +173,15 @@ func TestJSONDeadline(t *testing.T) {
 	}
 }
 
-// dialH2 用 HTTP/2 连上，把流量窗口开到最大，请求 n 次 path；之后只有 read 为 true 时才读。
-func dialH2(t *testing.T, srv *httptest.Server, path string, n int, read bool) {
+const h2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+func h2Frame(kind, flags byte, stream uint32, payload []byte) []byte {
+	out := binary.BigEndian.AppendUint32(nil, uint32(len(payload))<<8|uint32(kind)) //nolint:gosec // 都很短
+	return append(binary.BigEndian.AppendUint32(append(out, flags), stream), payload...)
+}
+
+// openH2 连上，协商用 HTTP/2。
+func openH2(t *testing.T, srv *httptest.Server) *tls.Conn {
 	t.Helper()
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
@@ -186,17 +193,20 @@ func dialH2(t *testing.T, srv *httptest.Server, path string, n int, read bool) {
 	if p := conn.ConnectionState().NegotiatedProtocol; p != "h2" {
 		t.Fatalf("协商到的是 %q", p)
 	}
-	frame := func(kind, flags byte, stream uint32, payload []byte) []byte {
-		out := binary.BigEndian.AppendUint32(nil, uint32(len(payload))<<8|uint32(kind)) //nolint:gosec // 都很短
-		return append(binary.BigEndian.AppendUint32(append(out, flags), stream), payload...)
-	}
+	return conn
+}
+
+// dialH2 用 HTTP/2 连上，把流量窗口开到最大，请求 n 次 path；之后只有 read 为 true 时才读。
+func dialH2(t *testing.T, srv *httptest.Server, path string, n int, read bool) {
+	t.Helper()
+	conn := openH2(t, srv)
 	const window = 1<<31 - 1
-	out := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-	out = append(out, frame(4, 0, 0, binary.BigEndian.AppendUint32([]byte{0, 4}, window))...) // SETTINGS_INITIAL_WINDOW_SIZE
-	out = append(out, frame(8, 0, 0, binary.BigEndian.AppendUint32(nil, window-65535))...)    // WINDOW_UPDATE
-	head := append([]byte{0x82, 0x87, 0x01, 1, 'x', 0x04, byte(len(path))}, path...)          //nolint:gosec // path 很短；依次是 GET、https、主机名 x、path
+	out := []byte(h2Preface)
+	out = append(out, h2Frame(4, 0, 0, binary.BigEndian.AppendUint32([]byte{0, 4}, window))...) // SETTINGS_INITIAL_WINDOW_SIZE
+	out = append(out, h2Frame(8, 0, 0, binary.BigEndian.AppendUint32(nil, window-65535))...)    // WINDOW_UPDATE
+	head := append([]byte{0x82, 0x87, 0x01, 1, 'x', 0x04, byte(len(path))}, path...)            //nolint:gosec // path 很短；依次是 GET、https、主机名 x、path
 	for i := range n {
-		out = append(out, frame(1, 5, uint32(2*i+1), head)...) //nolint:gosec // 序号很小
+		out = append(out, h2Frame(1, 5, uint32(2*i+1), head)...) //nolint:gosec // 序号很小
 	}
 	if _, err := conn.Write(out); err != nil {
 		t.Fatal(err)
