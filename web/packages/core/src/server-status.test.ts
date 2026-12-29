@@ -27,6 +27,8 @@ describe('登录前的服务器状态', () => {
     expect(serverStateText('ready', 'im.example')).toBe('内网连接正常 · 服务器 im.example')
     expect(serverStateText('ready', '')).toBe('内网连接正常')
     expect(serverStateText('down', 'im.example')).toBe('连不上服务器 im.example')
+    // 只停了 Redis 或 RabbitMQ 也是没有就绪，登录和聊天照常：不能说“不能用”
+    expect(serverStateText('unready', 'im.example')).toBe('服务器状态不正常，有的功能可能用不了 · 服务器 im.example')
     expect(serverStateText('unknown', 'im.example')).toBe('服务器 im.example')
   })
 })

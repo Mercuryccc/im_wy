@@ -7,8 +7,8 @@ import { computed } from 'vue'
 import type { SearchNoticeHit } from '@im/protocol'
 import { formatResultTime, splitHighlight } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
+import { openNotices } from '../files/links'
 import { names } from '../im/session'
-import { go } from '../notices/route'
 import HighlightText from './HighlightText.vue'
 
 const props = defineProps<{ hits: SearchNoticeHit[]; now: number }>()
@@ -39,7 +39,7 @@ const rows = computed(() =>
       <button
         type="button"
         class="nhr"
-        @click="go({ at: 'detail', id: row.id })"
+        @click="openNotices({ at: 'detail', id: row.id })"
       >
         <span class="ic"><ImIcon
           name="notice-horn"

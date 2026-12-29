@@ -1343,9 +1343,13 @@ export async function ensureConversation(convId: number): Promise<void> {
 
 /**
  * 搜索结果右侧“命中消息前后的聊天”用的一页消息：从服务端取 seq 前后各 radius 条，不经过本地消息库
- * （浏览器端不保存消息）。按 seq 升序；本人看不到的不在其中，所以可能不足。
+ * （浏览器端不保存消息）。按 seq 升序；本人看不到的不在其中，所以可能不足。降级时只有本机的，本机没有的也不在其中。
  */
 export async function loadMessageContext(convId: number, seq: number, radius = 2): Promise<StoredMessage[]> {
+  if (serverDown.value) {
+    const local = await engine.listMessages(convId)
+    return local.filter((m) => m.seq !== undefined && Math.abs(m.seq - seq) <= radius).sort((a, b) => a.seq! - b.seq!)
+  }
   const res = await im.convs.history(convId, { before_seq: seq + radius + 1, limit: radius * 2 + 1 })
   return res.items
 }

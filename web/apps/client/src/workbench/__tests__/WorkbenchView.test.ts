@@ -1,7 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ goNotices: vi.fn(), goFiles: vi.fn(), loadNotices: vi.fn(), loadFiles: vi.fn(), askFiles: vi.fn(), toast: vi.fn() }))
+const h = vi.hoisted(() => ({ goNotices: vi.fn(), goFiles: vi.fn(), loadNotices: vi.fn(), loadFiles: vi.fn(), askFiles: vi.fn(), toast: vi.fn(), offline: false }))
+vi.mock('../../im/direct', () => ({ needsServer: (name: string) => name, blockedOffline: (text: string) => h.offline && !h.toast(text) }))
 vi.mock('../../ai/chats', () => ({ askFiles: h.askFiles }))
 vi.mock('../../im/notify', () => ({ toast: h.toast }))
 vi.mock('../../im/ai', async () => {
@@ -42,6 +43,7 @@ const GB = 1024 ** 3
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 15, 9, 0) })
   vi.clearAllMocks()
+  h.offline = false
   composeOptions.value = ai.problem.value = ai.picked.value = undefined
   ai.isPublic.value = false
   ai.aiStatus.value = { features: [{ feature: 'kb', available: true, model: { name: 'qwen', provider: '单位大模型平台', is_public: false } }] }
@@ -113,6 +115,17 @@ describe('工作台页', () => {
     expect(card.text()).toContain('46 / 200 GB')
     await card.get('.row').trigger('click')
     expect(h.goFiles).toHaveBeenCalledWith({ at: 'entry', spaceId: 3, entryId: 901 })
+  })
+
+  it('降级时公告和文件库的入口都不跳走，说明原因', async () => {
+    composeOptions.value = {}
+    const w = mount(WorkbenchView)
+    h.offline = true
+    const notice = w.get('section[aria-label="公告"]')
+    const file = w.get('section[aria-label="文件库"]')
+    for (const el of [w.get('header .btn'), notice.get('.row'), notice.get('.all'), file.get('.row'), file.get('.all')]) await el.trigger('click')
+    expect(h.toast.mock.calls.flat()).toEqual(['公告', '公告', '公告', '文件库', '文件库'])
+    expect([h.goNotices, h.goFiles].flatMap((f) => f.mock.calls)).toEqual([])
   })
 
   it('没有内容和取不到时都有说明', async () => {
