@@ -46,8 +46,8 @@ it.each([
   scope.stop()
 })
 
-it.each(['archived', 'rejected'])('引用的是占了编号的那条：不换成原来的那条，也不清掉（那条 %s）', async (state) => {
-  const list = shallowRef([{ id: 'm1', conv_id: 1, seq: 1 }, { id: 'm2', conv_id: 1, p2p: { state, was: 'm1' } }] as StoredMessage[])
+it.each([['archived', undefined], ['rejected', undefined], ['archived', { state: 'archived' }]])('引用的是占了编号的那条：不换成原来的那条，也不清掉（原来的那条 %s，占编号的 %o）', async (state, p2p) => {
+  const list = shallowRef([{ id: 'm1', conv_id: 1, seq: 1, p2p }, { id: 'm2', conv_id: 1, p2p: { state, was: 'm1' } }] as StoredMessage[])
   const scope = effectScope()
   const { quoted, take } = scope.run(() => useQuote(ref(1), list))!
   quoted.value = list.value[0]

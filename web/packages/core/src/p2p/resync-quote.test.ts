@@ -145,14 +145,30 @@ it.each([['引用自己', [0]], ['互相引用', [1, 0]], ['三条成环', [1, 2
   expect(read.mock.calls.length).toBeLessThan(40)
 })
 
-it('300 条一条引用一条：分不到 25 批，引用都在', async () => {
+it('300 条一条引用一条：不超过 15 批，引用都在', async () => {
   const { server, zhang } = await office()
   const ids = Array.from({ length: 300 }, () => uuid7())
   for (const [i, id] of ids.entries()) await put(zhang, id, i, ids[i - 1])
   zhang.back()
   await run(5_000)
-  expect(server.batches.length).toBeLessThan(25)
+  expect(server.batches.length).toBeLessThanOrEqual(15)
   expect(Object.values(quotes(server))).toEqual([undefined, ...ids.slice(1).map((_, i) => `第 ${i} 条`)])
+})
+
+it('别人的一长串引用不占用自己回复的分批：编号被占用的照样先换好再交', async () => {
+  const { server, zhang } = await office()
+  const ids = Array.from({ length: 40 }, () => uuid7())
+  for (const [i, id] of ids.entries()) await put(zhang, id, i, ids[i - 1])
+  uploads(zhang, async () => 88)
+  // 文件等别的都交完了才传，这时那一长串已经分过很多批
+  await zhang.direct.sendFile(GROUP, 'file', { file: { id: 0, name: '方案.pdf', size: 1, mime: 'application/pdf', sha256: 'a'.repeat(64), path: 'c:/x' } })
+  await run(300)
+  const file = (await zhang.last(GROUP)).id
+  await say(zhang, '见附件', file)
+  occupy(server, file, DIRECT, 9)
+  zhang.back()
+  await run(5_000)
+  expect(quotes(server)).toMatchObject({ 见附件: '方案.pdf', '第 39 条': '第 38 条' })
 })
 
 it('等的时候又收到别的直连消息：照样最多等 30 秒', async () => {

@@ -41,8 +41,8 @@ const AGAIN_MS = 30_000
 const AGAIN_MAX_MS = 10 * 60_000
 /** 引用的那条编号被占用、或本机没有：连着的时候最多等这么久，等它的发送者或别人来交。 */
 const QUOTE_WAIT_MS = 30_000
-/** 引用了同一批里某条的放到下一批，一次补传最多这样分这么多批：一长串引用不会变成一批一条。 */
-const QUOTE_SPLITS = 20
+/** 引用了同一批里某条的放到下一批，一串引用最多这样分这么多层，再深的和被引用的同一批交：不会变成一批一条。 */
+const MAX_QUOTE_DEPTH = 10
 
 export interface ResyncProgress {
   messages: number
@@ -175,7 +175,7 @@ export class Resync {
     else {
       // 在等的到时候就交，不等加倍以后的间隔；过了时候还没交成的不算，免得一直空跑
       const now = Date.now()
-      const due = [...this.waits.values()].filter((t) => t > now).map((t) => t - now)
+      const due = [...this.waits.values()].filter((t) => t > now).map((t) => t - now + 1)
       this.againTimer = setTimeout(() => void this.run(), Math.min(this.againMs, ...due))
       this.againMs = Math.min(this.againMs * 2, AGAIN_MAX_MS)
     }
@@ -217,7 +217,8 @@ export class Resync {
     }
     /** 会话 → 发送者换编号以前的 → 现在的，用到时读一遍会话。 */
     const renewed = new Map<number, Map<string, string>>()
-    let splits = 0
+    /** 交过的各条，在一串引用里是第几层。 */
+    const depth = new Map<string, number>()
     for (;;) {
       const todo = (await sync.store.listPending()).filter((m) => m.p2p?.raw && m.p2p.sig && !finished.has(keyOf(m)))
       this.check(round)
@@ -248,7 +249,6 @@ export class Resync {
       /** 这一批里的：引用了它们的等下一批，它们的编号可能被占用，要换了编号再引用。 */
       const sending = new Set<string>()
       let requoted = false
-      let split = false
       const now = Date.now()
       for (const m of limitedLast(quotedFirst(todo, quotedBy), limited, quotedBy)) {
         const key = keyOf(m)
@@ -258,10 +258,9 @@ export class Resync {
           finished.add(key)
           continue
         }
-        const next = !!quoted && splits < QUOTE_SPLITS && sending.has(quoted)
+        const next = !!quoted && sending.has(quoted) && (depth.get(quoted) ?? 0) < MAX_QUOTE_DEPTH
         if ((limited.get(m.sender_id ?? 0) ?? 0) > now || (m.p2p?.path && !files.has(key)) || (quoted && held.has(quoted)) || next) {
           if (m.seq === undefined) held.add(key)
-          split ||= next
           continue
         }
         const size = m.p2p!.raw!.length + m.p2p!.sig!.length + 64
@@ -283,6 +282,7 @@ export class Resync {
         bytes += size
         sent.push(m)
         if (m.seq === undefined) sending.add(key)
+        depth.set(key, quoted && depth.has(quoted) ? depth.get(quoted)! + 1 : 0)
       }
 
       if (!batch.length) {
@@ -301,7 +301,6 @@ export class Resync {
         }
         continue
       }
-      if (split) splits += 1
       const response = await this.submit(round, batch, limited)
       if (!response) {
         // 排在前面的可能已经入库：拉回来就不用再交，看过的马上报已读，不等被限的
@@ -338,7 +337,8 @@ export class Resync {
 
   /**
    * 引用的那条编号被占用时不能照着交，服务端会去掉引用。本机发的，等那条的发送者换好编号，改成引用新的再签名（changed）；
-   * 别人发的只有他自己能重新签名，等他来交。别人发的、引用的那条本机没有，服务端可能也还没有，等有的人来交。
+   * 别人发的只有他自己能重新签名，等他来交。别人发的、引用的那条本机没有，服务端可能也还没有，等有的人来交；
+   * 引用的是早就存了档、只是本机没拉到的旧消息时也会等，分不出来。
    * 等得太久的照原样交，不带引用总比不存档好。
    */
   private async checkQuote(m: StoredMessage, quote: Quote, renewed: Map<number, Map<string, string>>): Promise<'ok' | 'changed' | 'wait'> {
