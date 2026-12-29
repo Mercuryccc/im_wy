@@ -20,6 +20,8 @@ export interface ConvDisplay {
   preview: string
   time: number
   mention: boolean
+  /** 最后一条是自己发的，没有发出去。 */
+  failed?: boolean
   /** 应用的图标。 */
   icon?: string
 }
@@ -245,7 +247,7 @@ function closeMenu(): void {
               <span
                 v-else
                 class="cp ell"
-              ><em v-if="display(entry).mention">[有人@我]</em> {{ display(entry).preview }}</span>
+              ><em v-if="display(entry).mention">[有人@我]</em><em v-if="display(entry).failed">[发送失败]</em> {{ display(entry).preview }}</span>
               <span
                 v-if="entry.unread"
                 class="bdg num"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 一个文件或文件夹的“更多操作”菜单；没有写权限时只有查看类的操作。 */
 import { computed, ref } from 'vue'
-import { previewKind, spaceCaps } from '@im/core'
+import { plainName, previewKind, spaceCaps } from '@im/core'
 import type { SpaceEntry } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
@@ -72,7 +72,7 @@ function onItem(item: Item): void {
         type="button"
         class="ib"
         :class="{ 'sm mo': hover }"
-        :aria-label="`${entry.name} 的更多操作`"
+        :aria-label="`${plainName(entry.name)} 的更多操作`"
         title="更多操作"
         aria-haspopup="menu"
         :aria-expanded="open"

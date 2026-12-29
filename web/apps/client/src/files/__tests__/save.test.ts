@@ -57,6 +57,16 @@ describe('存入文件库', () => {
     expect(h.toast).toHaveBeenLastCalledWith('a.txt 已更新为第 2 版', 'ok')
   })
 
+  it('以前存下的名称里有方向控制符：显示时去掉', async () => {
+    state.shared.value = [{ ...share(1203, 'edit'), entry: { id: 1203, name: '资料\u202e1203' } }]
+    expect(saveTargets.value.at(-1)?.name).toBe('资料1203（李娜 共享）')
+    h.addFile.mockResolvedValueOnce({ name: 'a\u202e.txt', version: 2 })
+    await saveToSpace(saveTargets.value[1]!, 880, 7001)
+    expect(h.toast).toHaveBeenLastCalledWith('a.txt 已更新为第 2 版', 'ok')
+    h.addFile.mockRejectedValueOnce(new ApiError(409, 'space_name_exists', '', { suggested_name: 'a\u202e (1)' }))
+    expect((await saveToSpace(saveTargets.value[1]!, 0, 7001))?.problem).toContain('“a (1)”')
+  })
+
   it('没存成：同名文件夹给出建议，文件撤回或过期说清楚', async () => {
     const target = saveTargets.value[1]!
     h.addFile.mockRejectedValueOnce(new ApiError(409, 'space_name_exists', '', { suggested_name: 'a (1)' }))

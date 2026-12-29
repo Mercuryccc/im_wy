@@ -376,6 +376,14 @@ fn fail_unsent(conn: &Connection, now_ms: i64) -> Result<(), String> {
                 local.insert("failedAt".into(), json!(now_ms));
             }
             write_message(conn, conv_id, &id, obj)?;
+            // 会话的最后一条就是它：会话列表按这一份显示，一起标
+            conn.execute(
+                "UPDATE convs SET data = json_set(json_remove(data, '$.last_msg.local.error'),
+                   '$.last_msg.local.status', 'failed', '$.last_msg.local.failedAt', ?3)
+                 WHERE id = ?1 AND json_extract(data, '$.last_msg.id') = ?2 AND json_type(data, '$.last_msg.local') = 'object'",
+                params![conv_id, id, now_ms],
+            )
+            .map_err(db_err)?;
         }
     }
     Ok(())

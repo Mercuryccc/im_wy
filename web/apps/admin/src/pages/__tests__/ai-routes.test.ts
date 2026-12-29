@@ -61,6 +61,11 @@ describe('列表', () => {
     ])
     expect([off('知识库问答 首选模型'), off('知识库问答 备选模型')]).toEqual([false, true])
     expect(document.querySelectorAll('.routes small.warn')).toHaveLength(3)
+    // 用户可选最多折两行，放不下的悬停看全文
+    const picks = [...document.querySelectorAll<HTMLElement>('.routes .two')]
+    const why = '现在只有对话助手和知识库问答能由提问的人选模型'
+    expect(picks.map((e) => e.title)).toEqual(['qwen-72b（单位大模型平台）、deepseek-chat（DeepSeek）', why, `不起作用：qwen-32b（单位大模型平台）\n${why}`, '不能选'])
+    expect(picks[0]!.closest('.el-tooltip')).toBeNull()
     select('会话总结 首选模型').click()
     await settle()
     expect(options()).toContain('旧平台（内网平台，已停用）')

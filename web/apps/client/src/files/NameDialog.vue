@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 新建文件夹、重命名：边输边检查名称，同名时给出服务端建议的名称。 */
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { SPACE_NAME_MAX, spaceNameProblem, stemLength } from '@im/core'
+import { plainName, SPACE_NAME_MAX, spaceNameProblem, stemLength } from '@im/core'
 import type { SpaceEntry } from '@im/protocol'
 import ImDialog from '../components/ImDialog.vue'
 import { mkdir, rename, type Refusal } from './actions'
@@ -10,7 +10,7 @@ const props = defineProps<{ target: { kind: 'mkdir'; spaceId: number; parentId: 
 const emit = defineEmits<{ close: [] }>()
 
 const old = props.target.kind === 'mkdir' ? '' : props.target.entry.name
-const name = ref(old)
+const name = ref(plainName(old))
 const busy = ref(false)
 const refusal = ref<Refusal>()
 const input = ref<HTMLInputElement>()
@@ -22,14 +22,14 @@ onMounted(() => {
   // 在弹窗把焦点给第一个控件之后：重命名文件时只选中扩展名之前的部分
   void nextTick(() => {
     input.value?.focus()
-    if (props.target.kind !== 'mkdir') input.value?.setSelectionRange(0, stemLength(props.target.entry))
+    if (props.target.kind !== 'mkdir') input.value?.setSelectionRange(0, stemLength({ ...props.target.entry, name: name.value }))
   })
 })
 
 async function submit(): Promise<void> {
   if (!ready.value || busy.value) return
   busy.value = true
-  const text = name.value.trim()
+  const text = plainName(name.value).trim()
   const { target } = props
   refusal.value = target.kind === 'mkdir' ? await mkdir(target.spaceId, target.parentId, text) : await rename(target.entry, text)
   busy.value = false

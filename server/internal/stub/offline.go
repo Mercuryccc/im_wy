@@ -653,14 +653,14 @@ type offlineBody struct {
 }
 
 // offlineContent 按 msg.send 的规则校验内容（身份和群设置按当前状态），不合规时返回 nil；
-// 引用的消息找不到时去掉引用。调用方持有 mu。
+// 引用的消息找不到，或者不是签名里写的那个人发的，去掉引用。调用方持有 mu。
 func (s *Server) offlineContent(c *conv, sm protocol.OfflineSignedMessage) *offlineBody {
 	sender := c.members[sm.SenderID]
 	if c.typ == protocol.ConvTypeGroup && c.muteAll && sender.role == protocol.ConvRoleMember {
 		return nil
 	}
 	b := &offlineBody{}
-	var quoteID string
+	var quote *protocol.MsgQuote
 	switch sm.Kind {
 	case protocol.MsgKindText:
 		var t protocol.TextContent
@@ -678,30 +678,26 @@ func (s *Server) offlineContent(c *conv, sm protocol.OfflineSignedMessage) *offl
 		if t.MentionAll {
 			b.mentioned = convActiveIDs(c)
 		}
-		if t.Quote != nil {
-			quoteID = t.Quote.MsgID
-		}
+		quote = t.Quote
 	case protocol.MsgKindImage:
 		var ic protocol.OfflineImageContent
 		if json.Unmarshal(sm.Content, &ic) != nil || ic.Width <= 0 || ic.Height <= 0 || !offlineDescOK(ic.File) {
 			return nil
 		}
 		b.desc, b.width, b.height = ic.File, ic.Width, ic.Height
-		if ic.Quote != nil {
-			quoteID = ic.Quote.MsgID
-		}
+		quote = ic.Quote
 	default:
 		var fc protocol.OfflineFileContent
 		if json.Unmarshal(sm.Content, &fc) != nil || !offlineDescOK(fc.File) {
 			return nil
 		}
 		b.desc = fc.File
-		if fc.Quote != nil {
-			quoteID = fc.Quote.MsgID
-		}
+		quote = fc.Quote
 	}
-	if quoteID != "" {
-		b.quote = s.convQuote(c, sender, quoteID)
+	if quote != nil {
+		if b.quote = s.convQuote(c, sender, quote.MsgID); b.quote != nil && quote.SenderID != 0 && quote.SenderID != b.quote.SenderID {
+			b.quote = nil
+		}
 		if b.text != nil {
 			b.text.Quote = b.quote
 		}
