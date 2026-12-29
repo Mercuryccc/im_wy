@@ -2,13 +2,16 @@ package file
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -26,11 +29,24 @@ func (e *env) router() http.Handler {
 		c.Set("uid", c.GetHeader("X-User"))
 		c.Next()
 	}
-	who := func(c *gin.Context) (int64, string) {
+	who := func(c *gin.Context) (int64, string, []byte) {
 		n, _ := strconv.ParseInt(c.GetString("uid"), 10, 64)
-		return n, "dev-" + c.GetString("uid")
+		return n, "dev-" + c.GetString("uid"), sessionOf(c.GetString("uid"))
 	}
 	return httpapi.NewRouter(NewHandler(e.svc, login, who).Register)
+}
+
+// sessionOf 是用户 uid 的会话 ID；用得到票据的用例先 signIn。
+func sessionOf(uid string) []byte { return fmt.Appendf(nil, "%016s", uid) }
+
+func (e *env) signIn(t *testing.T, uid int64) {
+	t.Helper()
+	id, dev := strconv.FormatInt(uid, 10), "dev-"+strconv.FormatInt(uid, 10)
+	hash := sha256.Sum256([]byte(id))
+	e.exec(t, "INSERT INTO users (id, username, display_name, password_hash, source, created_at, updated_at) VALUES (?, ?, ?, '', 'manual', ?, ?)", uid, "T"+id, "员工"+id, t0, t0)
+	e.exec(t, "INSERT INTO devices (id, user_id, platform, created_at, updated_at) VALUES (?, ?, 'web', ?, ?)", dev, uid, t0, t0)
+	e.exec(t, `INSERT INTO sessions (id, device_id, user_id, refresh_hash, expires_at, access_hash, access_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		sessionOf(id), dev, uid, hash[:], t0.Add(time.Hour), hash[:], t0.Add(time.Hour), t0)
 }
 
 func do(t *testing.T, h http.Handler, method, path string, body io.Reader, header map[string]string) *httptest.ResponseRecorder {

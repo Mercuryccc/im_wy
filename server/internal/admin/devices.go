@@ -149,7 +149,8 @@ func (h *Handler) wipeDevice(c *gin.Context, a *Actor) (int, any, error) {
 }
 
 // WipeDevice 让终端删除本机的全部本地数据：设备 ID 永久作废，令牌和设备证书吊销；在线的马上收到 device_wipe 后断开，
-// 离线的下次登录、刷新令牌或建连时收到 device_wiped（auth 模块）。已经下达过的返回现在的进度。
+// 离线的下次登录、刷新令牌或建连时收到 device_wiped（auth 模块）。已经下达过的返回现在的进度；登录已经失效、长连接却还在的，
+// 同样推 device_wipe 后断开。
 func (s *Service) WipeDevice(ctx context.Context, a *Actor, id string) (state string, err error) {
 	var done func()
 	var log *entry
@@ -177,20 +178,26 @@ func (s *Service) WipeDevice(ctx context.Context, a *Actor, id string) (state st
 			detail: map[string]any{"user_id": p.ID, "platform": d.Platform}}
 		return nil
 	})
-	if err != nil || log == nil {
+	if err != nil {
 		return state, err
 	}
-	done()
+	if done != nil {
+		done()
+	}
 	online := s.gateway.Online(id)
 	if online {
 		s.gateway.CloseWith(id, protocol.AdminDeviceWipeEvent{Kind: protocol.EventDeviceWipe, DeviceID: id, Msg: wipeMsg}, protocol.WSCloseKicked, "wiped")
+	}
+	if online && state != protocol.AdminWipeDelivered {
 		state = protocol.AdminWipeDelivered
 		now := s.now()
 		if err := s.q.SetWipeDelivered(ctx, db.SetWipeDeliveredParams{WipeDeliveredAt: nullTime(now), UpdatedAt: now, ID: id}); err != nil {
 			s.log.ErrorContext(ctx, "记远程擦除的送达时间失败", "device_id", id, "err", err)
 		}
 	}
-	log.detail["online"] = online
-	s.record(ctx, a, *log)
+	if log != nil {
+		log.detail["online"] = online
+		s.record(ctx, a, *log)
+	}
 	return state, nil
 }

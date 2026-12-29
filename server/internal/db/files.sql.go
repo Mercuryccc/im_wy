@@ -1486,6 +1486,24 @@ func (q *Queries) SearchableFiles(ctx context.Context, arg SearchableFilesParams
 	return items, nil
 }
 
+const sessionLive = `-- name: SessionLive :one
+SELECT EXISTS (SELECT 1 FROM sessions JOIN users ON users.id = sessions.user_id
+  WHERE sessions.id = ? AND sessions.revoked_at IS NULL AND sessions.expires_at > ? AND users.status = 'active') AS live
+`
+
+type SessionLiveParams struct {
+	ID        []byte
+	ExpiresAt time.Time
+}
+
+// 会话还登录着、账号没有停用：取用下载票据时核对。
+func (q *Queries) SessionLive(ctx context.Context, arg SessionLiveParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, sessionLive, arg.ID, arg.ExpiresAt)
+	var live bool
+	err := row.Scan(&live)
+	return live, err
+}
+
 const setPreview = `-- name: SetPreview :exec
 UPDATE blobs SET preview_status = ?, preview_blob_id = ? WHERE id = ?
 `

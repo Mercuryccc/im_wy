@@ -470,6 +470,82 @@ func TestKickBeforeRegister(t *testing.T) {
 	}
 }
 
+// gate 让第 at 次调用停住：关掉 entered，等 hold 关掉再继续。
+type gate struct {
+	n             atomic.Int64
+	at            int64
+	entered, hold chan struct{}
+}
+
+func (g *gate) pass() int64 {
+	n := g.n.Add(1)
+	if n == g.at {
+		close(g.entered)
+		<-g.hold
+	}
+	return n
+}
+
+type gatedAuth struct {
+	fakeAuth
+	gate
+	bad int64 // 从第几次起会话已经吊销；0 是一直有效
+}
+
+func (a *gatedAuth) Authenticate(ctx context.Context, req protocol.WSAuthRequest, peer Peer) (Identity, error) {
+	if n := a.pass(); a.bad > 0 && n >= a.bad {
+		req.Token = ""
+	}
+	return a.fakeAuth.Authenticate(ctx, req, peer)
+}
+
+type gatedPresence struct {
+	fakePresence
+	gate
+}
+
+func (p *gatedPresence) Connected(ctx context.Context, id Identity, req protocol.WSAuthRequest, peer Peer) error {
+	p.pass()
+	return p.fakePresence.Connected(ctx, id, req, peer)
+}
+
+// 同一个终端并发建连：先来的停在登记以后、记上线以前，后来的把它替换掉又断开；先来的继续以后，不能又记成在线。
+func TestReplacedWhileConnecting(t *testing.T) {
+	for name, tc := range map[string]struct {
+		auth, presence int64 // 停在第几次
+		bad            int64
+		want           string
+	}{
+		"再查时被替换，后来的正常断开":  {auth: 2, want: "[on d1 off d1]"},
+		"再查时被替换，后来的已经被吊销": {auth: 2, bad: 4, want: "[off d1]"},
+		"记上线时被替换":         {presence: 1, want: "[on d1 off d1 on d1 off d1]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			entered, hold := make(chan struct{}), make(chan struct{})
+			a := &gatedAuth{gate: gate{at: tc.auth, entered: entered, hold: hold}, bad: tc.bad}
+			p := &gatedPresence{gate: gate{at: tc.presence, entered: entered, hold: hold}}
+			s, url := newTestServer(t, Config{Auth: a, Presence: p})
+			const auth = `{"t":"auth","id":1,"d":{"token":"u1","device_id":"d1","client_version":"1.0.0"}}`
+			first := dial(t, url)
+			first.write(auth)
+			<-entered
+			second := dial(t, url)
+			second.write(auth)
+			if r := second.res(); r.OK == (tc.bad > 0) {
+				t.Fatalf("后来的 auth = %+v", r)
+			}
+			_ = second.ws.CloseNow()
+			waitFor(t, func() bool { return !s.Online("d1") && slices.Contains(p.list(), "off d1") })
+			close(hold)
+			first.res() // 回完 auth 才断开，这时已经记完了
+			first.closed(protocol.WSCloseReplaced)
+			if ev := fmt.Sprint(p.list()); ev != tc.want {
+				t.Errorf("在线记录 = %s，应为 %s", ev, tc.want)
+			}
+		})
+	}
+}
+
 // big 登记返回 n 字节的 test.big 和计数的 test.count（按顺序处理）；返回处理了几个 test.count。
 func big(s *Server, n int) *atomic.Int64 {
 	var count atomic.Int64
