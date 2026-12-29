@@ -3,7 +3,7 @@
  * 能不能按图片发、图片在消息流里显示多大、速度与剩余时间、上传卡片（原型 FileTransfer 的 .xf）与传输列表的状态文字，
  * 以及收藏表情能收哪些图片、表情消息显示多大。
  */
-import { StickerMaxBytes } from '@im/protocol'
+import { StickerMaxBytes, StickerMaxEdge } from '@im/protocol'
 import { interruptReason, type DownloadSnapshot } from './download'
 import { plainName } from './file-name'
 import { formatClock, formatFileSize } from './present'
@@ -35,6 +35,11 @@ export function stickerProblem(name: string, size: number, mime?: string): strin
   if (size > StickerMaxBytes) return `表情图片不能超过 ${formatFileSize(StickerMaxBytes)}`
   if (size <= 0) return '图片是空的'
   return undefined
+}
+
+/** 加表情、发表情时服务端因为宽或高太大不收：给用户看的原因；details 是错误里的，别的原因为 undefined。 */
+export function stickerSizeError(details: Record<string, unknown> | undefined): string | undefined {
+  return Object.values(details?.fields ?? {}).includes('too_large_dimensions') ? `图片太大，宽和高都不能超过 ${StickerMaxEdge} 像素` : undefined
 }
 
 /** 消息里的文件：图片、文件、表情消息的文件引用；其他类型或内容不完整时为 undefined。 */

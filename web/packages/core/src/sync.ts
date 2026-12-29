@@ -19,6 +19,7 @@ import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
 import { decodeRaw, localContent } from './p2p/message'
+import { stickerSizeError } from './media'
 import { answersMe } from './present'
 import { ApiError } from './rest'
 import { WsRequestError } from './ws'
@@ -1867,7 +1868,7 @@ export class SyncEngine {
             retryLater(wait, false)
             return
           }
-          finish('failed', e.message) // 服务端明确拒绝或出错了：不自动重发，不挡着后面的（ws.md「发送」）
+          finish('failed', stickerSizeError(e.details) ?? e.message) // 服务端明确拒绝或出错了：不自动重发，不挡着后面的（ws.md「发送」）
           return
         }
         // 超时/连接中断：5 秒后同 id 重发；从第一次发出算满 2 分钟仍没成功标失败

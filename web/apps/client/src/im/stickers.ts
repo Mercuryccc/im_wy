@@ -10,7 +10,7 @@
  * 浏览器端只放在内存里，不写本地存储。
  */
 import { ref, shallowRef } from 'vue'
-import { ApiError, UploadManager, blobSource, stickerProblem, type UploadSnapshot } from '@im/core'
+import { ApiError, UploadManager, blobSource, stickerProblem, stickerSizeError, type UploadSnapshot } from '@im/core'
 import { StickerMaxCount, type FileInfo, type Sticker, type StickerContent } from '@im/protocol'
 import { im } from '../client'
 import { toast } from './notify'
@@ -94,7 +94,7 @@ export function stickerErrorText(e: unknown): string {
         return stickerProblem('a.png', Number.MAX_SAFE_INTEGER) ?? '图片太大'
       case 'invalid_request':
       case 'file_type_not_allowed':
-        return stickerProblem('a.bmp', 1) ?? '图片格式不对'
+        return stickerSizeError(e.details) ?? stickerProblem('a.bmp', 1) ?? '图片格式不对'
       case 'not_found':
         return '图片不存在或没有权限，可能已经撤回'
       default:

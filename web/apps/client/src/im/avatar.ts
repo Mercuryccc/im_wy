@@ -1,6 +1,7 @@
 /** 头像图片：需要 Authorization 头，不能直接写进 <img src>（org.md），取回后转成 blob: 地址；按 id:版本缓存。 */
 import { reactive } from 'vue'
 import { im } from '../client'
+import { mainImage } from './image-bytes'
 
 const urls = reactive(new Map<string, string>())
 const failed = new Set<string>()
@@ -14,6 +15,7 @@ export function avatarUrl(id: number, version: number | undefined): string | und
     failed.add(key) // 失败（没有头像、看不到）后不再重试，直到换版本
     im.org
       .avatar(id, version)
+      .then(mainImage)
       .then((blob) => {
         urls.set(key, URL.createObjectURL(blob))
         failed.delete(key)
