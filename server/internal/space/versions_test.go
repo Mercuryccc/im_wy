@@ -71,8 +71,17 @@ func TestAddFile(t *testing.T) {
 		t.Errorf("再次登记 = %+v，已用 %d", again.File, e.used(t, sp))
 	}
 
+	// 以前收下的名字里有改变文字方向的字符：没给新名字的去掉再存，自己给的不收
+	turned := e.upload(t, wang, sp, "工资\u202e表\u200e.docx", "y")
+	_, err := e.add(t, wang, sp, dir, turned, "工资\u202e表.docx", 400)
+	wantCode(t, err, protocol.CodeInvalidRequest)
+	if v, _ := e.add(t, wang, sp, dir, turned, "", 201); v.Name != "工资表.docx" || v.File.Name != "工资表.docx" {
+		t.Errorf("去掉以后 = %+v", v)
+	}
+	e.exec(t, "UPDATE spaces SET used_bytes = 17 WHERE id = ?", sp)
+
 	up = e.upload(t, wang, sp, "资料", "x")
-	_, err := e.add(t, wang, sp, 0, up, "", 409)
+	_, err = e.add(t, wang, sp, 0, up, "", 409)
 	if wantCode(t, err, protocol.CodeSpaceNameExists); err.Details["suggested_name"] != "资料 (1)" {
 		t.Errorf("同名目录 = %v", err.Details)
 	}

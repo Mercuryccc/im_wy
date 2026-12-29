@@ -547,16 +547,18 @@
 | 全部接口、文件 · 下载 | http/files.md | 接口不变。HTTP/2 连接上有内容要发、对方超过 1 分钟一个字节都不收时断开整条连接，下载按 `Range` 续传 |
 | 公告与文件库 · 文件库，即时通讯 · 群管理，运行监控 | http/spaces.md、http/convs.md、http/monitor.md | 字段不变。文件库的写接口、改群的接口每人同时最多 6 个，超过返回 429 `rate_limited`。`/readyz` 查 MySQL 用单独的一条连接 |
 | 搜索 · 消息搜索 | http/search.md | 字段不变。会话内搜索退回 MySQL 时：每人同时 1 次、合计 4 次，等 2 秒轮不到返回 `rate_limited`；5 秒没扫完返回 `search_too_broad`。退回 MySQL 时的游标在搜索服务恢复以后返回 `invalid_request`，要从首页重新搜 |
+| 即时通讯 · 历史，开放平台，降级模式，接口桩 | http/convs.md、open.md、offline.md、stub.md | 接口不变。补上按 ID 取消息时 `has_more` 的说明；降级消息的 `mentions` 不重复，只有群聊能带 |
 | 公告与文件库 · 文件库 | http/spaces.md | 接口不变。写接口合计每人每分钟 600 次，移动、删除、恢复文件夹合计每人每分钟 30 次，超过返回 `rate_limited` |
 | 搜索 · 索引写入 | http/search.md、http/ai.md | 接口不变。写明建索引的任务合并、分段的办法，和写不完时怎么重试 |
 | 降级模式 · 补传 | offline.md、ws.md、stub.md | `sync.offline` 新入库的消息按签名里的发送者限频：持续每秒 20 条，突发 1000 条，超出时整帧返回 `rate_limited` 和 `retry_after`。客户端按 `retry_after` 等，不计入失败次数；`details.sender_id` 是超出的那个发送者，别人的消息先交，不用等他 |
 | 文件 · 缩略图 | http/files.md | 接口不变。扫描超过 100 次的渐进式 JPEG、20 秒还没解码完的图记为 `failed`，不重试；WebP 的像素上限按每一帧自己写的宽高算 |
 | 降级模式 · 补传 | offline.md、stub.md | `sync.offline` 的 `reason` 增加 `id_conflict`：消息 ID 已被别人的消息或别的会话的消息占用，不再当作 `exists`。客户端要保留原文，自己发的换一个消息 ID 重签再补传。接口桩一致 |
 | 降级模式 · 补传 | offline.md | 字段不变。发送者已经离开会话的，只收仍在会话里的成员代交的，本人提交返回 `not_member`；补传的文件一律用签名里的文件名（搜索、下载也是），文件名是文件策略不允许的类型时返回 `file_mismatch`。接口桩一致 |
+| 降级模式 · 吊销列表，开放平台 · 群机器人，文件库 · 登记文件，接口桩 | offline.md、ws.md、hooks.md、http/apps.md、http/spaces.md、stub.md | 吊销列表（`GET /api/v1/ca/crl`、`ca_crl`）的每一项只剩 `serial`，去掉 `user_id`、`device_id`、`revoked_at`、`reason`，终端只按序列号判断。存进文件库时没给名称的，先从原名里去掉改变文字方向的字符。接口桩的应用上传、补传按文件名规则检查。写明机器人推送地址不随添加人失效。待确认：添加人离开要不要提醒（apps.md）、看不见的消息要不要拒绝（ws.md） |
 | 文件 · 预览转换与正文抽取，管理后台 · 运行监控 | http/files.md | 接口不变。同一个人短时间内传得多时，超出的抽取、转换任务进新的慢队列 `file.text_slow`（正文抽取（大批））、`file.preview_slow`（文件预览转换（大批）），`queues` 里多出这两条；抽取 PDF 的子进程占用内存太多时退出，时限由 30 秒改为 10 秒 |
 | AI · 公网敏感词、知识库问答 | http/ai.md | 接口不变。敏感词的两个汉字之间隔着空格、换行、`·`、`-` 等不超过 4 个时也算命中。知识库问答的提示词要求模型不写网址和链接；写明 AI 写的内容里外部地址不能点 |
 | 账号与登录 · 刷新令牌与建连，管理后台 · 远程擦除 | http/auth.md、http/admin.md、ws.md、stub.md | 字段不变。刷新令牌、WebSocket `auth` 时，令牌是被擦除的那台终端的才返回 `device_wiped`、把擦除进度改为已送达；只有设备 ID 对得上的返回 `unauthorized` |
-| 即时通讯 · 会话对象 | http/convs.md | 已退出、被移出、群已解散的群聊，会话对象里的 `name` 是离开时的群名，`owner_id`、`mute_all` 不出现，`member_count` 为 0 |
+| 即时通讯 · 会话对象 | http/convs.md、messages.md | 已退出、被移出、群已解散的群聊，会话对象里的 `name` 是离开时的群名，`owner_id`、`mute_all` 不出现，`member_count` 为 0；转发已离开的群的消息时，聊天记录标题用离开时的群名 |
 | 文件 · 文件名规则 | http/files.md、http/spaces.md、offline.md、stub.md | 文件名、目录名不能含改变文字方向的字符（U+061C、U+200E、U+200F、U+202A–U+202E、U+2066–U+2069），上传、重命名、应用上传返回 `invalid_char`，补传判为 `invalid_content`；U+200D（表情用）不受影响 |
 | 开放平台与统一认证 · 单点退出，管理后台 · 运行监控 | sso.md | 接口不变。退出通知一次请求最多等 5 秒、一条通知最多 30 秒；CAS 的对方返回 5xx 时不再发其余票据，等重试；每个系统最多记 20 张票据；按应用分成 4 条队列，`queues` 里多出 `sso.logout_2` 到 `sso.logout_4` |
 | 即时通讯 · 消息收发 | ws.md | 待确认加一条：普通成员一条消息最多 @ 多少人（建议 20，等负责人定），现在不限 |
@@ -565,4 +567,5 @@
 | 即时通讯 · 消息内容 | messages.md | 接口不变。写明 AI 写的内容里只有本服务器的文件库和公告地址能点（和 http/ai.md 一致） |
 | 即时通讯 · 转发、建群、会话对象 | http/convs.md、ws.md | 字段不变。转发的内容合计每人每分钟 10 MB、逐条转发的文件和图片每人每分钟 300 个（最多攒到 900 个；发到几个会话就算几份）、建群每人每分钟 20 次，超过返回 `rate_limited`；选中的聊天记录明显放不下时不取内容就返回 `too_large`；改群公告以后，会话的 `last_msg` 不再带公告全文 |
 | 即时通讯 · 转发、建群、会话对象 | http/convs.md、ws.md | 字段不变。转发的内容合计每人每分钟 10 MB（发到几个会话就算几份）、建群每人每分钟 20 次，超过返回 `rate_limited`；选中的聊天记录明显放不下时不取内容就返回 `too_large`；改群公告以后，会话的 `last_msg` 不再带公告全文 |
+| 文件上传、加密存储与下载，即时通讯 · 会话，公告与文件库 · 公告，开放平台 · 群机器人 | http/stickers.md、http/files.md、http/convs.md、http/ai.md、http/notices.md、http/apps.md | 字段不变。改收藏表情、创建和取消上传、改会话（加上建群、转发、提醒未读、会话设置和 AI 对话）、公告的写接口、管理群机器人，每人同时各最多 6 个，超过返回 429 `rate_limited` |
 | 即时通讯 · 服务端搜索 | http/search.md | 字段不变。按字数截的命中片段（退回 MySQL、没有高亮时），前面、后面截掉了的加“…”，片段比 100 字最多长 2 个字；Elasticsearch 给的不变。接口桩一致 |

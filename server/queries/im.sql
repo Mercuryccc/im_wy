@@ -329,17 +329,18 @@ SELECT COUNT(*) FROM messages;
 SELECT created_at FROM messages ORDER BY created_at LIMIT 1;
 
 -- name: MessageDays :many
--- 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
+-- 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。有没有文字按字节数看，和建索引时一样：
+-- 用 <> '' 比较时，只有零宽字符、控制字符的会被排序规则当成空的。
 SELECT DATE(created_at) AS day, COUNT(*) AS total, COUNT(recalled_at) AS recalled
 FROM messages
-WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND kind <> 'system' AND content_text <> ''
+WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND kind <> 'system' AND OCTET_LENGTH(content_text) > 0
 GROUP BY day;
 
 -- name: MessageStates :many
 -- 对账：这段时间里应当进搜索索引的消息和有没有撤回。
 SELECT id, created_at, recalled_at
 FROM messages
-WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND kind <> 'system' AND content_text <> '';
+WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND kind <> 'system' AND OCTET_LENGTH(content_text) > 0;
 
 -- name: ShareUserStatus :one
 -- 读账号状态并加共享锁：正在停用此人的事务结束后才返回，停用也要等本事务结束。
