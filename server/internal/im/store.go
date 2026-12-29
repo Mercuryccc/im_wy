@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -479,10 +480,15 @@ func (s *Store) MessagesBefore(ctx context.Context, convID, from, before int64, 
 
 // MessagesByIDs 返回本会话里这些 ID 的消息，按序号升序；不在本会话的略过。
 func (s *Store) MessagesByIDs(ctx context.Context, convID int64, ids []MsgID) ([]Message, error) {
+	return s.MessagesByIDsIn(ctx, convID, -1, math.MaxInt64, ids)
+}
+
+// MessagesByIDsIn 和 MessagesByIDs 一样，只取序号在 (from, upto] 内的。
+func (s *Store) MessagesByIDsIn(ctx context.Context, convID, from, upto int64, ids []MsgID) ([]Message, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.q.MessagesByIDs(ctx, db.MessagesByIDsParams{ConvID: convID, Ids: rawIDs(ids)})
+	rows, err := s.q.MessagesByIDs(ctx, db.MessagesByIDsParams{ConvID: convID, FromSeq: from, UptoSeq: upto, Ids: rawIDs(ids)})
 	return messagesFromDB(rows), err
 }
 

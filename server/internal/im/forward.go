@@ -60,15 +60,20 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 		return nil, err
 	}
 
-	read := s.store.MessagesByIDs
+	var msgs []Message
 	if req.Mode == protocol.ConvForwardMerged {
-		read = s.store.BriefMessagesByIDs // 嵌套的聊天记录只留标题，不用取里面的各条
-	} else if n, err := s.store.RecordBytes(ctx, conv.ID, me.JoinedSeq, visibleMax(conv, me), ids); err != nil {
-		return nil, err
-	} else if n > 2*forwardBytes { // 明显放不下的不取出来。MySQL 给的 JSON 多一些空格，在两倍以内的取出来再按编码后的算
-		return nil, errForwardTooLarge()
+		msgs, err = s.store.BriefMessagesByIDs(ctx, conv.ID, ids) // 嵌套的聊天记录只留标题，不用取里面的各条
+	} else {
+		from, upto := me.JoinedSeq, visibleMax(conv, me) // 看不到的不取出来
+		n, sizeErr := s.store.RecordBytes(ctx, conv.ID, from, upto, ids)
+		if sizeErr != nil {
+			return nil, sizeErr
+		}
+		if n > 2*forwardBytes { // 明显放不下的不取出来。MySQL 给的 JSON 多一些空格，在两倍以内的取出来再按编码后的算
+			return nil, errForwardTooLarge()
+		}
+		msgs, err = s.store.MessagesByIDsIn(ctx, conv.ID, from, upto, ids)
 	}
-	msgs, err := read(ctx, conv.ID, ids)
 	if err != nil {
 		return nil, err
 	}

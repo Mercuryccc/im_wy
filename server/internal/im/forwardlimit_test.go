@@ -177,7 +177,9 @@ func TestForwardManyRecords(t *testing.T) {
 		t.Errorf("逐条转发 = %v", err)
 	}
 	e.exec(t, "UPDATE conversation_members SET joined_seq = 100 WHERE conv_id = ? AND user_id = 1", g)
-	_, err = e.forward(g, 1002, "each", ids[:20], g)
+	if n := allocated(func() { _, err = e.forward(g, 1002, "each", ids, g) }); n > 5<<20 {
+		t.Errorf("都看不到时用了 %d 字节内存", n)
+	}
 	wantCode(t, err, protocol.CodeNotFound)
 }
 
