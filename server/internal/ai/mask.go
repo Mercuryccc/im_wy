@@ -217,7 +217,7 @@ func WholeCut(r []rune, n int) int {
 	to := first
 	for range 3 {
 		for _, x := range figures.FindAllStringIndex(near, -1) {
-			if x[0] < to && to < x[1] {
+			if x[0] < to && to < x[1] && to-x[0] <= 60 {
 				to = x[0]
 			}
 		}
