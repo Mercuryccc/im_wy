@@ -121,7 +121,8 @@ describe('工作台页', () => {
     composeOptions.value = {}
     const w = mount(WorkbenchView)
     h.offline = true
-    const [notice, file] = ['公告', '文件库'].map((name) => w.get(`section[aria-label="${name}"]`)) as [ReturnType<typeof w.get>, ReturnType<typeof w.get>]
+    const notice = w.get('section[aria-label="公告"]')
+    const file = w.get('section[aria-label="文件库"]')
     for (const el of [w.get('header .btn'), notice.get('.row'), notice.get('.all'), file.get('.row'), file.get('.all')]) await el.trigger('click')
     expect(h.toast.mock.calls.flat()).toEqual(['公告', '公告', '公告', '文件库', '文件库'])
     expect([h.goNotices, h.goFiles].flatMap((f) => f.mock.calls)).toEqual([])
