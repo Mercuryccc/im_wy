@@ -196,6 +196,11 @@ func TestLastMsgIsBrief(t *testing.T) {
 			t.Errorf("%s = %.300s %v", c.kind, jsonString(one), err)
 		}
 	}
+	brief := protocol.LastMsgOf(protocol.Message{Kind: protocol.MsgKindMarkdown, Content: json.RawMessage(`{"text":"` + long + `"}`), AI: &protocol.AIMessageMeta{
+		Feature: protocol.AIFeatureKB, KB: &protocol.AIKBMeta{SpaceCount: 4}, Sources: []protocol.AISource{{No: 1}, {No: 2}, {No: 3}}, Sensitive: true}})
+	if brief.AI.KB == nil || brief.AI.KB.SpaceCount != 4 || len(brief.AI.Sources) != 1 || brief.AI.Sources[0].No != 1 || !brief.AI.Sensitive {
+		t.Errorf("知识库的回答 = %s", jsonString(brief.AI))
+	}
 	for range 200 {
 		g := newGroup(t, e.svc.store, 1, 2)
 		e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at, origin)

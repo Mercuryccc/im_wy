@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"im/server/internal/es"
+	"im/server/internal/im"
+	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
@@ -82,6 +84,26 @@ func TestReconcile(t *testing.T) {
 	res = e.runReconcile(t)
 	if it := item(t, res, index); it.Action != protocol.MonitorReconcileOK || it.ESCount != n || res.Stats["repaired"] != int64(0) {
 		t.Errorf("修好以后 = %+v，%+v", it, res)
+	}
+}
+
+// 只有零宽字符、控制字符或空格的消息，建索引和对账都要算有文字，不然永远对不上。
+func TestReconcileInvisible(t *testing.T) {
+	conn := mysqltest.New(t)
+	e := &env{conn: conn, store: im.NewStore(conn), in: NewIndexer(conn, nil, nil, nil, nil)}
+	conv, want := e.group(t, 1), 0
+	for _, text := range []string{"\u200b", "\u0001", " ", "\u00ad\ufeff", "正常的", ""} {
+		if m := e.send(t, conv, 1, protocol.MsgKindText, text); indexable(m.Kind, m.ContentText) {
+			want++
+		}
+	}
+	from, to := t0.Add(-time.Hour), t0.Add(time.Hour)
+	days, err := e.in.wantDays(t.Context(), messages, from, to)
+	if n := days[t0.Format(time.DateOnly)].total; err != nil || want != 5 || n != int64(want) {
+		t.Errorf("按天数 = %+v %v，要建索引的有 %d 条", days, err, want)
+	}
+	if states, err := e.in.wantStates(t.Context(), messages, from, to); err != nil || len(states) != want {
+		t.Errorf("逐条看 = %d 条 %v", len(states), err)
 	}
 }
 

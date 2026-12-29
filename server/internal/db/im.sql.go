@@ -996,7 +996,7 @@ func (q *Queries) MemberReads(ctx context.Context, convID int64) ([]MemberReadsR
 const messageDays = `-- name: MessageDays :many
 SELECT DATE(created_at) AS day, COUNT(*) AS total, COUNT(recalled_at) AS recalled
 FROM messages
-WHERE created_at >= ? AND created_at < ? AND kind <> 'system' AND content_text <> ''
+WHERE created_at >= ? AND created_at < ? AND kind <> 'system' AND OCTET_LENGTH(content_text) > 0
 GROUP BY day
 `
 
@@ -1011,7 +1011,8 @@ type MessageDaysRow struct {
 	Recalled int64
 }
 
-// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
+// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。有没有文字按字节数看，和建索引时一样：
+// 用 <> ” 比较时，只有零宽字符、控制字符的会被排序规则当成空的。
 func (q *Queries) MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error) {
 	rows, err := q.db.QueryContext(ctx, messageDays, arg.FromTime, arg.ToTime)
 	if err != nil {
@@ -1081,7 +1082,7 @@ func (q *Queries) MessageRecalls(ctx context.Context, ids [][]byte) ([]MessageRe
 const messageStates = `-- name: MessageStates :many
 SELECT id, created_at, recalled_at
 FROM messages
-WHERE created_at >= ? AND created_at < ? AND kind <> 'system' AND content_text <> ''
+WHERE created_at >= ? AND created_at < ? AND kind <> 'system' AND OCTET_LENGTH(content_text) > 0
 `
 
 type MessageStatesParams struct {

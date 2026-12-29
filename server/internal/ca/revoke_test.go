@@ -129,12 +129,12 @@ func TestDisableAccountPushesCRL(t *testing.T) {
 	}
 	var got []string
 	for _, r := range ev.Revoked {
-		if r.UserID != 9 || r.Reason != protocol.CARevokeAccountDisabled || !r.RevokedAt.Equal(e.now) {
-			t.Errorf("吊销记录 = %+v", r)
+		c, err := e.svc.q.GetDeviceCert(context.Background(), r.Serial)
+		if err != nil || c.RevokeReason.String != protocol.CARevokeAccountDisabled || !c.RevokedAt.Time.Equal(e.now) {
+			t.Errorf("吊销记录 = %+v %v", c, err)
 		}
 		got = append(got, r.Serial)
 	}
-	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) || slices.Contains(got, keep) {
 		t.Errorf("吊销了 %v，应该是 %v", got, want)
@@ -168,7 +168,8 @@ func TestRevokeReasons(t *testing.T) {
 			t.Fatal(err)
 		}
 		k := slices.IndexFunc(l.Revoked, func(r protocol.CARevokedCert) bool { return r.Serial == serial })
-		if l.CRLNumber != int64(i+1) || k < 0 || l.Revoked[k].Reason != tc.want {
+		c, err := e.svc.q.GetDeviceCert(context.Background(), serial)
+		if err != nil || l.CRLNumber != int64(i+1) || k < 0 || c.RevokeReason.String != tc.want {
 			t.Errorf("%s：版本号 %d，%+v", tc.kick, l.CRLNumber, l.Revoked)
 		}
 	}
@@ -200,8 +201,12 @@ func TestCRL(t *testing.T) {
 	if _, err := e.accounts().ForceLogoutDevice(context.Background(), "dv_a", protocol.WSKickAdmin); err != nil {
 		t.Fatal(err)
 	}
-	if _, l := get(); l.CRLNumber != 1 || len(l.Revoked) != 1 {
-		t.Errorf("吊销后 = %+v", l)
+	_, l := get()
+	if l.CRLNumber != 1 || len(l.Revoked) != 1 {
+		t.Fatalf("吊销后 = %+v", l)
+	}
+	if raw, _ := json.Marshal(l.Revoked); string(raw) != `[{"serial":"`+l.Revoked[0].Serial+`"}]` {
+		t.Errorf("每一项只有序列号 = %s", raw)
 	}
 	e.svc.Connected(context.Background(), gateway.Identity{UserID: 9, DeviceID: "dv_w", Platform: protocol.PlatformWeb}, protocol.WSAuthRequest{})
 	e.svc.Connected(context.Background(), gateway.Identity{UserID: 17, DeviceID: "dv_b", Platform: protocol.PlatformWindows}, protocol.WSAuthRequest{})
