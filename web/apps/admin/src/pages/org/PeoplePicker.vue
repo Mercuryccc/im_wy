@@ -9,11 +9,13 @@ import { computed, ref } from 'vue'
 import { searchUsers } from '../../api/org'
 import { failResult } from '../../components/common'
 import { useHighlight } from './highlight'
+import { TOO_LONG, tooLong } from './words'
 
 const props = withDefaults(defineProps<{ label: string; placeholder?: string; max?: number; single?: boolean; everyone?: boolean }>(), { placeholder: '输入姓名或工号，可选多人', max: 0 })
 const picked = defineModel<UserRef[]>({ required: true })
 
 const loading = ref(false)
+const long = ref(false)
 const { select, clear } = useHighlight()
 let seq = 0
 
@@ -37,7 +39,9 @@ const options = computed(() => hits.value.filter((h) => !picked.value.some((u) =
 async function search(q: string): Promise<void> {
   const mine = ++seq
   hits.value = [] // 检索中按回车不能选到上一次的结果
-  loading.value = !!q.trim()
+  long.value = tooLong(q)
+  loading.value = !!q.trim() && !long.value
+  if (long.value) return
   try {
     const found = q.trim() ? await searchUsers(q.trim()) : []
     if (mine !== seq) return
@@ -67,7 +71,7 @@ async function search(q: string): Promise<void> {
     :multiple-limit="max"
     :placeholder="placeholder"
     :aria-label="label"
-    :no-data-text="hits.length ? '找到的人都已经选了' : '没有找到，换个姓名或工号试试'"
+    :no-data-text="long ? TOO_LONG : hits.length ? '找到的人都已经选了' : '没有找到，换个姓名或工号试试'"
     style="width: 100%"
     @change="clear"
     @input="clear"

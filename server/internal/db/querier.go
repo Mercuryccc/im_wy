@@ -671,6 +671,8 @@ type Querier interface {
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
+	// 会话还登录着、账号没有停用：取用下载票据时核对。
+	SessionLive(ctx context.Context, arg SessionLiveParams) (bool, error)
 	SetAIProviderKey(ctx context.Context, arg SetAIProviderKeyParams) error
 	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
 	// icon 为空是删除；每次换上新的，版本号加 1。

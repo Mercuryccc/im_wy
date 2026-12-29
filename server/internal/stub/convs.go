@@ -433,6 +433,13 @@ func (s *Server) convFileContent(c *conv, mem *member, sender int64, kind string
 		return nil, invalidRequest(map[string]any{"content.file.id": "not_image"})
 	case kind == protocol.MsgKindSticker && f.info.Size > protocol.StickerMaxBytes:
 		return nil, invalidRequest(map[string]any{"content.file.id": "too_large"})
+	case kind == protocol.MsgKindSticker:
+		var ok bool
+		if in.Width, in.Height, ok = stickerImageSize(f.info.Name, f.data); !ok {
+			return nil, invalidRequest(map[string]any{"content.file.id": "not_image"})
+		} else if max(in.Width, in.Height) > protocol.StickerMaxEdge {
+			return nil, invalidRequest(map[string]any{"content.file.id": "too_large_dimensions"})
+		}
 	}
 	ref := s.convBindFile(c, f, sender)
 	switch kind {

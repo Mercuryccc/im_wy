@@ -254,8 +254,21 @@ func TestWipedDevice(t *testing.T) {
 		if at, ok := e.seed.wipeDelivered(t, res.DeviceID); ok {
 			t.Errorf("还没连上就算送达了：%s", at)
 		}
+		// 别人带着这个设备 ID 登录：一样拒绝，不算送达，日志写明是哪台设备。
+		e.user("IT0003", "周敏")
+		audit := &recAuditor{}
+		e.svc.audit = audit
+		rec := e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: "IT0003", Password: testPassword,
+			Device: protocol.AuthLoginDevice{Platform: "windows", ID: res.DeviceID}})
+		wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if at, ok := e.seed.wipeDelivered(t, res.DeviceID); ok {
+			t.Errorf("别人登录算成送达了：%s", at)
+		}
+		if len(audit.got) != 1 || audit.got[0].Action != "auth.login_failed" || audit.got[0].Detail["device_id"] != res.DeviceID {
+			t.Errorf("日志 = %+v", audit.got)
+		}
 		sent := e.clock.Now()
-		rec := e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: "IT0002", Password: testPassword,
+		rec = e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: "IT0002", Password: testPassword,
 			Device: protocol.AuthLoginDevice{Platform: "windows", ID: res.DeviceID}})
 		err := wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 		if err.Details["device_id"] != res.DeviceID {
