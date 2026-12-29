@@ -33,6 +33,7 @@ export {
   STICKER_BOX,
   STICKER_EXTENSIONS,
   stickerProblem,
+  stickerSizeError,
   downloadListText,
   fitImage,
   formatEta,

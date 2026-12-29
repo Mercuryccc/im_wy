@@ -830,6 +830,19 @@ describe('发送队列', () => {
     expect(fake.wsRequest.mock.calls.filter(([t]) => t === 'msg.send')).toEqual([])
   })
 
+  it('以前收藏的大表情发不出去：写明是图片太大，别的原因照服务端说的', async () => {
+    const { WsRequestError } = await import('./ws')
+    const errors = [new WsRequestError('invalid_request', '参数不对', { fields: { 'content.file.id': 'too_large_dimensions' } }), new WsRequestError('invalid_request', '参数不对', { fields: { 'content.file.id': 'required' } })]
+    const { engine } = await onlineEngine((t) => {
+      if (t === 'msg.send') throw errors.shift()!
+      return {}
+    }, [seededConv])
+    for (const error of ['图片太大，宽和高都不能超过 2048 像素', '参数不对']) {
+      const id = await engine.sendMessage(1024, 'sticker', { file: { id: 90211 }, width: 2560, height: 1440 })
+      await vi.waitFor(async () => expect((await engine.store.getMessage(1024, id))?.local).toMatchObject({ status: 'failed', error }))
+    }
+  })
+
   it('入队后会话列表立刻显示“我：…”，不等服务端确认', async () => {
     let resolveSend: (v: unknown) => void = () => {}
     const { engine } = await onlineEngine((t) => (t === 'msg.send' ? new Promise((r) => (resolveSend = r)) : {}), [seededConv])

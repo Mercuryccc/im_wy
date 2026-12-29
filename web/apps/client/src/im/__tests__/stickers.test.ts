@@ -124,6 +124,7 @@ describe('添加到表情', () => {
     api.stickers.mockResolvedValue({ items: [] })
     const cases: Array<[ApiError, string]> = [
       [new ApiError(400, 'invalid_request', '', { fields: { file_id: 'not_image' } }), '只能添加 GIF、PNG、JPG 或 WebP 图片'],
+      [new ApiError(400, 'invalid_request', '', { fields: { file_id: 'too_large_dimensions' } }), '图片太大，宽和高都不能超过 2048 像素'],
       [new ApiError(413, 'file_too_large', '', { max_size: 1048576 }), '表情图片不能超过 1 MB'],
       [new ApiError(404, 'not_found', ''), '图片不存在或没有权限，可能已经撤回'],
       [new ApiError(409, 'sticker_full', '', { max_count: 300 }), '收藏的表情已满 300 个，先删掉一些再添加'],
