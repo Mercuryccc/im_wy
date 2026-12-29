@@ -306,6 +306,22 @@ func TestWipedDevice(t *testing.T) {
 		if e.me(res.AccessToken) != http.StatusUnauthorized {
 			t.Error("被擦除的终端的访问令牌应失效")
 		}
+		// 账号停用以后才清除的：密码对就告诉那台机器，密码不对的不说。
+		late := e.login("IT0003", "windows", "")
+		e.seed.setWipe(t, late.DeviceID)
+		e.seed.setUserStatus(t, late.User.ID, "disabled")
+		body := protocol.AuthLoginRequest{Username: "IT0003", Password: "Wrong1234", Device: protocol.AuthLoginDevice{Platform: "windows", ID: late.DeviceID}}
+		wantErr(t, e.do("POST", "/api/v1/auth/login", body), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+		if _, ok := e.seed.wipeDelivered(t, late.DeviceID); ok {
+			t.Error("密码不对也算成送达了")
+		}
+		body.Password = testPassword
+		wantErr(t, e.do("POST", "/api/v1/auth/login", body), http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if _, ok := e.seed.wipeDelivered(t, late.DeviceID); !ok {
+			t.Error("停用的账号登录时收到 device_wiped 也算送达")
+		}
+		body.Device.ID = ""
+		wantErr(t, e.do("POST", "/api/v1/auth/login", body), http.StatusForbidden, protocol.CodeAuthAccountDisabled)
 	})
 }
 

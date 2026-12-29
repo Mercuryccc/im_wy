@@ -52,7 +52,7 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip, 
 	}
 	var res *LoginResult
 	var kicks []kicked
-	u, fail, err := s.signIn(ctx, req.Username, req.Password, ip, st, func(tx Store, u User) (fail *Error, err error) {
+	u, fail, err := s.signIn(ctx, req.Username, req.Password, ip, req.Device.ID, st, func(tx Store, u User) (fail *Error, err error) {
 		res, kicks, fail, err = s.openSession(ctx, tx, u, req.Device, class, st, ip, ssoCookie)
 		return fail, err
 	})
@@ -87,7 +87,7 @@ func (s *Service) VerifyLogin(ctx context.Context, username, password, ip string
 	if err != nil {
 		return User{}, err
 	}
-	u, fail, err := s.signIn(ctx, username, password, ip, st, func(tx Store, u User) (*Error, error) {
+	u, fail, err := s.signIn(ctx, username, password, ip, "", st, func(tx Store, u User) (*Error, error) {
 		return nil, then(tx.(*MySQLStore).q, u)
 	})
 	if fail != nil {
@@ -96,9 +96,9 @@ func (s *Service) VerifyLogin(ctx context.Context, username, password, ip string
 	return u, errOr(fail, err)
 }
 
-// signIn 是登录和统一登录页共用的检查：允许的网段 → 密码（含锁定）→ 注册申请 → 停用，都通过后在同一个事务里调 then。
-// 密码错误和 then 返回 *Error 时照样提交，留下失败计数。
-func (s *Service) signIn(ctx context.Context, username, password, ip string, st protocol.AdminLoginSettings,
+// signIn 是登录和统一登录页共用的检查：允许的网段 → 密码（含锁定）→ 注册申请 → 远程擦除 → 停用，都通过后在同一个事务里调 then。
+// 密码错误和 then 返回 *Error 时照样提交，留下失败计数。deviceID 是登录请求带来的设备 ID，统一登录页没有，传空。
+func (s *Service) signIn(ctx context.Context, username, password, ip, deviceID string, st protocol.AdminLoginSettings,
 	then func(tx Store, u User) (*Error, error)) (User, *Error, error) {
 	if !IPAllowed(st.IPAllowlist, ip) {
 		return User{}, newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil), nil
@@ -121,6 +121,9 @@ func (s *Service) signIn(ctx context.Context, username, password, ip string, st 
 		if fail, err = s.checkUserPassword(ctx, tx, u, u.PasswordHash, password, wrongLogin, st.Password, ip); fail != nil || err != nil {
 			return err // 密码错误时提交，留下失败计数
 		}
+		if fail, err = s.checkWiped(ctx, tx, u, deviceID); fail != nil || err != nil {
+			return err
+		}
 		if u.Status != userActive {
 			fail = newError(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
 			return nil
@@ -132,6 +135,26 @@ func (s *Service) signIn(ctx context.Context, username, password, ip string, st 
 		return User{}, nil, err
 	}
 	return u, fail, nil
+}
+
+// checkWiped 拒绝带着已被远程擦除的设备 ID 登录，不论它属于谁、账号有没有停用：那台机器上要先清数据。
+// 但只有它自己的账号登录才算送达：设备 ID 不保密，别人带着它登录说明不了那台机器收到了。
+func (s *Service) checkWiped(ctx context.Context, tx Store, u User, deviceID string) (*Error, error) {
+	if deviceID == "" {
+		return nil, nil
+	}
+	d, err := tx.Device(ctx, deviceID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !d.WipePending:
+		return nil, nil
+	case d.UserID != u.ID:
+		return errDeviceWiped(d.ID), nil
+	}
+	return s.wipedDevice(ctx, tx, d.ID)
 }
 
 // loginWithoutAccount 处理没有账号的工号：注册申请审核中或被退回时，用申请时设置的密码校验后返回原因；
@@ -157,12 +180,11 @@ func (s *Service) loginWithoutAccount(ctx context.Context, username, password st
 		protocol.AuthRejectedDetails{Reason: reg.RejectReason}), nil
 }
 
-// openSession 在登录事务里检查远程擦除和终端数上限，沿用或新建设备，挤掉超限的同类终端，建会话。
+// openSession 在登录事务里检查终端数上限，沿用或新建设备，挤掉超限的同类终端，建会话。
 func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protocol.AuthLoginDevice, class string,
 	st protocol.AdminLoginSettings, ip, ssoCookie string) (*LoginResult, []kicked, *Error, error) {
 	now := s.now()
-	// 沿用设备 ID：属于同一账号、同一终端类型时沿用，否则新建。已被远程擦除的设备不论属于谁都拒绝：那台机器上要先清数据。
-	// 但只有它自己的账号登录才算送达：设备 ID 不保密，别人带着它登录说明不了那台机器收到了。
+	// 沿用设备 ID：属于同一账号、同一终端类型时沿用，否则新建。已被远程擦除的在 checkWiped 里拒绝了。
 	deviceID := ""
 	if dev.ID != "" {
 		d, err := tx.Device(ctx, dev.ID)
@@ -170,11 +192,6 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 		case errors.Is(err, ErrNotFound):
 		case err != nil:
 			return nil, nil, nil, err
-		case d.WipePending && d.UserID != u.ID:
-			return nil, nil, errDeviceWiped(d.ID), nil
-		case d.WipePending:
-			fail, err := s.wipedDevice(ctx, tx, d.ID)
-			return nil, nil, fail, err
 		case d.UserID == u.ID && d.Platform == dev.Platform:
 			deviceID = d.ID
 		}

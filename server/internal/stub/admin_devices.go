@@ -1,6 +1,6 @@
 package stub
 
-// 管理后台 · 终端管控：docs/api/http/admin.md「终端管控」的接口桩。终端就是 Server.sessions 里登录有效的会话。
+// 管理后台 · 终端管控：docs/api/http/admin.md「终端管控」的接口桩。终端就是 Server.sessions 里的会话。
 
 import (
 	"cmp"
@@ -81,7 +81,8 @@ func (s *Server) adminListDevices(r *adminReq) (int, any, *apiError) {
 		fields["platform"] = "invalid"
 	}
 	status := cmp.Or(q.Status, protocol.AdminDeviceListOnline)
-	if status != protocol.AdminDeviceListOnline && status != protocol.AdminDeviceListAll {
+	loggedOut := status == protocol.AdminDeviceListLoggedOut
+	if status != protocol.AdminDeviceListOnline && status != protocol.AdminDeviceListAll && !loggedOut {
 		fields["status"] = "invalid"
 	}
 	if len(fields) > 0 {
@@ -90,12 +91,15 @@ func (s *Server) adminListDevices(r *adminReq) (int, any, *apiError) {
 	now := s.now()
 	var all []protocol.AdminDevice
 	for id, sess := range s.sessions {
-		if !sess.revoked && now.Before(sess.refreshExp) {
+		valid := !sess.revoked && now.Before(sess.refreshExp)
+		if valid != loggedOut && (valid || sess.platform != protocol.PlatformWeb) {
 			all = append(all, s.adminDeviceView(r, id, sess.userID, sess.platform, s.adminLoginAt(sess), ""))
 		}
 	}
 	for id, w := range s.adminDB().wiped {
-		all = append(all, s.adminDeviceView(r, id, w.userID, w.platform, w.loggedInAt, w.status))
+		if !loggedOut {
+			all = append(all, s.adminDeviceView(r, id, w.userID, w.platform, w.loggedInAt, w.status))
+		}
 	}
 	text := strings.ToLower(strings.TrimSpace(q.Q))
 	items := []protocol.AdminDevice{}

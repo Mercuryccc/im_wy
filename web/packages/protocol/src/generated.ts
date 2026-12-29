@@ -1283,6 +1283,10 @@ export const AdminDeviceListOnline = "online"; // 只列现在有连接的终端
  */
 export const AdminDeviceListAll = "all"; // 列出登录状态有效的全部终端，含离线的
 /**
+ * 终端列表的范围（AdminDeviceListRequest.Status）。
+ */
+export const AdminDeviceListLoggedOut = "logged_out"; // 只列登录已经失效、上面可能还有本地数据的桌面端和手机端，没有下达过远程擦除的
+/**
  * AdminDevice 是后台看到的一个终端。
  */
 export interface AdminDevice {
@@ -1323,7 +1327,7 @@ export interface AdminDevice {
    */
   online: boolean;
   /**
-   * LoggedInAt 是本次登录的时间。
+   * LoggedInAt 是本次登录的时间；登录已经失效的，是最近一次登录的时间。
    */
   logged_in_at: string /* RFC 3339 时间，UTC */;
   /**
@@ -1348,7 +1352,7 @@ export interface AdminDeviceListRequest {
    */
   platform?: string;
   /**
-   * Status 是范围：online（默认）或 all。
+   * Status 是范围：online（默认）、all 或 logged_out。
    */
   status?: string;
   /**
@@ -1369,7 +1373,7 @@ export interface AdminDeviceListRequest {
   page_size?: number /* int */;
 }
 /**
- * AdminDeviceListResponse 是 GET /api/v1/admin/devices 的响应，按登录时间从新到旧。
+ * AdminDeviceListResponse 是 GET /api/v1/admin/devices 的响应，按登录时间从新到旧；status 为 logged_out 时按最近在线从新到旧。
  */
 export interface AdminDeviceListResponse {
   /**

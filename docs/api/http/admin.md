@@ -782,8 +782,8 @@
 | `client_version` | string | 客户端版本 |
 | `outdated` | boolean | 版本低于该端当前发布的版本（原型“旧版本”标记；发布清单见 [client.md](client.md)） |
 | `online` | boolean | 现在是否有 WebSocket 连接 |
-| `logged_in_at` | string | 本次登录时间 |
-| `last_seen_at` | string \| null | 最近一次在线的时间 |
+| `logged_in_at` | string | 本次登录时间；`status` 为 `logged_out` 时是最近一次登录的时间 |
+| `last_seen_at` | string \| null | 最近一次在线的时间，从没连上过为 null |
 | `wipe` | string | 远程擦除进度：`pending`（已下达，终端还没连上）、`delivered`（已送达）；没下达过时缺省 |
 | `current` | boolean | 是否是发起本次请求的终端（原型“当前登录的终端”） |
 
@@ -792,12 +792,19 @@
 | 参数 | 说明 |
 | --- | --- |
 | `platform` | `windows`、`web`、`android`、`harmony`（原型页签“全部 / Windows / 浏览器 / 安卓”） |
-| `status` | `online`（默认，只列有连接的）或 `all`（登录状态有效的全部终端，含离线；还有下达过远程擦除的终端，用来看进度） |
+| `status` | `online`（默认，只列有连接的）或 `all`（登录状态有效的全部终端，含离线；还有下达过远程擦除的终端，用来看进度）或 `logged_out`（登录已经失效、上面可能还有本地数据的，见下） |
 | `user_id` | 只看某人的终端 |
 | `q` | 在姓名、工号、终端名称、IP 里查找 |
 | `page`、`page_size` | 见「分页」 |
 
 响应 200：`{items, total, online_devices, online_users}`，按登录时间从新到旧；后两项是全部在线终端数和在线人数，不受筛选影响。
+
+`status=logged_out` 用来找丢了的、要收回的电脑和手机：
+
+- 退出登录不删除终端上的本地数据。终端被本人的新终端挤下线、本人改密码、管理员重置密码、停用账号、强制下线、30 天没有刷新登录以后，登录就失效了，不在另外两种列表里；这里列出它们，可以照样下达远程擦除。
+- 只列 `windows`、`android`、`harmony`：浏览器端不在本地保存数据。已经下达过远程擦除的不列，用 `all` 看进度；同一终端后来又登录了的也不列。停用的人的终端照样列出。
+- 同一终端只列一行，按 `last_seen_at` 从新到旧，从没连上过的按登录时间排。
+- 本人正常退出登录、还在用的电脑也在里面，服务端分不出是不是丢了，下达前要先核对。
 
 ### POST /api/v1/admin/devices/{device_id}/kick
 
@@ -816,7 +823,7 @@
 
 1. 吊销该终端的令牌和设备证书（吊销原因 `device_wiped`），标记 `wipe_pending`；
 2. 终端在线：推送 `device_wipe`（见下一节），再以 4003 断开，进度改为 `delivered`；
-3. 终端离线：它下次用自己的令牌建连（WebSocket `auth`）、刷新令牌，或这台终端所属的账号带这个设备 ID 登录并验对密码时，服务端返回 403 `device_wiped`（`details.device_id`，[../ws.md](../ws.md)），进度改为 `delivered`；终端收到后执行同样的擦除。别的账号带这个设备 ID 登录时一样返回 `device_wiped`，但设备 ID 不保密，不能说明那台机器收到了，进度仍是 `pending`；真在那台机器上登录时，本地数据照样清掉。原型“离线终端在下次连接时执行”。
+3. 终端离线（包括登录已经失效的，见 `status=logged_out`）：它下次用自己的令牌建连（WebSocket `auth`）、刷新令牌，或这台终端所属的账号带这个设备 ID 登录并验对密码时，服务端返回 403 `device_wiped`（`details.device_id`，[../ws.md](../ws.md)），进度改为 `delivered`；终端收到后执行同样的擦除。账号已经停用的也一样，密码对就返回 `device_wiped`，不是 `account_disabled`。别的账号带这个设备 ID 登录时一样返回 `device_wiped`，但设备 ID 不保密，不能说明那台机器收到了，进度仍是 `pending`；真在那台机器上登录时，本地数据照样清掉。原型“离线终端在下次连接时执行”。
 
 响应 202：`{"wipe": "pending"}` 或 `{"wipe": "delivered"}`（原型提示“清除指令已发送”）。
 

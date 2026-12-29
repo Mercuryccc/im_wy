@@ -1,13 +1,16 @@
 package admin
 
 import (
+	"cmp"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/gateway"
 	"im/server/internal/protocol"
 )
@@ -181,5 +184,130 @@ func TestWipeDevice(t *testing.T) {
 	}
 	if got := state(); !strings.HasSuffix(got, "dv_w2 false delivered") {
 		t.Errorf("连上后 = %s", got)
+	}
+}
+
+// 电脑丢了以后登录已经失效的（被新电脑挤下线、改密码、重置密码、停用、强制下线、30 天没用），还找得到、还能清除。
+func TestLoggedOutDevices(t *testing.T) {
+	e := newEnv(t)
+	e.device(t, "dv_60", root, "windows", time.Hour)
+	for _, u := range []int64{wang, li} {
+		e.setPassword(t, u, "Passw0rd")
+	}
+	signIn := func(no, platform, id string) (*protocol.AuthLoginResponse, string) {
+		t.Helper()
+		resp, err := e.auth.Login(t.Context(), protocol.AuthLoginRequest{Username: no, Password: "Passw0rd",
+			Device: protocol.AuthLoginDevice{Platform: platform, ID: id, Name: "PC-" + no}}, "192.0.2.9", "")
+		var ae *auth.Error
+		if errors.As(err, &ae) {
+			return nil, ae.Body.Code
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &resp.AuthLoginResponse, ""
+	}
+	seen := func(id string, ago time.Duration) {
+		t.Helper()
+		e.exec(t, "UPDATE devices SET last_seen_at = ? WHERE id = ?", e.now.Add(-ago), id)
+	}
+	name := map[string]string{"dv_60": "本机"}
+	var items []protocol.AdminDevice
+	list := func(query string) string {
+		t.Helper()
+		var resp protocol.AdminDeviceListResponse
+		want(t, query, e.call(t, root, "GET", "/devices"+query, nil, &resp), "200")
+		items = resp.Items
+		var out []string
+		for _, d := range resp.Items {
+			out = append(out, cmp.Or(name[d.ID], d.ID)+d.Wipe)
+		}
+		return fmt.Sprint(out, resp.Total)
+	}
+	const gone = "?status=logged_out"
+
+	lost, _ := signIn("T0009", "windows", "")
+	name[lost.DeviceID] = "丢的"
+	seen(lost.DeviceID, 2*time.Hour)
+	left, _ := signIn("T0021", "windows", "")
+	name[left.DeviceID] = "离职的"
+	seen(left.DeviceID, 3*time.Hour)
+	web, _ := signIn("T0021", "web", "")
+	name[web.DeviceID] = "浏览器"
+	if got := list(gone); got != "[] 0" {
+		t.Errorf("都登录着 = %s", got)
+	}
+
+	// 本人在新电脑上登录，把丢了的那台挤下线；停用账号。
+	fresh, _ := signIn("T0009", "windows", "")
+	name[fresh.DeviceID] = "新的"
+	want(t, "停用", e.call(t, root, "POST", fmt.Sprint("/users/", li, "/disable"), nil, nil), "200")
+	// 过期的；登录过两次都失效的，只列一行，登录时间是最近一次。按最近在线排，不按登录时间；从没连上过的才按登录时间。
+	e.device(t, "dv_old", liu, "android", 31*24*time.Hour)
+	e.session(t, "dv_old", liu, 40*24*time.Hour)
+	seen("dv_old", 150*time.Minute)
+	e.device(t, "dv_never", liu, "harmony", 35*24*time.Hour)
+	e.exec(t, "UPDATE devices SET last_seen_at = NULL WHERE id = 'dv_never'")
+	if got := list(gone); got != "[丢的 dv_old 离职的 dv_never] 4" {
+		t.Fatalf("登录失效的 = %s", got)
+	}
+	if d := items[2]; d.Username != "T0021" || d.User.DisplayName == "" || d.Name != "PC-T0021" || d.Online || !d.LastSeenAt.Equal(t0.Add(-3*time.Hour)) || d.Current {
+		t.Errorf("停用的人的终端 = %+v", d)
+	}
+	if d, never := items[1], items[3]; !d.LoggedInAt.Equal(t0.Add(-31*24*time.Hour)) || never.LastSeenAt != nil {
+		t.Errorf("过期的 = %+v，没连上过的 = %+v", d, never)
+	}
+	for query, s := range map[string]string{"&platform=web": "[] 0", "&platform=android": "[dv_old] 1", "&user_id=9": "[丢的] 1", "&q=pc-t0021": "[离职的] 1",
+		"&page=2&page_size=3": "[dv_never] 4"} {
+		if got := list(gone + query); got != s {
+			t.Errorf("%s = %s，应为 %s", query, got, s)
+		}
+	}
+	if got := list("?status=all"); got != "[新的 本机] 2" {
+		t.Errorf("登录有效的 = %s", got)
+	}
+
+	// 清除：这时终端离线，等它来；之后不在这个范围里了，在 all 里看进度。
+	for _, id := range []string{lost.DeviceID, left.DeviceID} {
+		var resp protocol.AdminDeviceWipeResponse
+		want(t, "清除", e.call(t, root, "POST", "/devices/"+id+"/wipe", nil, &resp), "202")
+		if resp.Wipe != "pending" {
+			t.Errorf("清除 %s = %s", name[id], resp.Wipe)
+		}
+	}
+	if got := list(gone); got != "[dv_old dv_never] 2" {
+		t.Errorf("清除以后 = %s", got)
+	}
+	if got := list("?status=all&q=pc-"); !strings.Contains(got, "丢的pending") || !strings.Contains(got, "离职的pending") {
+		t.Errorf("清除以后，全部 = %s", got)
+	}
+
+	// 再连上来就收到清除指令：拿着旧的刷新令牌，或者用原来的账号登录，停用的账号也一样。
+	refresh := func(r *protocol.AuthLoginResponse) string {
+		_, err := e.auth.Refresh(t.Context(), auth.RefreshRequest{Token: r.RefreshToken, DeviceID: r.DeviceID}, "192.0.2.9")
+		var ae *auth.Error
+		if !errors.As(err, &ae) {
+			return fmt.Sprint(err)
+		}
+		return ae.Body.Code
+	}
+	for _, r := range []struct {
+		no   string
+		resp *protocol.AuthLoginResponse
+	}{{"T0009", lost}, {"T0021", left}} {
+		id := r.resp.DeviceID
+		for way, call := range map[string]func() string{
+			"刷新令牌": func() string { return refresh(r.resp) },
+			"登录":   func() string { _, code := signIn(r.no, "windows", id); return code },
+		} {
+			e.exec(t, "UPDATE devices SET wipe_delivered_at = NULL WHERE id = ?", id)
+			want(t, name[id]+way, call(), "device_wiped")
+			if got := list("?status=all&q=pc-"); !strings.Contains(got, name[id]+"delivered") {
+				t.Errorf("%s%s以后 = %s", name[id], way, got)
+			}
+		}
+	}
+	if _, code := signIn("T0021", "windows", ""); code != "account_disabled" {
+		t.Errorf("停用的账号在别的电脑上登录 = %s", code)
 	}
 }
