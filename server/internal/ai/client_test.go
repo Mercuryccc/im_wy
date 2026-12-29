@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -45,6 +46,34 @@ func newModel(t *testing.T, replies ...http.HandlerFunc) *fakeModel {
 	}))
 	t.Cleanup(m.Close)
 	return m
+}
+
+// limits 记下每次调内网模型时的期限：到什么时候、发出去时还剩多久。电脑慢时剩下的只会少，不会多。
+type limits struct {
+	http.RoundTripper
+	mu   sync.Mutex
+	at   []time.Time
+	left []time.Duration
+}
+
+func watchLimits(e *env) *limits {
+	l := &limits{RoundTripper: e.svc.models.intranet.Transport}
+	e.svc.models.intranet.Transport = l
+	return l
+}
+
+func (l *limits) RoundTrip(r *http.Request) (*http.Response, error) {
+	at, _ := r.Context().Deadline()
+	l.mu.Lock()
+	l.at, l.left = append(l.at, at), append(l.left, time.Until(at))
+	l.mu.Unlock()
+	return l.RoundTripper.RoundTrip(r)
+}
+
+func (l *limits) last() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.left[len(l.left)-1]
 }
 
 // says 逐段输出 parts，再给用量。

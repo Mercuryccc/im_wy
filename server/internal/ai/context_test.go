@@ -667,26 +667,43 @@ func TestRegenerateCopies(t *testing.T) {
 func TestSummaryTime(t *testing.T) {
 	e, conv, first, _ := newTaskEnv(t)
 	e.tenRounds(t)
-	model := newModel(t, starts("概"), starts("答"))
-	e.at(t, first, model, `,"max_concurrency":1`)
-	e.svc.longest = 5 * time.Second // 不扣的话是 6 秒
+	limits := watchLimits(e)
+	e.at(t, first, newModel(t, starts("概"), says("答")), `,"max_concurrency":1`)
+	e.svc.longest = 5 * time.Second
 	e.rows(t, conv, turns(15)...)
+	if err := e.ask(t, conv, "乙"); err != nil {
+		t.Fatal(err)
+	}
+	e.frames.until(t, "消息 app 答")
+	e.idle(t)
+	// 摘要到了期限才停，回答的期限从那以后算，所以至少再晚 4 秒；不扣的话剩下的会超过 4 秒。
+	if len(limits.at) != 2 || limits.left[0] > time.Second || limits.left[1] > 4*time.Second || limits.at[1].Sub(limits.at[0]) < 4*time.Second {
+		t.Errorf("期限 = %v，还剩 %v", limits.at, limits.left)
+	}
+
+	e.svc.longest = generateMax
+	delete(e.kv.text, summaryKey(conv, false)+":pause") // 摘要没做成会歇一会儿再试
+	looked := make(chan struct{})
+	e.at(t, first, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-looked:
+		case <-r.Context().Done():
+		}
+		says("概")(w, r)
+	}, says("答")), `,"max_concurrency":1`)
 	e.svc.pool.take(first, 1)
 	if err := e.ask(t, conv, "甲"); err != nil {
 		t.Fatal(err)
 	}
 	e.frames.until(t, "排1")
 	e.svc.pool.release(first)
-	begin := time.Now()
 	e.frames.until(t, "排0")
 	var v protocol.AITask
 	if e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", 200, &v); v.State != "queued" || v.QueuePos != 0 {
 		t.Errorf("正在摘要 = %+v", v)
 	}
-	got := e.frames.until(t, "error")
-	if d := time.Since(begin); d < 4900*time.Millisecond || d > 5800*time.Millisecond || !strings.HasPrefix(got, "21 开始 big，21 片段1 答，21 error ai_unavailable") {
-		t.Errorf("用了 %v，%q", d, got)
-	}
+	close(looked)
+	e.frames.until(t, "消息 app 答")
 	e.idle(t)
 }
 
