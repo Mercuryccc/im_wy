@@ -117,6 +117,8 @@ export const imageViewerOpen = ref(false)
 const downloaded = ref(new Set<number>())
 /** 桌面端：本次运行中下载到本机的文件 ID → 保存路径（卡片显示“已下载到本机 · 打开所在文件夹”）。 */
 const savedPaths = shallowRef(new Map<number, string>())
+/** 本人存进过文件库的文件 ID → 最近一次存到的空间：服务端没有查询的接口，只在本次运行期间有（spaces.md）。 */
+const storedIn = shallowRef(new Map<number, string>())
 /** 秒传发出的消息 ID（本人的文件卡片显示“秒传完成”）。 */
 const instantMsgs = ref(new Set<string>())
 
@@ -129,6 +131,14 @@ export function uploadsOf(convId: number): UploadSnapshot[] {
 }
 export const hasTransfers = computed(() => uploadList.value.length > 0 || downloadList.value.length > 0)
 export const activeTransferCount = computed(() => uploadList.value.filter((s) => uploadView(s).group === 'active').length)
+
+export function markStored(fileId: number, space: string): void {
+  storedIn.value = new Map(storedIn.value).set(fileId, space)
+}
+
+export function storedInOf(fileId: number): string | undefined {
+  return storedIn.value.get(fileId)
+}
 
 export function isDownloaded(fileId: number): boolean {
   return downloaded.value.has(fileId)
@@ -411,6 +421,7 @@ export function resetTransfers(): void {
   downloadList.value = []
   downloaded.value = new Set()
   savedPaths.value = new Map()
+  storedIn.value = new Map()
   instantMsgs.value = new Set()
   delivered.clear()
   localImages.clear()

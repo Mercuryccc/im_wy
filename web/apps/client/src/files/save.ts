@@ -8,6 +8,7 @@ import type { SpaceAddFileRequest, SpaceEntry } from '@im/protocol'
 import { im } from '../client'
 import { toast } from '../im/notify'
 import { book, meId } from '../im/session'
+import { markStored } from '../im/transfers'
 import type { Refusal } from './actions'
 import { homeSpace, refresh, shared, spaces } from './state'
 
@@ -63,6 +64,7 @@ export async function saveToSpace(target: SaveTarget, dirId: number, fileId: num
     if (e instanceof ApiError && e.code === 'not_found') return { problem: '文件已撤回或过期，或者这个文件夹已经删除' }
     return { problem: spaceErrorText(e, '没有存进文件库，请重试') }
   }
+  markStored(fileId, target.name)
   toast((entry.version ?? 1) > 1 ? `${plainName(entry.name)} 已更新为第 ${entry.version} 版` : `已存入${target.name}`, 'ok')
   refresh()
   return undefined

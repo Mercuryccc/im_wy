@@ -10,6 +10,7 @@ vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
   return { book: { me: undefined }, meId: ref(9) }
 })
+vi.mock('../../im/transfers', () => ({ markStored: vi.fn() }))
 vi.mock('../state', async () => {
   const { ref } = await import('vue')
   return { spaces: ref([]), shared: ref([]), refresh: h.refresh, go: h.go, homeSpace: (list: Array<{ kind: string }>) => list.find((s) => s.kind === 'dept') ?? list[0] }
@@ -18,6 +19,7 @@ vi.mock('../state', async () => {
 const state = (await import('../state')) as unknown as { spaces: { value: unknown[] }; shared: { value: unknown[] } }
 const { defaultTarget, saveTargets, saveToSpace } = await import('../save')
 const { openLink } = await import('../links')
+const { markStored } = await import('../../im/transfers')
 
 const space = (id: number, kind: string, my_perm: string, more = {}) => ({ id, kind, name: `空间${id}`, my_perm, state: 'active', ...more })
 const share = (id: number, perm: string) => ({ space_id: 52, perm, owner: { id: 21, display_name: '李娜' }, entry: { id, name: `资料${id}` } })
@@ -53,6 +55,7 @@ describe('存入文件库', () => {
     expect(await saveToSpace(target, 880, 7001)).toBeUndefined()
     expect(h.addFile).toHaveBeenLastCalledWith(3, { parent_id: 880, file_id: 7001 })
     expect(h.toast).toHaveBeenLastCalledWith('已存入空间3', 'ok')
+    expect(vi.mocked(markStored).mock.calls).toEqual([[7001, '空间3']])
     await saveToSpace(target, 880, 7001)
     expect(h.toast).toHaveBeenLastCalledWith('a.txt 已更新为第 2 版', 'ok')
   })
@@ -74,6 +77,7 @@ describe('存入文件库', () => {
     h.addFile.mockRejectedValueOnce(new ApiError(404, 'not_found', '', {}))
     expect((await saveToSpace(target, 0, 7001))?.problem).toContain('撤回或过期')
     expect(h.refresh).not.toHaveBeenCalled()
+    expect(markStored).not.toHaveBeenCalled()
   })
 })
 

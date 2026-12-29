@@ -157,10 +157,10 @@ const steps = computed(() => {
   const step = (title: string, state: StepState, text: string) => ({ title, state, text })
   const last = '通过后可直接登录'
   if (view.value === 'form' || !reg) {
-    return [step('填写并提交', 'cur', rejected.value ? '按退回原因修改后重新提交' : '姓名、部门、联系方式'), step('管理员审核', 'todo', '由系统管理员处理'), step('开通账号', 'todo', last)]
+    return [step('填写并提交', 'cur', rejected.value ? '按退回原因修改后重新提交' : '姓名、部门、联系方式'), step('管理员审核', 'todo', '由系统管理员或部门管理员处理'), step('开通账号', 'todo', last)]
   }
   const first = step('填写并提交', 'done', `已提交 · ${timeText(reg.submitted_at)}`)
-  const by = (verb: string): string => [`${reg.reviewer?.name ?? '系统管理员'}${verb}`, timeText(reg.reviewed_at)].filter(Boolean).join(' · ')
+  const by = (verb: string): string => [`${reg.reviewer?.name ?? '管理员'}${verb}`, timeText(reg.reviewed_at)].filter(Boolean).join(' · ')
   if (reg.status === 'approved') return [first, step('管理员审核', 'done', by('已通过')), step('开通账号', 'done', '账号已开通，可以登录')]
   if (reg.status === 'rejected') return [first, step('管理员审核', 'bad', by('已退回')), step('开通账号', 'todo', last)]
   return [first, step('管理员审核', 'wait', '审核中，请耐心等待'), step('开通账号', 'todo', last)]
@@ -217,7 +217,7 @@ const status = computed(() => {
       </div>
     </template>
     <template #foot>
-      <span class="t-cap c-ink3">审核通过前不能登录；账号由系统管理员审核开通，一般在 1 个工作日内处理。</span>
+      <span class="t-cap c-ink3">审核通过前不能登录；账号由系统管理员或所选部门的部门管理员审核开通，一般在 1 个工作日内处理。</span>
     </template>
     <template #back>
       <button
@@ -470,7 +470,7 @@ const status = computed(() => {
         </div>
         <div>
           <dt>审核人</dt><dd class="num">
-            {{ reviewer || '系统管理员' }}
+            {{ reviewer || '管理员' }}
           </dd>
         </div>
         <div>

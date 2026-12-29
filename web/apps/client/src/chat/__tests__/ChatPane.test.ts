@@ -38,6 +38,8 @@ const session = (await import('../../im/session')) as unknown as {
 }
 const { clearDrafts } = await import('../drafts')
 const transfers = await import('../../im/transfers')
+const { book } = await import('../../im/session')
+const { presence } = await import('../../im/presence')
 const { dismissToast, toasts } = await import('../../im/notify')
 
 useFakeLayout(600)
@@ -127,6 +129,38 @@ it('直连发来的文件类型、大小不合规定：点接收只说明，不�
     for (const t of [...toasts.value]) dismissToast(t.id)
     document.body.innerHTML = ''
   }
+})
+
+it('存进文件库的文件：卡片马上写明存到哪里，退出登录后没有', async () => {
+  const w = await open([{ ...msg(1), kind: 'file', content: { file: { id: 7, name: '方案.docx', size: 1024 } } }])
+  const size = () => w.get('.fc .num').text()
+  expect(size()).toBe('1 KB')
+  transfers.markStored(7, '信息技术部空间')
+  await flushPromises()
+  expect(size()).toBe('1 KB · 已存入信息技术部空间')
+  transfers.resetTransfers()
+  await flushPromises()
+  expect(size()).toBe('1 KB')
+})
+
+it('单聊头部：状态、职务、部门；取不到状态时只写职务和部门，停用的写明', async () => {
+  const user = { id: 21, display_name: '李娜', depts: [{ dept_id: 3, primary: true, title: '工程师' }] }
+  const find = vi.spyOn(book, 'user').mockReturnValue(user as never)
+  vi.spyOn(book, 'dept').mockReturnValue({ id: 3, name: '信息技术部' } as never)
+  const w = await open([], { type: 'direct', peer_user: { id: 21, display_name: '李娜' } })
+  const head = () => [w.get('.pnh p').text(), w.find('.pnh .dot').exists() && w.get('.pnh .dot').classes()[1]]
+  expect(head()).toEqual(['工程师 · 信息技术部', false])
+  const change = async (status: string, note?: string) => {
+    presence.set(21, { user_id: 21, status, note } as never)
+    await flushPromises()
+    return head()
+  }
+  expect(await change('online')).toEqual(['在线 · 工程师 · 信息技术部', 's-ok'])
+  expect(await change('busy', '会议中')).toEqual(['忙碌 · 会议中 · 工程师 · 信息技术部', 's-bad'])
+  find.mockReturnValue({ ...user, disabled: true } as never)
+  expect(await change('offline')).toEqual(['已停用 · 工程师 · 信息技术部', 's-neu'])
+  presence.clear()
+  vi.restoreAllMocks()
 })
 
 describe('消息列表', () => {
