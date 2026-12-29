@@ -16,23 +16,23 @@ import (
 	"im/server/internal/protocol"
 )
 
-// 验收：群里 @AI、会话总结、写作、知识库问答和重新生成，答成的、答到一半平台返回得不对的、平台和搜索服务把收到的内容放进出错说明的、
+// 验收：群里 @AI、会话总结、写作、知识库问答和重新生成，答成的、答到一半平台返回得不对的、没答完就结束或断开的、平台和搜索服务把收到的内容放进出错说明的、
 // 答完写不进数据库的，日志里都没有提问、回答和发给模型的内容。
 func TestAILogsHaveNoSecrets(t *testing.T) {
 	const login, key, talk, question, passage, fileName, answer = "First-Key-51", "Model-Key-52", "群里聊的寅卯辰", "向助手提问巳午未", "制度片段申酉戌", "机密制度亥", "模型回答子丑癸" //nolint:gosec // 用例里的假值
 	// 平台怎么回应；broken 是回答以前数据库坏了
-	const well, half, refuse, broken = 0, 1, 2, 3
+	const well, half, short, cut, fault, refuse, broken = 0, 1, 2, 3, 4, 5, 6
 	var platform, entry, fileID atomic.Int64
 	var searchDown atomic.Bool
 	var mu sync.Mutex
-	var got strings.Builder // 平台和搜索服务收到的
+	var got strings.Builder // 平台收到的
 	var a *logEnv
 	a = newLogEnv(t, login, func(w http.ResponseWriter, r *http.Request, body []byte) bool {
-		mu.Lock()
-		got.Write(body)
-		mu.Unlock()
-		say := func(more string) {
-			_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"`+answer+`[1]"}}]}`+"\n\ndata: "+more+"\n\n")
+		say := func(more ...string) {
+			for _, s := range append([]string{`{"choices":[{"index":0,"delta":{"content":"` + answer + `[1]"}}]}`}, more...) {
+				_, _ = io.WriteString(w, "data: "+s+"\n\n")
+			}
+			_ = http.NewResponseController(w).Flush()
 		}
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/_search") && entry.Load() != 0 && !searchDown.Load():
@@ -42,15 +42,28 @@ func TestAILogsHaveNoSecrets(t *testing.T) {
 		case !strings.HasSuffix(r.URL.Path, "/chat/completions"):
 			return false
 		}
+		mu.Lock()
+		got.Write(body)
+		mu.Unlock()
 		switch platform.Load() {
 		case refuse:
 			return false
 		case half:
 			say(answer + string(body))
 			return true
+		case short:
+			say()
+			return true
+		case cut:
+			say()
+			panic(http.ErrAbortHandler)
+		case fault:
+			e, _ := json.Marshal(map[string]any{"error": map[string]any{"message": answer + string(body)}})
+			say(string(e))
+			return true
 		case broken:
 			for _, table := range []string{"messages", "ai_usage"} {
-				if _, err := a.conn.Exec("DROP TABLE " + table); err != nil {
+				if _, err := a.conn.Exec("ALTER TABLE " + table + " ADD COLUMN broken INT NOT NULL"); err != nil { // 只有写入出错，查得到提问
 					t.Error(err)
 				}
 			}
@@ -147,10 +160,10 @@ func TestAILogsHaveNoSecrets(t *testing.T) {
 		a.until(fmt.Sprint("第 ", len(want), " 个任务结束"), func() bool { return len(done()) >= len(want) })
 	}
 	for _, w := range ways { // 出错和答成的交替着来：连着错三次，平台会被当成不可用
-		run(w, half, protocol.AITaskError)
-		run(w, well, protocol.AITaskDone)
-		run(w, refuse, protocol.AITaskError)
-		run(w, well, protocol.AITaskDone)
+		for _, reply := range []int64{half, short, cut, fault, refuse} {
+			run(w, reply, protocol.AITaskError)
+			run(w, well, protocol.AITaskDone)
+		}
 	}
 	searchDown.Store(true)
 	run(ways[3], well, protocol.AITaskError)

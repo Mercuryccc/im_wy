@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/go-sql-driver/mysql"
+	"github.com/redis/go-redis/v9"
 
 	"im/server/internal/auth"
 	"im/server/internal/config"
@@ -30,7 +32,7 @@ import (
 	"im/server/internal/protocol"
 )
 
-// logBuffer 收下服务的全部日志。
+// logBuffer 收下服务经 slog、标准库 log 写的日志，还有 Redis、MySQL 驱动自己的（见 driverLog）。直接写标准错误的收不到，服务里没有这样写的。
 type logBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -40,6 +42,20 @@ func (l *logBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.Write(p)
+}
+
+// driverLog 把驱动自己的日志转给 slog，原来是直接写标准错误的。
+type driverLog struct{}
+
+func (driverLog) Printf(_ context.Context, format string, v ...any) {
+	slog.Info("redis: " + fmt.Sprintf(format, v...))
+}
+
+func (driverLog) Print(v ...any) { slog.Info("mysql: " + fmt.Sprint(v...)) }
+
+func init() { // 在有连接以前换掉
+	redis.SetLogger(driverLog{})
+	_ = mysql.SetLogger(driverLog{})
 }
 
 func (l *logBuffer) String() string {
@@ -117,7 +133,12 @@ func newLogEnv(t *testing.T, key string, reply func(w http.ResponseWriter, r *ht
 	e := &logEnv{conn: conn, logs: &logBuffer{}, secrets: []string{key, "Es-Key-35", "绝密甲乙丙丁"}}
 	e.t = t
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if b, ok := a.Value.Any().([]byte); ok { // 不然写成 base64，认不出来
+			a.Value = slog.StringValue(string(b))
+		}
+		return a
+	}})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	hash, err := (&auth.Hasher{Time: 1, Memory: 64, Threads: 1}).Hash(key)
 	if err != nil {
