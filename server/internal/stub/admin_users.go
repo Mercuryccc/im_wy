@@ -794,6 +794,8 @@ func (s *Server) adminSearchUsers(r *adminReq) (int, any, *apiError) {
 	fields := map[string]any{}
 	if text == "" {
 		fields["q"] = "required"
+	} else if utf8.RuneCountInString(text) > searchQueryMax {
+		fields["q"] = "too_long"
 	}
 	if q.Limit < 0 || q.Limit > adminSearchMax {
 		fields["limit"] = "out_of_range"

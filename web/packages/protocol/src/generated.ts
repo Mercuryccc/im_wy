@@ -486,7 +486,7 @@ export interface AdminLockedUserListResponse {
  */
 export interface AdminUserSearchRequest {
   /**
-   * Q 是关键词：姓名、全拼、拼音首字母、工号或部门名，至少 1 个字符。
+   * Q 是关键词：姓名、全拼、拼音首字母、工号或部门名，1 到 100 字。
    */
   q: string;
   /**

@@ -146,7 +146,7 @@ func TestParkedSize(t *testing.T) {
 	}
 }
 
-// 各参数都到上限、全部写成 %XX 的授权地址照样收得到，HTTP/1.1 和 HTTP/2 都是；大得多的在读请求头时就拒绝。
+// 各参数都到上限、全部写成 %XX 的授权地址照样收得到，HTTP/1.1 和 HTTP/2 都是。更长的见 httpapi 的 TestHeaderLimit。
 func TestLongestAuthorize(t *testing.T) {
 	var got int
 	srv := httptest.NewUnstartedServer(nil)
@@ -170,22 +170,18 @@ func TestLongestAuthorize(t *testing.T) {
 	h1.ForceAttemptHTTP2, h1.TLSNextProto = false, map[string]func(string, *tls.Conn) http.RoundTripper{}
 	h1.TLSClientConfig.NextProtos = nil
 	for proto, client := range map[string]*http.Client{"HTTP/2.0": srv.Client(), "HTTP/1.1": {Transport: h1}} {
-		for query, want := range map[string]int{longest: http.StatusOK, longest + strings.Repeat("&x=1", 30<<10): http.StatusRequestHeaderFieldsTooLarge} {
-			req, _ := http.NewRequest(http.MethodGet, srv.URL+"/oauth2/authorize?"+query, nil)
-			req.Header.Set("User-Agent", strings.Repeat("a", 300))
-			req.Header.Add("Cookie", "im_sso="+strings.Repeat("a", 43))
-			got = 0
-			resp, err := client.Do(req)
-			if err != nil {
-				if want == http.StatusOK {
-					t.Errorf("%s，%d 字节 = %.200s", proto, len(query), err)
-				}
-				continue // 对方不等读完就断开，或者客户端先按对方给的上限不发
-			}
-			_ = resp.Body.Close()
-			if resp.Proto != proto || resp.StatusCode != want || want == http.StatusOK && got != len(authorizeParams) {
-				t.Errorf("%s，%d 字节 = %s %d，收到 %d 个参数", proto, len(query), resp.Proto, resp.StatusCode, got)
-			}
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/oauth2/authorize?"+longest, nil)
+		req.Header.Set("User-Agent", strings.Repeat("a", 300))
+		req.Header.Add("Cookie", "im_sso="+strings.Repeat("a", 43))
+		got = 0
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Errorf("%s，%d 字节 = %.200s", proto, len(longest), err)
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.Proto != proto || resp.StatusCode != http.StatusOK || got != len(authorizeParams) {
+			t.Errorf("%s，%d 字节 = %s %d，收到 %d 个参数", proto, len(longest), resp.Proto, resp.StatusCode, got)
 		}
 	}
 }

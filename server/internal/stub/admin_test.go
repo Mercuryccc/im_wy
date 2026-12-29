@@ -3,6 +3,7 @@ package stub
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -532,6 +533,10 @@ func TestAdminSearchAndRoles(t *testing.T) {
 	}
 	apiErr(t, adminDo(t, srv, sys, http.MethodGet, "/api/v1/admin/user-search?q=", nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	apiErr(t, adminDo(t, srv, sys, http.MethodGet, "/api/v1/admin/user-search?q=w&limit=51", nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	long := apiErr(t, adminDo(t, srv, sys, http.MethodGet, "/api/v1/admin/user-search?q="+strings.Repeat("王", 101), nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	if fmt.Sprint(long.Details) != "map[fields:map[q:too_long]]" {
+		t.Errorf("101 字 = %v", long.Details)
+	}
 
 	roles := adminWant[protocol.AdminRoleListResponse](t, adminDo(t, srv, sys, http.MethodGet, "/api/v1/admin/roles", nil), http.StatusOK)
 	if len(roles.Items) != 2 || roles.Items[0].User.ID != 9 || roles.Items[1].Dept == nil || roles.Items[1].Dept.ID != 3 {
